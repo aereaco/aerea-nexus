@@ -1248,6 +1248,121 @@
     "category": "Docs"
   },
   {
+    "id": "nexus-ai-spec",
+    "route": "/legacy-menu/nexus-ai-spec",
+    "path": "/_pages/docs/legacy/nexus-ai-spec.md",
+    "title": "Nexus-AI Specification: The Intelligence Layer",
+    "parent": "/legacy-menu",
+    "category": "Docs"
+  },
+  {
+    "id": "nexus-assessment-20260131",
+    "route": "/legacy-menu/nexus-assessment-20260131",
+    "path": "/_pages/docs/legacy/nexus-assessment-20260131.md",
+    "title": "Nexus Platform Comprehensive Assessment Report",
+    "parent": "/legacy-menu",
+    "category": "Docs"
+  },
+  {
+    "id": "nexus-forcast.20260204",
+    "route": "/legacy-menu/nexus-forcast.20260204",
+    "path": "/_pages/docs/legacy/nexus-forcast.20260204.md",
+    "title": "Nexus Platform Strategic Forecast (v2026.02.04)",
+    "parent": "/legacy-menu",
+    "category": "Docs"
+  },
+  {
+    "id": "nexus-io-assessment-202606",
+    "route": "/legacy-menu/nexus-io-assessment-202606",
+    "path": "/_pages/docs/legacy/nexus-io-assessment-202606.md",
+    "title": "Nexus-IO Framework: Universal System Runtime Assessment",
+    "parent": "/legacy-menu",
+    "category": "Docs"
+  },
+  {
+    "id": "nexus-io-spec.20260204",
+    "route": "/legacy-menu/nexus-io-spec.20260204",
+    "path": "/_pages/docs/legacy/nexus-io-spec.20260204.md",
+    "title": "Nexus-IO Specification (v2026.02.04)",
+    "parent": "/legacy-menu",
+    "category": "Docs",
+    "keywords": [
+      "invoice",
+      "pdf",
+      "todo",
+      "app"
+    ]
+  },
+  {
+    "id": "nexus-io-spec.20261118",
+    "route": "/legacy-menu/nexus-io-spec.20261118",
+    "path": "/_pages/docs/legacy/nexus-io-spec.20261118.md",
+    "title": "Nexus-IO Specification (v2026.11.18)",
+    "parent": "/legacy-menu",
+    "category": "Docs",
+    "keywords": [
+      "invoice",
+      "pdf",
+      "todo",
+      "app"
+    ]
+  },
+  {
+    "id": "nexus-io-spec.20261124",
+    "route": "/legacy-menu/nexus-io-spec.20261124",
+    "path": "/_pages/docs/legacy/nexus-io-spec.20261124.md",
+    "title": "Nexus-IO Specification (v2026.11.24)",
+    "parent": "/legacy-menu",
+    "category": "Docs"
+  },
+  {
+    "id": "nexus-monetization.20260204",
+    "route": "/legacy-menu/nexus-monetization.20260204",
+    "path": "/_pages/docs/legacy/nexus-monetization.20260204.md",
+    "title": "Nexus Monetization Strategy (v2026.02.04)",
+    "parent": "/legacy-menu",
+    "category": "Docs"
+  },
+  {
+    "id": "nexus-nushell-strategic-analysis",
+    "route": "/legacy-menu/nexus-nushell-strategic-analysis",
+    "path": "/_pages/docs/legacy/nexus-nushell-strategic-analysis.md",
+    "title": "Nexus-IO: Nushell-Native Architecture Strategy",
+    "parent": "/legacy-menu",
+    "category": "Docs"
+  },
+  {
+    "id": "nexus-platform-assessment-v6-feb2026",
+    "route": "/legacy-menu/nexus-platform-assessment-v6-feb2026",
+    "path": "/_pages/docs/legacy/nexus-platform-assessment-v6-feb2026.md",
+    "title": "Nexus Platform Comprehensive Assessment (February 2026 Update)",
+    "parent": "/legacy-menu",
+    "category": "Docs"
+  },
+  {
+    "id": "nexus-saas-spec.20260204",
+    "route": "/legacy-menu/nexus-saas-spec.20260204",
+    "path": "/_pages/docs/legacy/nexus-saas-spec.20260204.md",
+    "title": "Nexus SaaS Application Strategy (v2026.02.04)",
+    "parent": "/legacy-menu",
+    "category": "Docs"
+  },
+  {
+    "id": "nexus-spec",
+    "route": "/legacy-menu/nexus-spec",
+    "path": "/_pages/docs/legacy/nexus-spec.md",
+    "parent": "/legacy-menu",
+    "category": "Docs"
+  },
+  {
+    "id": "nexus-ui-spec",
+    "route": "/legacy-menu/nexus-ui-spec",
+    "path": "/_pages/docs/legacy/nexus-ui-spec.md",
+    "title": "Nexus-UI Specification: The Visual Layer",
+    "parent": "/legacy-menu",
+    "category": "Docs"
+  },
+  {
     "id": "admin",
     "route": "",
     "path": "/_internal/admin-console.html",
@@ -1255,5 +1370,14 @@
     "icon": "material-symbols-light:shield-lock",
     "internal": true,
     "parent": null
+  },
+  {
+    "id": "legacy-menu",
+    "route": "",
+    "path": "",
+    "title": "Legacy",
+    "icon": "material-symbols-light:folder-outline",
+    "parent": null,
+    "category": "Docs"
   }
 ]
