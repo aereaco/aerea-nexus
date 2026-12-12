@@ -20,8 +20,108 @@ export interface NativeUiPresentResult {
   platform: string;
 }
 
+/** `NXHB` v1 Host ABI opcodes (matches `io/include/nexus_host_abi.h`). */
+export const NXHB_ABI_VERSION = 1;
+export const NXHB_FLAG_BINARY = 1 << 0;
+export const NXHB_FLAG_JSON = 1 << 1;
+
+export const NXHB_OP = {
+  PING: 1,
+  PLATFORM_CAPABILITIES: 2,
+  PRESENT_NATIVE_UI: 3,
+  INVOKE_OS_CAPABILITY: 4,
+  COMMIT_UI_OPS: 5,
+  LIST_PERIPHERALS: 6,
+  CHECK_CONSENT: 7,
+  AUTHORIZED_DB_QUERY: 8,
+  NOTIFY_LIFECYCLE: 9,
+  POLL_EVENTS: 10,
+  VAULT_GENERATE_KEYS: 11,
+  VAULT_SEAL: 12,
+  VAULT_OPEN: 13,
+  MESH_LIST_DEVICES: 14,
+  MESH_ACQUIRE_PERIPHERAL_LEASE: 15,
+  MESH_RELEASE_PERIPHERAL_LEASE: 16,
+  MESH_SEND_DEVICE_FRAME: 17,
+  MESH_RECV_DEVICE_FRAME: 18,
+} as const;
+
+export interface DecodedNxhbFrame {
+  abiVersion: number;
+  opcode: number;
+  status: number;
+  reqId: number;
+  flags: number;
+  payload: Uint8Array;
+}
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+let nextReqId = 1;
+
+/** Zero-Base64 binary `NXHB` v1 frame encoder (`24`-byte LE header + payload). */
+export function encodeNxhbFrame(
+  opcode: number,
+  payload: Uint8Array | Record<string, unknown>,
+  flags?: number,
+  reqId?: number,
+): Uint8Array<ArrayBuffer> {
+  const isRawBytes = payload instanceof Uint8Array;
+  const payloadBytes = isRawBytes
+    ? payload
+    : textEncoder.encode(JSON.stringify(payload));
+  const resolvedFlags = flags ?? (isRawBytes ? NXHB_FLAG_BINARY : NXHB_FLAG_JSON);
+  const resolvedReqId = reqId ?? nextReqId++;
+
+  const out = new Uint8Array(24 + payloadBytes.byteLength);
+  const view = new DataView(out.buffer);
+  out[0] = 0x4e; // 'N'
+  out[1] = 0x58; // 'X'
+  out[2] = 0x48; // 'H'
+  out[3] = 0x42; // 'B'
+  view.setUint16(4, NXHB_ABI_VERSION, true);
+  view.setUint16(6, opcode, true);
+  view.setUint32(8, 0, true); // status
+  view.setUint32(12, resolvedReqId, true);
+  view.setUint32(16, payloadBytes.byteLength, true);
+  view.setUint32(20, resolvedFlags, true);
+  out.set(payloadBytes, 24);
+  return out;
+}
+
+/** Zero-copy borrowed `NXHB` v1 frame decoder (`subarray` view over the input buffer). */
+export function decodeNxhbFrame(raw: ArrayBuffer | Uint8Array): DecodedNxhbFrame {
+  const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+  if (bytes.byteLength < 24) {
+    throw new Error(`Truncated NXHB frame (${bytes.byteLength} bytes)`);
+  }
+  if (bytes[0] !== 0x4e || bytes[1] !== 0x58 || bytes[2] !== 0x48 || bytes[3] !== 0x42) {
+    throw new Error('Invalid NXHB magic header');
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const abiVersion = view.getUint16(4, true);
+  const opcode = view.getUint16(6, true);
+  const status = view.getUint32(8, true);
+  const reqId = view.getUint32(12, true);
+  const payloadLen = view.getUint32(16, true);
+  const flags = view.getUint32(20, true);
+  return {
+    abiVersion,
+    opcode,
+    status,
+    reqId,
+    flags,
+    payload: bytes.subarray(24, 24 + payloadLen),
+  };
+}
+
 interface NexusNativeHostBridge {
   platform?: string | (() => string);
+  abiVersion?: number | (() => number);
+  /** Zero-Base64 binary endpoint (e.g. `nexus-host://nxhb` on iOS WKURLSchemeHandler or `https://nexus-host.local/nxhb` on Android). */
+  binaryEndpoint?: string;
+  /** Optional direct raw-binary `ArrayBuffer`/`Uint8Array` dispatcher (Desktop / WebMessagePort). */
+  dispatchBinary?: (frame: Uint8Array) => Promise<ArrayBuffer | Uint8Array> | ArrayBuffer | Uint8Array;
   present?: (req: NativeUiPresentOptions) => Promise<NativeUiPresentResult>;
   capabilities?: () => Promise<Record<string, unknown>>;
   [key: string]: unknown;
@@ -30,9 +130,11 @@ interface NexusNativeHostBridge {
 /**
  * Universal Native Platform & UI Delegation Bridge for Nexus-UX.
  *
- * - Keeps HTML/browser-native controls as default when running in standard browsers.
- * - Delegates selectively via `window.nexusNative` (inside Desktop/Android/iOS native WebView hosts)
- *   or `/_nexus/hardware/call` (`ui.present` / `platform.capabilities`) when backed by Nexus-IO.
+ * - Keeps HTML/browser-native controls as default in standard browsers.
+ * - Speaks raw binary `NXHB` v1 (`ArrayBuffer`/`Uint8Array`, ZERO Base64) directly to
+ *   Android (`WebViewClient.shouldInterceptRequest`), iOS (`WKURLSchemeHandler`), and
+ *   Desktop (`WebView2` / `WebKitGTK`) hosts via `window.nexusNative`.
+ * - Falls back cleanly to `/_nexus/hardware/call` when backed by the Nexus-IO HTTP gateway.
  */
 export const nativeScope = reactive({
   isPresent: false,
@@ -40,12 +142,59 @@ export const nativeScope = reactive({
   bridge: null as NexusNativeHostBridge | null,
   cachedCapabilities: null as Record<string, unknown> | null,
 
+  /**
+   * Dispatch a raw binary `NXHB` v1 frame directly to the native Rust runtime without Base64.
+   */
+  async dispatchFrame(
+    opcode: number,
+    payload: Uint8Array | Record<string, unknown> = {},
+    flags?: number,
+  ): Promise<DecodedNxhbFrame | null> {
+    const reqBytes = encodeNxhbFrame(opcode, payload, flags);
+    const bridge = this.bridge;
+    if (!bridge) return null;
+
+    if (typeof bridge.dispatchBinary === 'function') {
+      const respRaw = await bridge.dispatchBinary(reqBytes);
+      return decodeNxhbFrame(respRaw);
+    }
+
+    if (typeof bridge.binaryEndpoint === 'string' && bridge.binaryEndpoint.length > 0) {
+      const resp = await fetch(bridge.binaryEndpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: reqBytes,
+      });
+      if (resp.ok) {
+        const buf = await resp.arrayBuffer();
+        return decodeNxhbFrame(buf);
+      }
+    }
+
+    return null;
+  },
+
   async capabilities(): Promise<Record<string, unknown>> {
     if (this.bridge && typeof this.bridge.capabilities === 'function') {
       const caps = await this.bridge.capabilities();
       this.cachedCapabilities = caps;
       return caps;
     }
+
+    // 1. Direct zero-Base64 binary NXHB v1 dispatch to native Rust runtime (Android/iOS/Desktop)
+    try {
+      const frame = await this.dispatchFrame(NXHB_OP.PLATFORM_CAPABILITIES, {});
+      if (frame && frame.status === 0) {
+        const parsed = JSON.parse(textDecoder.decode(frame.payload));
+        const data = (parsed?.data ?? parsed) as Record<string, unknown>;
+        this.cachedCapabilities = data;
+        return data;
+      }
+    } catch {
+      // Fall through to HTTP gateway fallback
+    }
+
+    // 2. Nexus-IO HTTP gateway fallback
     try {
       const resp = await fetch('/_nexus/hardware/call', {
         method: 'POST',
@@ -88,19 +237,32 @@ export const nativeScope = reactive({
       return await this.bridge.present(options);
     }
 
+    const reqPayload = {
+      capability: options.capability,
+      strategy,
+      params: options.params ?? {},
+      fallback_allowed: options.fallbackAllowed ?? true,
+    };
+
+    // 1. Direct zero-Base64 binary NXHB v1 dispatch to native Rust runtime (Android/iOS/Desktop)
+    try {
+      const frame = await this.dispatchFrame(NXHB_OP.PRESENT_NATIVE_UI, reqPayload);
+      if (frame) {
+        const parsed = JSON.parse(textDecoder.decode(frame.payload));
+        if (parsed?.data) {
+          return parsed.data as NativeUiPresentResult;
+        }
+      }
+    } catch {
+      // Fall through to HTTP gateway / HTML fallback
+    }
+
+    // 2. Nexus-IO HTTP gateway fallback
     try {
       const resp = await fetch('/_nexus/hardware/call', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          op: 'ui.present',
-          payload: {
-            capability: options.capability,
-            strategy,
-            params: options.params ?? {},
-            fallback_allowed: options.fallbackAllowed ?? true,
-          },
-        }),
+        body: JSON.stringify({ op: 'ui.present', payload: reqPayload }),
       });
       if (resp.ok) {
         const json = await resp.json();
