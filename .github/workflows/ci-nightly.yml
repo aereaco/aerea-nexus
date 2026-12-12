@@ -1,0 +1,40 @@
+name: Nightly Verification & Expanded Integration
+
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  workstreams-linux:
+    name: Full Workstream Integration Suite (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: io -> target
+      - working-directory: io
+        run: |
+          cargo test --no-default-features --features "core,hw-all" \
+            --test nexus_db_sharding \
+            --test distributed_hardware_fabric \
+            --test hardware_drivers_and_zczs \
+            --test mobile_device_layer \
+            --test platform_host_abi \
+            -- --nocapture
+      - name: Dependency Tree Observability Report
+        working-directory: io
+        shell: bash
+        run: |
+          for profile in "core" "core,hw-all" "core,exec-wasm" "full"; do
+            cnt="$(cargo tree --no-default-features --features "$profile" --prefix none --edges normal | awk '{print $1}' | sort -u | wc -l | tr -d ' ')"
+            echo "profile=${profile} unique_crates=${cnt}"
+          done

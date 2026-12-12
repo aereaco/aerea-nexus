@@ -1,0 +1,53 @@
+name: PR Validation
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ux-native-bridge:
+    name: Nexus-UX NXHB Bridge (Deno)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - working-directory: ux
+        run: |
+          deno check src/modules/scopes/native.ts
+          deno test tests/native_scope_test.ts
+
+  io-core:
+    name: Nexus-IO Core & JNI (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: io -> target
+      - name: Verify Core, Module Isolation, SHM & Native Tests
+        shell: bash
+        run: bash io/scripts/ci/verify-core.sh
+      - name: Verify Live JVM JNI Callbacks & Direct ByteBuffer
+        shell: bash
+        run: bash io/scripts/ci/verify-jvm-jni.sh
