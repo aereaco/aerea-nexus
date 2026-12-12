@@ -81,16 +81,27 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: io -> target
-      - name: Install cargo-ndk & Locate Preinstalled Android NDK
+      - name: Install cargo-ndk & Pin LTS Android NDK (r27)
         shell: bash
         run: |
           cargo install --locked cargo-ndk
-          NDK_DIR="$(ls -d "$ANDROID_HOME/ndk/"* 2>/dev/null | sort -V | tail -n 1)"
+          # Prefer Android NDK r27 LTS (avoids NDK 30 unversioned target triple breakage in native C deps)
+          NDK_DIR="$(ls -d "$ANDROID_HOME/ndk/27."* 2>/dev/null | sort -V | tail -n 1 || true)"
           if [[ -z "$NDK_DIR" ]]; then
-            echo "ERROR: Android NDK not found under $ANDROID_HOME/ndk" >&2
+            NDK_DIR="$(ls -d "$ANDROID_HOME/ndk/28."* 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [[ -z "$NDK_DIR" && -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.2.12479018" >/dev/null
+            NDK_DIR="$ANDROID_HOME/ndk/27.2.12479018"
+          fi
+          if [[ -z "$NDK_DIR" || ! -d "$NDK_DIR" ]]; then
+            echo "ERROR: Compatible Android NDK (r27/r28) not found under $ANDROID_HOME/ndk" >&2
+            ls -la "$ANDROID_HOME/ndk" 2>/dev/null || true
             exit 1
           fi
+          echo "Using ANDROID_NDK_HOME=$NDK_DIR"
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_MIN_SDK=26" >> "$GITHUB_ENV"
       - name: Cross-Compile libnexus_io.so (arm64-v8a + x86_64)
         shell: bash
         run: |
