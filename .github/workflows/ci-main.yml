@@ -48,7 +48,13 @@ jobs:
           workspaces: io -> target
       - name: Verify Core, Module Isolation, SHM & Native Tests
         shell: bash
-        run: bash io/scripts/ci/verify-core.sh
+        run: |
+          set -o pipefail
+          if ! bash io/scripts/ci/verify-core.sh 2>&1 | tee /tmp/verify-core.log; then
+            TAIL="$(tail -n 25 /tmp/verify-core.log | tr '\n' ' ' | cut -c1-1800 || true)"
+            echo "::error::verify-core.sh (${{ matrix.os }}) failed: ${TAIL}"
+            exit 1
+          fi
       - name: Verify Live JVM JNI Callbacks & Direct ByteBuffer
         shell: bash
         run: bash io/scripts/ci/verify-jvm-jni.sh
@@ -84,11 +90,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: io -> target
-      - name: Install cargo-ndk & Pin LTS Android NDK (r27)
+      - name: Pin LTS Android NDK (r27)
         shell: bash
         run: |
-          cargo install --locked cargo-ndk
-          # Prefer Android NDK r27 LTS (avoids NDK 30 unversioned target triple breakage in native C deps)
+          # Prefer Android NDK r27 LTS (direct LLVM clang toolchain; no cargo-ndk)
           NDK_DIR="$(ls -d "$ANDROID_HOME/ndk/27."* 2>/dev/null | sort -V | tail -n 1 || true)"
           if [[ -z "$NDK_DIR" ]]; then
             NDK_DIR="$(ls -d "$ANDROID_HOME/ndk/28."* 2>/dev/null | sort -V | tail -n 1 || true)"
@@ -113,8 +118,8 @@ jobs:
         run: |
           set -o pipefail
           if ! bash io/mobile/android/build-android-ndk.sh 2>&1 | tee /tmp/android-ndk-build.log; then
-            ERR_SUMMARY="$(grep -E '(error(\[E[0-9]+\])?:|stderr|FAILED|undefined symbol|not found)' /tmp/android-ndk-build.log | tail -n 15 | tr '\n' ' ')"
-            echo "::error::Android NDK build failed: ${ERR_SUMMARY}"
+            TAIL="$(tail -n 25 /tmp/android-ndk-build.log | tr '\n' ' ' | cut -c1-1800 || true)"
+            echo "::error::Android NDK build failed: ${TAIL}"
             exit 1
           fi
           ls -lh io/mobile/android/app/src/main/jniLibs/arm64-v8a/libnexus_io.so
@@ -143,8 +148,8 @@ jobs:
         run: |
           set -o pipefail
           if ! bash io/mobile/ios/build-xcframework.sh 2>&1 | tee /tmp/ios-xcframework-build.log; then
-            ERR_SUMMARY="$(grep -E '(error(\[E[0-9]+\])?:|stderr|FAILED|undefined symbol|not found)' /tmp/ios-xcframework-build.log | tail -n 15 | tr '\n' ' ')"
-            echo "::error::iOS XCFramework build failed: ${ERR_SUMMARY}"
+            TAIL="$(tail -n 25 /tmp/ios-xcframework-build.log | tr '\n' ' ' | cut -c1-1800 || true)"
+            echo "::error::iOS XCFramework build failed: ${TAIL}"
             exit 1
           fi
           ls -lh io/target/ios-xcframework/NexusIO.xcframework

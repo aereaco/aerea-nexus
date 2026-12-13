@@ -21,11 +21,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          lockfile-path: io/Cargo.lock
-          ignore-advisories: ""
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install & Run cargo-audit against io/Cargo.lock
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo install --locked cargo-audit
+          if ! cargo audit --file io/Cargo.lock 2>&1 | tee /tmp/cargo-audit.log; then
+            TAIL="$(tail -n 20 /tmp/cargo-audit.log | tr '\n' ' ' | cut -c1-1800)"
+            echo "::error::cargo-audit reported vulnerabilities: ${TAIL}"
+            exit 1
+          fi
 
   secret-and-hygiene-scan:
     name: Static Secret & Security Hygiene Scan
@@ -36,8 +42,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # 1. Reject accidentally committed PEM private keys in non-test source
-          if git grep -n "BEGIN .*PRIVATE KEY" -- 'io/src/' 'io/mobile/' 'ux/src/' '.github/' ; then
+          # 1. Reject accidentally committed PEM private keys in tracked non-test source
+          if git grep -nE -- '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----' -- 'io/src/' 'io/mobile/' 'ux/src/' '.github/' ':!.github/workflows/ci-security.yml' ; then
             echo "::error::Hardcoded private key material detected in tracked source!"
             exit 1
           fi
