@@ -71,7 +71,12 @@ jobs:
       - name: Verify Modular Profiles, NexusDb Sharding & Distributed Hardware Fabric
         shell: bash
         run: bash io/scripts/ci/verify-profiles.sh
-      - name: Run Consolidated Beta Acceptance Gate (Control Plane, PQC, Vault, Compute, Faults, Multiprocess, CLI)
+      - name: Install Vulkan Lavapipe ICD for Headless Linux GPU Compute Acceptance
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-tools
+      - name: Run Consolidated Beta Acceptance Gate (Control Plane, PQC, Vault, Compute, GPU, Plugins, Faults, Multiprocess, CLI)
         shell: bash
         run: |
           set -o pipefail
