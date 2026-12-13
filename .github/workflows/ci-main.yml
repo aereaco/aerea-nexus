@@ -73,7 +73,13 @@ jobs:
         run: bash io/scripts/ci/verify-profiles.sh
       - name: Run Consolidated Beta Acceptance Gate (Control Plane, PQC, Vault, Compute, Faults, Multiprocess, CLI)
         shell: bash
-        run: bash io/scripts/ci/verify-beta-acceptance.sh
+        run: |
+          set -o pipefail
+          if ! bash io/scripts/ci/verify-beta-acceptance.sh 2>&1 | tee /tmp/beta-acceptance.log; then
+            TAIL="$(tail -n 25 /tmp/beta-acceptance.log | tr '\n' ' ' | cut -c1-1800 || true)"
+            echo "::error::verify-beta-acceptance.sh failed: ${TAIL}"
+            exit 1
+          fi
 
   io-android-ndk:
     name: Android NDK (.so) & Gradle Host Build
@@ -130,7 +136,14 @@ jobs:
         with:
           gradle-version: '8.10.2'
       - working-directory: io/mobile/android
-        run: gradle :app:assembleDebug --no-daemon
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! gradle :app:assembleDebug --no-daemon 2>&1 | tee /tmp/android-gradle.log; then
+            TAIL="$(tail -n 25 /tmp/android-gradle.log | tr '\n' ' ' | cut -c1-1800 || true)"
+            echo "::error::Android Gradle assembleDebug failed: ${TAIL}"
+            exit 1
+          fi
 
   io-ios-xcframework:
     name: iOS XCFramework & Swift Package Build
