@@ -27,9 +27,9 @@ jobs:
         run: |
           set -o pipefail
           cargo install --locked cargo-audit
-          if ! cargo audit --file io/Cargo.lock 2>&1 | tee /tmp/cargo-audit.log; then
-            TAIL="$(tail -n 20 /tmp/cargo-audit.log | tr '\n' ' ' | cut -c1-1800)"
-            echo "::error::cargo-audit reported vulnerabilities: ${TAIL}"
+          if ! cargo audit --color never --file io/Cargo.lock 2>&1 | tee /tmp/cargo-audit.log; then
+            SUMMARY="$(cargo audit --file io/Cargo.lock --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); vs=d.get("vulnerabilities",{}).get("list",[]); print(" | ".join(f"{v[\"advisory\"][\"id\"]} {v[\"package\"][\"name\"]}@{v[\"package\"][\"version\"]} -> patched={v[\"versions\"].get(\"patched\",[])}" for v in vs))' || tail -n 20 /tmp/cargo-audit.log | tr '\n' ' ')"
+            echo "::error::cargo-audit reported vulnerabilities: ${SUMMARY}"
             exit 1
           fi
 
