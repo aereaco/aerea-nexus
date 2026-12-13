@@ -1,0 +1,49 @@
+name: Security & Supply-Chain Verification
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rustsec-audit:
+    name: RustSec Dependency Vulnerability Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          lockfile-path: io/Cargo.lock
+          ignore-advisories: ""
+
+  secret-and-hygiene-scan:
+    name: Static Secret & Security Hygiene Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan Tracked Sources for Hardcoded Private Keys & Wildcard Mobile Origins
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 1. Reject accidentally committed PEM private keys in non-test source
+          if git grep -n "BEGIN .*PRIVATE KEY" -- 'io/src/' 'io/mobile/' 'ux/src/' '.github/' ; then
+            echo "::error::Hardcoded private key material detected in tracked source!"
+            exit 1
+          fi
+          # 2. Ensure Android WebView bridge never reverts to wildcard origin "*"
+          if grep -n 'setOf("\*")' io/mobile/android/app/src/main/java/io/aerea/nexus/host/NexusHostActivity.kt; then
+            echo "::error::Wildcard WebMessageListener origin detected in Android host!"
+            exit 1
+          fi
+          echo "Static security hygiene checks passed."

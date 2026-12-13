@@ -21,15 +21,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: io -> target
-      - working-directory: io
-        run: |
-          cargo test --no-default-features --features "core,hw-all" \
-            --test nexus_db_sharding \
-            --test distributed_hardware_fabric \
-            --test hardware_drivers_and_zczs \
-            --test mobile_device_layer \
-            --test platform_host_abi \
-            -- --nocapture
+      - name: Run Full Consolidated Beta Acceptance Gate
+        shell: bash
+        run: bash io/scripts/ci/verify-beta-acceptance.sh
       - name: Dependency Tree Observability Report
         working-directory: io
         shell: bash

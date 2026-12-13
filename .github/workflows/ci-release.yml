@@ -1,0 +1,113 @@
+name: Nexus-IO Beta Release & Provenance CD
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release version tag (e.g. v0.1.0-beta.1)'
+        required: true
+        default: 'v0.1.0-beta.1'
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-release-artifacts:
+    name: Build & Package (${{ matrix.target_name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target_name: linux-x86_64
+            bin_name: nexus
+            archive_ext: tar.gz
+          - os: windows-latest
+            target_name: windows-x86_64
+            bin_name: nexus.exe
+            archive_ext: zip
+          - os: macos-15
+            target_name: macos-arm64
+            bin_name: nexus
+            archive_ext: tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: io -> target
+      - name: Determine Release Tag
+        id: tag
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "version=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build Nexus-IO Beta Binary & Host ABI Library
+        working-directory: io
+        shell: bash
+        run: |
+          cargo build --release --locked --no-default-features --features "core,exec-wasm,hw-all" --bin nexus --lib
+      - name: Stage Package, C ABI Header, Docs & CycloneDX SBOM Metadata
+        shell: bash
+        run: |
+          VER="${{ steps.tag.outputs.version }}"
+          PKG="nexus-io-${VER}-${{ matrix.target_name }}"
+          STAGE="dist/${PKG}"
+          mkdir -p "${STAGE}/include" "${STAGE}/docs"
+          cp "io/target/release/${{ matrix.bin_name }}" "${STAGE}/"
+          cp io/include/nexus_host_abi.h io/include/module.modulemap "${STAGE}/include/"
+          cp io/docs/BETA_RELEASE_GATE.md io/docs/PLATFORM_AND_HARDWARE_CONTRACT.md "${STAGE}/docs/"
+          # Emit deterministic dependency manifest (SBOM input) from locked Cargo metadata
+          cargo metadata --manifest-path io/Cargo.toml --locked --format-version 1 > "${STAGE}/sbom-cargo-metadata.json"
+          cd dist
+          if [[ "${{ matrix.archive_ext }}" == "zip" ]]; then
+            powershell -Command "Compress-Archive -Path '${PKG}' -DestinationPath '${PKG}.zip'"
+          else
+            tar -czf "${PKG}.tar.gz" "${PKG}"
+          fi
+      - name: Attest Build Provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/nexus-io-*.${{ matrix.archive_ext }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target_name }}
+          path: dist/nexus-io-*.${{ matrix.archive_ext }}
+
+  publish-github-release:
+    name: Generate Checksums & Publish GitHub Release
+    needs: [build-release-artifacts]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA-256 Checksums
+        working-directory: release-assets
+        shell: bash
+        run: |
+          sha256sum nexus-io-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish Release (Tag Push Only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref_name, 'beta') || contains(github.ref_name, 'rc') }}
+          generate_release_notes: true
+          files: |
+            release-assets/nexus-io-*
+            release-assets/SHA256SUMS.txt

@@ -54,7 +54,7 @@ jobs:
         run: bash io/scripts/ci/verify-jvm-jni.sh
 
   io-profiles-linux:
-    name: Nexus-IO Profiles & Distributed Suites (Linux)
+    name: Nexus-IO Profiles & Beta Acceptance (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -65,6 +65,9 @@ jobs:
       - name: Verify Modular Profiles, NexusDb Sharding & Distributed Hardware Fabric
         shell: bash
         run: bash io/scripts/ci/verify-profiles.sh
+      - name: Run Consolidated Beta Acceptance Gate (Control Plane, PQC, Vault, Compute, Faults, Multiprocess, CLI)
+        shell: bash
+        run: bash io/scripts/ci/verify-beta-acceptance.sh
 
   io-android-ndk:
     name: Android NDK (.so) & Gradle Host Build
@@ -101,11 +104,19 @@ jobs:
           fi
           echo "Using ANDROID_NDK_HOME=$NDK_DIR"
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_LATEST_HOME=$NDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_MIN_SDK=26" >> "$GITHUB_ENV"
       - name: Cross-Compile libnexus_io.so (arm64-v8a + x86_64)
         shell: bash
         run: |
-          bash io/mobile/android/build-android-ndk.sh
+          set -o pipefail
+          if ! bash io/mobile/android/build-android-ndk.sh 2>&1 | tee /tmp/android-ndk-build.log; then
+            ERR_SUMMARY="$(grep -E '(error(\[E[0-9]+\])?:|stderr|FAILED|undefined symbol|not found)' /tmp/android-ndk-build.log | tail -n 15 | tr '\n' ' ')"
+            echo "::error::Android NDK build failed: ${ERR_SUMMARY}"
+            exit 1
+          fi
           ls -lh io/mobile/android/app/src/main/jniLibs/arm64-v8a/libnexus_io.so
           ls -lh io/mobile/android/app/src/main/jniLibs/x86_64/libnexus_io.so
           nm -D io/mobile/android/app/src/main/jniLibs/x86_64/libnexus_io.so | grep Java_io_aerea_nexus_host_NexusNativeAbi_
@@ -130,7 +141,12 @@ jobs:
       - name: Build NexusIO.xcframework (iOS Device + Simulator)
         shell: bash
         run: |
-          bash io/mobile/ios/build-xcframework.sh
+          set -o pipefail
+          if ! bash io/mobile/ios/build-xcframework.sh 2>&1 | tee /tmp/ios-xcframework-build.log; then
+            ERR_SUMMARY="$(grep -E '(error(\[E[0-9]+\])?:|stderr|FAILED|undefined symbol|not found)' /tmp/ios-xcframework-build.log | tail -n 15 | tr '\n' ' ')"
+            echo "::error::iOS XCFramework build failed: ${ERR_SUMMARY}"
+            exit 1
+          fi
           ls -lh io/target/ios-xcframework/NexusIO.xcframework
       - name: Type-Check Swift Host Package against NexusIO.xcframework (iOS Simulator)
         shell: bash
