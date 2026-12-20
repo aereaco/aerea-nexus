@@ -2,7 +2,7 @@ import * as esbuild from "esbuild";
 import { denoPlugins } from "esbuild-deno-loader";
 import * as path from "std/path";
 import { minify as swcMinify } from "@swc/core";
-import { compress } from "brotli";
+import zlib from "node:zlib";
 import { walk } from "https://deno.land/std@0.212.0/fs/walk.ts";
 import { join as _joinPath } from "https://deno.land/std@0.224.0/path/mod.ts";
 import { parseArgs as _parseArgs } from "https://deno.land/std@0.224.0/cli/parse_args.ts";
@@ -401,28 +401,77 @@ async function buildBundle(options: BuildOptions = {}) {
       const minFile = outFile.replace(".js", ".min.js");
       const brFile = `${minFile}.br`;
 
-      console.log("Minifying with SWC...");
-      const code = await Deno.readTextFile(outFile);
-      const result = await swcMinify(code, {
-        module: true,
-        compress: { passes: 3 },
-        mangle: true
+      // Build production-defined bundle (strips __DEV__ branches + folds syntax before SWC pass)
+      const prodBuild = await esbuild.build({
+        ...esbuildOptions,
+        write: false,
+        minifySyntax: true,
+        define: { __DEV__: "false" },
+        drop: ["debugger"],
       });
-      const minified = result.code || code;
+      const prodCode = prodBuild.outputFiles?.[0]?.text || await Deno.readTextFile(outFile);
+
+      console.log("Minifying with SWC (ES2022, 4-pass compress, toplevel mangle)...");
+      const result = await swcMinify(prodCode, {
+        module: false,
+        ecma: 2022,
+        toplevel: true,
+        compress: {
+          ecma: 2022,
+          passes: 4,
+          toplevel: true,
+          unsafe_arrows: true,
+          drop_debugger: true,
+          pure_funcs: ["console.log", "console.debug"],
+        },
+        mangle: {
+          toplevel: true,
+        },
+      });
+      const minified = result.code || prodCode;
       await Deno.writeTextFile(minFile, minified);
       console.log(`Minified: ${minFile} (${(minified.length / 1024).toFixed(2)} KB)`);
 
-      const compressed = compress(new TextEncoder().encode(minified), 11);
+      const minBytes = new TextEncoder().encode(minified);
+      const compressed = zlib.brotliCompressSync(minBytes, {
+        params: {
+          [zlib.constants.BROTLI_PARAM_QUALITY]: 11,
+          [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
+          [zlib.constants.BROTLI_PARAM_LGWIN]: 24,
+        },
+      });
       await Deno.writeFile(brFile, compressed);
-      console.log(`Brotli compressed: ${brFile} (${(compressed.length / 1024).toFixed(2)} KB)`);
+      console.log(`Brotli compressed (q11 text): ${brFile} (${(compressed.length / 1024).toFixed(2)} KB)`);
+
+      if (typeof (zlib as unknown as { zstdCompressSync?: unknown }).zstdCompressSync === "function") {
+        const zstFile = `${minFile}.zst`;
+        const zstCompressed = (zlib as unknown as {
+          zstdCompressSync: (buf: Uint8Array, opts: unknown) => Uint8Array;
+        }).zstdCompressSync(minBytes, {
+          params: { [(zlib.constants as unknown as Record<string, number>).ZSTD_c_compressionLevel]: 22 },
+        });
+        await Deno.writeFile(zstFile, zstCompressed);
+        console.log(`Zstd compressed (l22): ${zstFile} (${(zstCompressed.length / 1024).toFixed(2)} KB)`);
+      }
 
       // Minify worker
       const minWorkerFile = workerOutFile.replace(".js", ".min.js");
       const workerCode = await Deno.readTextFile(workerOutFile);
       const workerResult = await swcMinify(workerCode, {
         module: true,
-        compress: { passes: 3 },
-        mangle: true
+        ecma: 2022,
+        toplevel: true,
+        compress: {
+          ecma: 2022,
+          passes: 4,
+          toplevel: true,
+          unsafe_arrows: true,
+          drop_debugger: true,
+          pure_funcs: ["console.log", "console.debug"],
+        },
+        mangle: {
+          toplevel: true,
+        },
       });
       const workerMinified = workerResult.code || workerCode;
       await Deno.writeTextFile(minWorkerFile, workerMinified);

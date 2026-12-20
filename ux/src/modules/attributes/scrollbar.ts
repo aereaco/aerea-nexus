@@ -47,7 +47,8 @@ export function buildScrollbarCSS(config?: Partial<ScrollbarConfig>): string {
   const fadeOut = typeof cfg.fadeOut === 'number' ? `${cfg.fadeOut}ms` : (cfg.fadeOut || cfg.fade || '0.4s');
   const fadeIn = typeof cfg.fadeIn === 'number' ? `${cfg.fadeIn}ms` : (cfg.fadeIn || '0.2s');
 
-  return `[style*="overflow"],[data-scrollbar],.overflow-y-auto,.overflow-x-auto,.overflow-auto,.scrollbar-none,.scrollbar-overlay-active{scrollbar-width:none !important}[style*="overflow"]::-webkit-scrollbar,[data-scrollbar]::-webkit-scrollbar,.overflow-y-auto::-webkit-scrollbar,.overflow-x-auto::-webkit-scrollbar,.overflow-auto::-webkit-scrollbar,.scrollbar-none::-webkit-scrollbar,.scrollbar-overlay-active::-webkit-scrollbar{display:none !important;width:0 !important;height:0 !important}[data-scrollbar]::-webkit-scrollbar-thumb,.overflow-y-auto::-webkit-scrollbar-thumb,.overflow-x-auto::-webkit-scrollbar-thumb,.overflow-auto::-webkit-scrollbar-thumb,.scrollbar-none::-webkit-scrollbar-thumb,.scrollbar-overlay-active::-webkit-scrollbar-thumb{display:none !important;background-color:transparent !important}:root,:host,[data-scrollbar_global]{--scrollbar-width:${width};--scrollbar-height:${height};--scrollbar-thumb:color-mix(in srgb,currentColor 30%,transparent);--scrollbar-thumb-hover:color-mix(in srgb,currentColor 50%,transparent);--scrollbar-thumb-active:color-mix(in srgb,currentColor 70%,transparent);--scrollbar-track:transparent;--scrollbar-thumb-radius:9999px;--scrollbar-fade-in:${fadeIn};--scrollbar-fade-out:${fadeOut}}.scrollbar-track-v{display:none;position:absolute;inset-block-start:0;inset-block-end:0;inset-inline-end:0;width:var(--scrollbar-width,0.625rem);overflow:visible;pointer-events:auto;z-index:50}.scrollbar-thumb-v{position:absolute;inset-block-start:0;inset-inline-start:0;width:100%;min-height:1.5rem;background-color:var(--scrollbar-thumb);border-radius:var(--scrollbar-thumb-radius,9999px);opacity:0;pointer-events:auto;cursor:grab;will-change:transform,opacity;transition:opacity var(--scrollbar-fade-out,0.4s) cubic-bezier(0.4,0,0.2,1),background-color 0.2s ease-out}.scrollbar-track-h{display:none;position:absolute;inset-block-end:0;inset-inline-start:0;inset-inline-end:0;height:var(--scrollbar-height,0.625rem);overflow:visible;pointer-events:auto;z-index:50}.scrollbar-thumb-h{position:absolute;inset-block-start:0;inset-inline-start:0;height:100%;min-width:1.5rem;background-color:var(--scrollbar-thumb);border-radius:var(--scrollbar-thumb-radius,9999px);opacity:0;pointer-events:auto;cursor:grab;will-change:transform,opacity;transition:opacity var(--scrollbar-fade-out,0.4s) cubic-bezier(0.4,0,0.2,1),background-color 0.2s ease-out}.scrollbar-track-v[style*="display:none"],.scrollbar-track-h[style*="display:none"]{display:none !important;pointer-events:none !important}.is-scrolling>.scrollbar-track-v>.scrollbar-thumb-v,.is-scrolling>.scrollbar-track-h>.scrollbar-thumb-h,.is-scrolling.scrollbar-track-v>.scrollbar-thumb-v,.is-scrolling.scrollbar-track-h>.scrollbar-thumb-h,.scrollbar-overlay-active.scrollbar-no-autohide>.scrollbar-track-v>.scrollbar-thumb-v,.scrollbar-overlay-active.scrollbar-no-autohide>.scrollbar-track-h>.scrollbar-thumb-h,.scrollbar-track-v:not([style*="display:none"]):hover>.scrollbar-thumb-v,.scrollbar-track-h:not([style*="display:none"]):hover>.scrollbar-thumb-h,.scrollbar-thumb-v.is-dragging,.scrollbar-thumb-h.is-dragging{opacity:1 !important;transition:opacity var(--scrollbar-fade-in,0.2s) ease-out,background-color 0.2s ease-out !important}.scrollbar-thumb-v:hover,.scrollbar-thumb-h:hover{background-color:var(--scrollbar-thumb-hover) !important}.scrollbar-thumb-v.is-dragging,.scrollbar-thumb-h.is-dragging{cursor:grabbing !important;background-color:var(--scrollbar-thumb-active) !important}`;
+  const S = ':is([style*="overflow"],[data-scrollbar],.overflow-y-auto,.overflow-x-auto,.overflow-auto,.scrollbar-none,.scrollbar-overlay-active)';
+  return `${S}{scrollbar-width:none!important}${S}::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}${S}::-webkit-scrollbar-thumb{display:none!important;background:0 0!important}:root,:host,[data-scrollbar_global]{--scrollbar-width:${width};--scrollbar-height:${height};--scrollbar-thumb:color-mix(in srgb,currentColor 30%,transparent);--scrollbar-thumb-hover:color-mix(in srgb,currentColor 50%,transparent);--scrollbar-thumb-active:color-mix(in srgb,currentColor 70%,transparent);--scrollbar-track:transparent;--scrollbar-thumb-radius:9999px;--scrollbar-fade-in:${fadeIn};--scrollbar-fade-out:${fadeOut}}.scrollbar-track-v,.scrollbar-track-h{display:none;position:absolute;inset-block-end:0;inset-inline-end:0;overflow:visible;pointer-events:auto;z-index:50}.scrollbar-track-v{inset-block-start:0;width:var(--scrollbar-width,.625rem)}.scrollbar-track-h{inset-inline-start:0;height:var(--scrollbar-height,.625rem)}.scrollbar-thumb-v,.scrollbar-thumb-h{position:absolute;inset-block-start:0;inset-inline-start:0;background:var(--scrollbar-thumb);border-radius:var(--scrollbar-thumb-radius,9999px);opacity:0;pointer-events:auto;cursor:grab;will-change:transform,opacity;transition:opacity var(--scrollbar-fade-out,.4s) cubic-bezier(.4,0,.2,1),background-color .2s ease-out}.scrollbar-thumb-v{width:100%;min-height:1.5rem}.scrollbar-thumb-h{height:100%;min-width:1.5rem}:is(.scrollbar-track-v,.scrollbar-track-h)[style*="display:none"]{display:none!important;pointer-events:none!important}:is(.is-scrolling,.scrollbar-overlay-active.scrollbar-no-autohide)>:is(.scrollbar-track-v,.scrollbar-track-h)>:is(.scrollbar-thumb-v,.scrollbar-thumb-h),:is(.is-scrolling,:not([style*="display:none"]):hover):is(.scrollbar-track-v,.scrollbar-track-h)>:is(.scrollbar-thumb-v,.scrollbar-thumb-h),:is(.scrollbar-thumb-v,.scrollbar-thumb-h).is-dragging{opacity:1!important;transition:opacity var(--scrollbar-fade-in,.2s) ease-out,background-color .2s ease-out!important}:is(.scrollbar-thumb-v,.scrollbar-thumb-h):hover{background:var(--scrollbar-thumb-hover)!important}:is(.scrollbar-thumb-v,.scrollbar-thumb-h).is-dragging{cursor:grabbing!important;background:var(--scrollbar-thumb-active)!important}`;
 }
 
 const scrollbarSheetRef: { sheet: CSSStyleSheet | null } = { sheet: null };
@@ -225,103 +226,57 @@ export class OverlayScrollbarInstance {
     };
     this.el.addEventListener('scroll', this.scrollHandler, { passive: true });
 
-    // Vertical Thumb Drag
-    if (this.thumbV) {
-      let startScrollTop = 0;
-      this.cleanups.push(
-        trackPointerDrag(this.thumbV, {
-          capture: true,
-          onStart: (e) => {
-            if (e.button !== 0) return false;
-            e.stopPropagation();
-            e.preventDefault();
-            this.thumbV!.classList.add('is-dragging');
-            startScrollTop = this.el.scrollTop;
-          },
-          onMove: (_e, delta) => {
-            const { clientHeight, scrollHeight } = this.el;
-            const thumbH = Math.max(24, (clientHeight / scrollHeight) * clientHeight);
-            const maxThumb = clientHeight - thumbH;
-            const maxScroll = scrollHeight - clientHeight;
-            if (maxThumb > 0) {
-              this.el.scrollTop = startScrollTop + (delta.dy / maxThumb) * maxScroll;
-            }
-          },
-          onEnd: () => {
-            this.thumbV?.classList.remove('is-dragging');
+    const bindAxis = (track: HTMLElement | null, thumb: HTMLElement | null, isV: boolean) => {
+      if (thumb) {
+        let startScroll = 0;
+        this.cleanups.push(
+          trackPointerDrag(thumb, {
+            capture: true,
+            onStart: (e) => {
+              if (e.button !== 0) return false;
+              e.stopPropagation();
+              e.preventDefault();
+              thumb.classList.add('is-dragging');
+              startScroll = isV ? this.el.scrollTop : this.el.scrollLeft;
+            },
+            onMove: (_e, delta) => {
+              const client = isV ? this.el.clientHeight : this.el.clientWidth;
+              const scroll = isV ? this.el.scrollHeight : this.el.scrollWidth;
+              const maxThumb = client - Math.max(24, (client / scroll) * client);
+              if (maxThumb <= 0) return;
+              const isRTL = !isV && window.getComputedStyle(this.el).direction === 'rtl';
+              const d = isV ? delta.dy : (isRTL ? -delta.dx : delta.dx);
+              const next = startScroll + (d / maxThumb) * (scroll - client);
+              if (isV) this.el.scrollTop = next; else this.el.scrollLeft = next;
+            },
+            onEnd: () => thumb.classList.remove('is-dragging'),
+          })
+        );
+      }
+
+      if (track) {
+        track.addEventListener('pointerdown', (e: PointerEvent) => {
+          if (e.target === thumb) return;
+          e.stopPropagation();
+          e.preventDefault();
+          const rect = track.getBoundingClientRect();
+          const isRTL = !isV && window.getComputedStyle(this.el).direction === 'rtl';
+          const clickPos = isV ? e.clientY - rect.top : (isRTL ? rect.right - e.clientX : e.clientX - rect.left);
+          const client = isV ? this.el.clientHeight : this.el.clientWidth;
+          const scroll = isV ? this.el.scrollHeight : this.el.scrollWidth;
+          const thumbSize = Math.max(24, (client / scroll) * client);
+          const maxThumb = client - thumbSize;
+          const maxScroll = scroll - client;
+          if (maxThumb > 0) {
+            const target = Math.max(0, Math.min(maxScroll, ((clickPos - thumbSize / 2) / maxThumb) * maxScroll));
+            if (isV) this.el.scrollTop = target; else this.el.scrollLeft = isRTL ? -target : target;
           }
-        })
-      );
-    }
+        });
+      }
+    };
 
-    // Horizontal Thumb Drag
-    if (this.thumbH) {
-      let startScrollLeft = 0;
-      this.cleanups.push(
-        trackPointerDrag(this.thumbH, {
-          capture: true,
-          onStart: (e) => {
-            if (e.button !== 0) return false;
-            e.stopPropagation();
-            e.preventDefault();
-            this.thumbH!.classList.add('is-dragging');
-            startScrollLeft = this.el.scrollLeft;
-          },
-          onMove: (_e, delta) => {
-            const isRTL = window.getComputedStyle(this.el).direction === 'rtl';
-            const { clientWidth, scrollWidth } = this.el;
-            const thumbW = Math.max(24, (clientWidth / scrollWidth) * clientWidth);
-            const maxThumb = clientWidth - thumbW;
-            const maxScroll = scrollWidth - clientWidth;
-            if (maxThumb > 0) {
-              const dx = isRTL ? -delta.dx : delta.dx;
-              this.el.scrollLeft = startScrollLeft + (dx / maxThumb) * maxScroll;
-            }
-          },
-          onEnd: () => {
-            this.thumbH?.classList.remove('is-dragging');
-          }
-        })
-      );
-    }
-
-    // Vertical Track Click-to-Scroll
-    if (this.trackV) {
-      this.trackV.addEventListener('pointerdown', (e: PointerEvent) => {
-        if (e.target === this.thumbV) return;
-        e.stopPropagation();
-        e.preventDefault();
-        const rect = this.trackV!.getBoundingClientRect();
-        const clickY = e.clientY - rect.top;
-        const { clientHeight, scrollHeight } = this.el;
-        const thumbH = Math.max(24, (clientHeight / scrollHeight) * clientHeight);
-        const maxThumb = clientHeight - thumbH;
-        const maxScroll = scrollHeight - clientHeight;
-        if (maxThumb > 0) {
-          this.el.scrollTop = Math.max(0, Math.min(maxScroll, ((clickY - thumbH / 2) / maxThumb) * maxScroll));
-        }
-      });
-    }
-
-    // Horizontal Track Click-to-Scroll
-    if (this.trackH) {
-      this.trackH.addEventListener('pointerdown', (e: PointerEvent) => {
-        if (e.target === this.thumbH) return;
-        e.stopPropagation();
-        e.preventDefault();
-        const isRTL = window.getComputedStyle(this.el).direction === 'rtl';
-        const rect = this.trackH!.getBoundingClientRect();
-        const clickX = isRTL ? rect.right - e.clientX : e.clientX - rect.left;
-        const { clientWidth, scrollWidth } = this.el;
-        const thumbW = Math.max(24, (clientWidth / scrollWidth) * clientWidth);
-        const maxThumb = clientWidth - thumbW;
-        const maxScroll = scrollWidth - clientWidth;
-        if (maxThumb > 0) {
-          const targetScroll = Math.max(0, Math.min(maxScroll, ((clickX - thumbW / 2) / maxThumb) * maxScroll));
-          this.el.scrollLeft = isRTL ? -targetScroll : targetScroll;
-        }
-      });
-    }
+    bindAxis(this.trackV, this.thumbV, true);
+    bindAxis(this.trackH, this.thumbH, false);
   }
 
   public destroy(): void {

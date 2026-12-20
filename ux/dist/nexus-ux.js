@@ -3708,7 +3708,7 @@ ${scripts}
   }
 
   // ux/src/modules/attributes/drag.ts
-  var DRAG_CSS = `[data-drag-item],[data-drag]:not([data-drag*="{"]):not([data-drag*="="]):not([data-drag-container]){user-select:none;-webkit-user-select:none;touch-action:none}[data-drag-item]:not([data-drag-handle]),[data-drag]:not([data-drag-handle]):not([data-drag*="{"]):not([data-drag*="="]):not([data-drag-container]){cursor:grab}[data-drag-item]:not([data-drag-handle]):active,[data-drag]:not([data-drag-handle]):not([data-drag*="{"]):not([data-drag*="="]):not([data-drag-container]):active{cursor:grabbing}[data-drag-handle],.handle{cursor:grab;touch-action:none}[data-drag-handle]:active,.handle:active{cursor:grabbing}[data-drag-nodrag]{cursor:default !important;touch-action:auto !important;pointer-events:auto !important}.draggable-drag,.drag-active{opacity:1 !important;box-shadow:0 25px 50px -12px rgba(0,0,0,0.35) !important;transform:scale(1.03) !important;cursor:grabbing !important;z-index:9999 !important;pointer-events:none !important}.draggable-ghost,.drag-ghost{opacity:0.4 !important;pointer-events:none !important;border:2px dashed color-mix(in srgb,currentColor 25%,transparent) !important;background-color:color-mix(in srgb,currentColor 10%,transparent) !important}.draggable-chosen,.drag-chosen{cursor:grabbing !important;opacity:0.85}.draggable-selected,[data-drag-item].selected{outline:2px solid var(--color-primary,#3b82f6) !important;outline-offset:2px !important}.draggable-swap-highlight{outline:2px dashed var(--color-warning,#f59e0b) !important;outline-offset:2px !important;transition:outline 0.15s ease !important}`;
+  var DRAG_CSS = `:is([data-drag-item],[data-drag]:not([data-drag*="{"]):not([data-drag*="="]):not([data-drag-container])){user-select:none;-webkit-user-select:none;touch-action:none;&:not([data-drag-handle]){cursor:grab;&:active{cursor:grabbing}}}:is([data-drag-handle],.handle){cursor:grab;touch-action:none;&:active{cursor:grabbing}}[data-drag-nodrag]{cursor:default!important;touch-action:auto!important;pointer-events:auto!important}.draggable-drag,.drag-active{opacity:1!important;box-shadow:0 25px 50px -12px rgba(0,0,0,.35)!important;transform:scale(1.03)!important;cursor:grabbing!important;z-index:9999!important;pointer-events:none!important}.draggable-ghost,.drag-ghost{opacity:.4!important;pointer-events:none!important;border:2px dashed color-mix(in srgb,currentColor 25%,transparent)!important;background:color-mix(in srgb,currentColor 10%,transparent)!important}.draggable-chosen,.drag-chosen{cursor:grabbing!important;opacity:.85}.draggable-selected,[data-drag-item].selected{outline:2px solid var(--color-primary,#3b82f6)!important;outline-offset:2px!important}.draggable-swap-highlight{outline:2px dashed var(--color-warning,#f59e0b)!important;outline-offset:2px!important;transition:outline .15s!important}`;
   var dragSheetRef = { sheet: null };
   function ensureDragStyles(root) {
     ensureAdoptedStylesheet(DRAG_CSS, dragSheetRef, root);
@@ -5076,7 +5076,7 @@ ${scripts}
     const dx = Math.abs(x1 - x2) / 2;
     return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
   };
-  var FLOW_CSS = `[data-flow]{position:relative;overflow:hidden;user-select:none;cursor:grab}[data-flow]:active{cursor:grabbing}[data-flow-viewport],[data-flow]>.flow-viewport,[data-flow]>[data-flow="viewport"]{position:absolute;inset:0;width:100%;height:100%;transform-origin:0 0}[data-flow-edges],.flow-edges{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:10}[data-flow-node]{position:absolute;top:0;left:0;cursor:grab;user-select:none}[data-flow-node]:active{cursor:grabbing}[data-flow-node].selected>*:first-child{box-shadow:0 0 0 2px var(--color-primary,#3b82f6),0 20px 25px -5px rgba(0,0,0,0.25)}[data-flow-handle]{position:absolute;width:0.75rem;height:0.75rem;border-radius:9999px;background-color:var(--color-primary,currentColor);border:2px solid var(--color-base-100,#ffffff);cursor:crosshair;z-index:20;box-sizing:border-box;transition:transform 0.15s ease}[data-flow-handle]:hover{transform:scale(1.25)}[data-flow-handle-side="left"],[data-flow-side="left"],[data-flow-handle="target"]:not([data-flow-side]):not([data-flow-handle-side]){left:0;top:50%;transform:translate(-50%,-50%)}[data-flow-handle-side="left"]:hover,[data-flow-side="left"]:hover,[data-flow-handle="target"]:not([data-flow-side]):not([data-flow-handle-side]):hover{transform:translate(-50%,-50%) scale(1.25)}[data-flow-handle-side="right"],[data-flow-side="right"],[data-flow-handle="source"]:not([data-flow-side]):not([data-flow-handle-side]){right:0;top:50%;transform:translate(50%,-50%)}[data-flow-handle-side="right"]:hover,[data-flow-side="right"]:hover,[data-flow-handle="source"]:not([data-flow-side]):not([data-flow-handle-side]):hover{transform:translate(50%,-50%) scale(1.25)}[data-flow-handle-side="top"],[data-flow-side="top"]{top:0;left:50%;transform:translate(-50%,-50%)}[data-flow-handle-side="top"]:hover,[data-flow-side="top"]:hover{transform:translate(-50%,-50%) scale(1.25)}[data-flow-handle-side="bottom"],[data-flow-side="bottom"]{bottom:0;left:50%;transform:translate(-50%,50%)}[data-flow-handle-side="bottom"]:hover,[data-flow-side="bottom"]:hover{transform:translate(-50%,50%) scale(1.25)}.flow-edge-interaction{fill:none;stroke:transparent;stroke-width:20px;cursor:pointer;pointer-events:stroke}.flow-edge{fill:none;stroke:currentColor;stroke-width:2px;opacity:0.75;cursor:pointer;pointer-events:stroke;transition:opacity 0.15s ease,stroke-width 0.15s ease,stroke 0.15s ease}.flow-edge:hover,.flow-edge-interaction:hover + .flow-edge{opacity:1;stroke-width:3.5px;stroke:var(--color-primary,#3b82f6)}.flow-edge.selected{opacity:1;stroke:var(--color-accent,#00cdb7) !important;stroke-width:4px !important;filter:drop-shadow(0 0 6px var(--color-accent,#00cdb7))}.flow-edge-label-group.selected .flow-edge-label-bg{stroke:var(--color-accent,#00cdb7) !important;stroke-width:2px !important;fill:var(--color-base-200,#334155)}.flow-node-toolbar{position:absolute;z-index:40;pointer-events:auto;transition:opacity 0.15s ease,transform 0.15s ease}.flow-node-toolbar-top{bottom:100%;left:50%;transform:translate(-50%,-8px)}.flow-node-toolbar-bottom{top:100%;left:50%;transform:translate(-50%,8px)}.flow-edge-reconnect-handle{width:12px;height:12px;border-radius:9999px;background-color:var(--color-accent,#00cdb7);border:2px solid var(--color-base-100,#1e293b);cursor:grab;position:absolute;transform:translate(-50%,-50%);z-index:60;box-shadow:0 0 8px var(--color-accent,#00cdb7);pointer-events:auto}.flow-edge-reconnect-handle:active{cursor:grabbing}.flow-edge-animated{stroke-dasharray:6 4;animation:flow-edge-dash 0.8s linear infinite}@keyframes flow-edge-dash{from{stroke-dashoffset:20}to{stroke-dashoffset:0}}.flow-edge-preview{pointer-events:none;stroke-dasharray:4 4}.flow-selection-rect{position:absolute;border:1.5px dashed var(--color-primary,#3b82f6);background-color:color-mix(in srgb,var(--color-primary,#3b82f6) 12%,transparent);pointer-events:none;z-index:50;border-radius:4px}[data-flow-node].selected>*{outline:2px solid var(--color-primary,#3b82f6);outline-offset:2px}.flow-resizer{position:absolute;inset:-2px;pointer-events:none;opacity:0;transition:opacity 0.15s ease}[data-flow-node]:hover .flow-resizer,[data-flow-node].selected .flow-resizer{opacity:1}.flow-resize-handle{position:absolute;width:8px;height:8px;background-color:var(--color-base-100,#ffffff);border:1.5px solid var(--color-primary,#3b82f6);border-radius:2px;z-index:30;box-sizing:border-box;pointer-events:all}.flow-resize-handle.top-left{top:-4px;left:-4px;cursor:nwse-resize}.flow-resize-handle.top-right{top:-4px;right:-4px;cursor:nesw-resize}.flow-resize-handle.bottom-left{bottom:-4px;left:-4px;cursor:nesw-resize}.flow-resize-handle.bottom-right{bottom:-4px;right:-4px;cursor:nwse-resize}.flow-resize-handle.top{top:-4px;left:50%;transform:translateX(-50%);cursor:ns-resize}.flow-resize-handle.bottom{bottom:-4px;left:50%;transform:translateX(-50%);cursor:ns-resize}.flow-resize-handle.left{left:-4px;top:50%;transform:translateY(-50%);cursor:ew-resize}.flow-resize-handle.right{right:-4px;top:50%;transform:translateY(-50%);cursor:ew-resize}.flow-minimap{position:absolute;bottom:1rem;right:1rem;width:160px;height:100px;background-color:color-mix(in srgb,var(--color-base-100,#ffffff) 85%,transparent);backdrop-filter:blur(8px);border:1px solid color-mix(in srgb,var(--color-base-content,#000) 15%,transparent);border-radius:0.75rem;overflow:hidden;box-shadow:0 4px 6px -1px rgba(0,0,0,0.1);z-index:35}.flow-minimap-svg{width:100%;height:100%}.flow-minimap-node{fill:var(--color-primary,#3b82f6);opacity:0.7}.flow-minimap-lens{fill:color-mix(in srgb,var(--color-primary,#3b82f6) 15%,transparent);stroke:var(--color-primary,#3b82f6);stroke-width:1.5px;cursor:grab}.flow-minimap-lens:active{cursor:grabbing}.flow-edge-label-group{pointer-events:all;cursor:pointer}.flow-edge-label-bg{fill:var(--color-base-100,#1e293b);stroke:color-mix(in srgb,currentColor 15%,transparent);stroke-width:1px;rx:4px}.flow-edge-label-text{fill:currentColor;font-size:10px;font-weight:600;text-anchor:middle;dominant-baseline:central}`;
+  var FLOW_CSS = `[data-flow]{--fp:var(--color-primary,#3b82f6);--fa:var(--color-accent,#00cdb7);position:relative;overflow:hidden;user-select:none;cursor:grab;&:active{cursor:grabbing}}[data-flow-viewport],[data-flow]>.flow-viewport,[data-flow]>[data-flow="viewport"]{position:absolute;inset:0;width:100%;height:100%;transform-origin:0 0}[data-flow-edges],.flow-edges{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:10}[data-flow-node]{position:absolute;top:0;left:0;cursor:grab;user-select:none;&:active{cursor:grabbing}&.selected>*:first-child{box-shadow:0 0 0 2px var(--fp),0 20px 25px -5px rgba(0,0,0,.25)}&.selected>*{outline:2px solid var(--fp);outline-offset:2px}&:hover .flow-resizer,&.selected .flow-resizer{opacity:1}}[data-flow-handle]{position:absolute;width:.75rem;height:.75rem;border-radius:9999px;background:var(--fp,currentColor);border:2px solid var(--color-base-100,#fff);cursor:crosshair;z-index:20;box-sizing:border-box;transition:transform .15s;&:hover{transform:scale(1.25)}}:is([data-flow-handle-side="left"],[data-flow-side="left"],[data-flow-handle="target"]:not([data-flow-side]):not([data-flow-handle-side])){left:0;top:50%;transform:translate(-50%,-50%);&:hover{transform:translate(-50%,-50%) scale(1.25)}}:is([data-flow-handle-side="right"],[data-flow-side="right"],[data-flow-handle="source"]:not([data-flow-side]):not([data-flow-handle-side])){right:0;top:50%;transform:translate(50%,-50%);&:hover{transform:translate(50%,-50%) scale(1.25)}}:is([data-flow-handle-side="top"],[data-flow-side="top"]){top:0;left:50%;transform:translate(-50%,-50%);&:hover{transform:translate(-50%,-50%) scale(1.25)}}:is([data-flow-handle-side="bottom"],[data-flow-side="bottom"]){bottom:0;left:50%;transform:translate(-50%,50%);&:hover{transform:translate(-50%,50%) scale(1.25)}}.flow-edge-interaction{fill:none;stroke:transparent;stroke-width:20px;cursor:pointer;pointer-events:stroke}.flow-edge{fill:none;stroke:currentColor;stroke-width:2px;opacity:.75;cursor:pointer;pointer-events:stroke;transition:opacity .15s,stroke-width .15s,stroke .15s;&:hover,.flow-edge-interaction:hover+&{opacity:1;stroke-width:3.5px;stroke:var(--fp)}&.selected{opacity:1;stroke:var(--fa)!important;stroke-width:4px!important;filter:drop-shadow(0 0 6px var(--fa))}}.flow-edge-label-group{pointer-events:all;cursor:pointer;&.selected .flow-edge-label-bg{stroke:var(--fa)!important;stroke-width:2px!important;fill:var(--color-base-200,#334155)}}.flow-node-toolbar{position:absolute;z-index:40;pointer-events:auto;transition:opacity .15s,transform .15s}.flow-node-toolbar-top{bottom:100%;left:50%;transform:translate(-50%,-8px)}.flow-node-toolbar-bottom{top:100%;left:50%;transform:translate(-50%,8px)}.flow-edge-reconnect-handle{width:12px;height:12px;border-radius:9999px;background:var(--fa);border:2px solid var(--color-base-100,#1e293b);cursor:grab;position:absolute;transform:translate(-50%,-50%);z-index:60;box-shadow:0 0 8px var(--fa);pointer-events:auto;&:active{cursor:grabbing}}.flow-edge-animated{stroke-dasharray:6 4;animation:flow-edge-dash .8s linear infinite}@keyframes flow-edge-dash{from{stroke-dashoffset:20}to{stroke-dashoffset:0}}.flow-edge-preview{pointer-events:none;stroke-dasharray:4 4}.flow-selection-rect{position:absolute;border:1.5px dashed var(--fp);background:color-mix(in srgb,var(--fp) 12%,transparent);pointer-events:none;z-index:50;border-radius:4px}.flow-resizer{position:absolute;inset:-2px;pointer-events:none;opacity:0;transition:opacity .15s}.flow-resize-handle{position:absolute;width:8px;height:8px;background:var(--color-base-100,#fff);border:1.5px solid var(--fp);border-radius:2px;z-index:30;box-sizing:border-box;pointer-events:all;&.top-left{top:-4px;left:-4px;cursor:nwse-resize}&.top-right{top:-4px;right:-4px;cursor:nesw-resize}&.bottom-left{bottom:-4px;left:-4px;cursor:nesw-resize}&.bottom-right{bottom:-4px;right:-4px;cursor:nwse-resize}&.top{top:-4px;left:50%;transform:translateX(-50%);cursor:ns-resize}&.bottom{bottom:-4px;left:50%;transform:translateX(-50%);cursor:ns-resize}&.left{left:-4px;top:50%;transform:translateY(-50%);cursor:ew-resize}&.right{right:-4px;top:50%;transform:translateY(-50%);cursor:ew-resize}}.flow-minimap{position:absolute;bottom:1rem;right:1rem;width:160px;height:100px;background:color-mix(in srgb,var(--color-base-100,#fff) 85%,transparent);backdrop-filter:blur(8px);border:1px solid color-mix(in srgb,var(--color-base-content,#000) 15%,transparent);border-radius:.75rem;overflow:hidden;box-shadow:0 4px 6px -1px rgba(0,0,0,.1);z-index:35}.flow-minimap-svg{width:100%;height:100%}.flow-minimap-node{fill:var(--fp);opacity:.7}.flow-minimap-lens{fill:color-mix(in srgb,var(--fp) 15%,transparent);stroke:var(--fp);stroke-width:1.5px;cursor:grab;&:active{cursor:grabbing}}.flow-edge-label-bg{fill:var(--color-base-100,#1e293b);stroke:color-mix(in srgb,currentColor 15%,transparent);stroke-width:1px;rx:4px}.flow-edge-label-text{fill:currentColor;font-size:10px;font-weight:600;text-anchor:middle;dominant-baseline:central}`;
   var flowSheetRef = { sheet: null };
   var activeFlowElement = null;
   function ensureFlowStyles(root) {
@@ -7252,7 +7252,7 @@ ${scripts}
     ensureMarkdownStyles: () => ensureMarkdownStyles,
     parseMarkdown: () => parseMarkdown
   });
-  var MARKDOWN_BASE_CSS = `[data-markdown]{line-height:1.65;color:inherit;word-break:break-word}[data-markdown] h1,[data-markdown] .nexus-h1{font-size:2rem;font-weight:800;margin-top:2rem;margin-bottom:1rem;letter-spacing:-0.025em;border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-bottom:0.5rem}[data-markdown] h2,[data-markdown] .nexus-h2{font-size:1.5rem;font-weight:700;margin-top:1.75rem;margin-bottom:0.75rem;border-bottom:1px solid color-mix(in srgb,currentColor 10%,transparent);padding-bottom:0.375rem}[data-markdown] h3,[data-markdown] .nexus-h3{font-size:1.25rem;font-weight:700;margin-top:1.5rem;margin-bottom:0.625rem}[data-markdown] h4,[data-markdown] .nexus-h4{font-size:1.1rem;font-weight:600;margin-top:1.25rem;margin-bottom:0.5rem}[data-markdown] h5,[data-markdown] .nexus-h5{font-size:1rem;font-weight:600;margin-top:1rem;margin-bottom:0.375rem}[data-markdown] h6,[data-markdown] .nexus-h6{font-size:0.875rem;font-weight:600;margin-top:0.75rem;margin-bottom:0.25rem;text-transform:uppercase;letter-spacing:0.05em;opacity:0.7}[data-markdown] .nexus-heading{display:flex;align-items:center}[data-markdown] .nexus-anchor-link{opacity:0;margin-left:0.5rem;text-decoration:none;color:var(--color-primary,#3b82f6);font-family:ui-monospace,monospace;font-size:0.875rem;transition:opacity 0.15s ease}[data-markdown] .nexus-heading:hover .nexus-anchor-link{opacity:0.45}[data-markdown] .nexus-heading .nexus-anchor-link:hover{opacity:1 !important}[data-markdown] p,[data-markdown] .nexus-p{margin-bottom:0.75rem;line-height:1.65;font-size:0.875rem}[data-markdown] a.nexus-link,[data-markdown] a:not([class]){color:var(--color-primary,#3b82f6);text-decoration:underline;text-underline-offset:3px;font-weight:500;transition:color 0.15s ease}[data-markdown] code.nexus-inline-code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:0.875em;padding:0.15em 0.35em;border-radius:0.25rem;background-color:color-mix(in srgb,currentColor 8%,transparent);border:1px solid color-mix(in srgb,currentColor 12%,transparent);color:var(--color-primary,#3b82f6)}[data-markdown] .nexus-code-block{position:relative;margin:1rem 0;border-radius:0.75rem;overflow:hidden;border:1px solid color-mix(in srgb,currentColor 12%,transparent);background-color:color-mix(in srgb,currentColor 5%,transparent)}[data-markdown] .nexus-code-header{display:flex;align-items:center;justify-content:space-between;padding:0.375rem 1rem;font-family:ui-monospace,monospace;font-size:0.75rem;background-color:color-mix(in srgb,currentColor 8%,transparent);border-bottom:1px solid color-mix(in srgb,currentColor 8%,transparent);opacity:0.8}[data-markdown] .nexus-code-lang{font-weight:600;text-transform:uppercase;letter-spacing:0.05em}[data-markdown] .nexus-copy-btn{display:inline-flex;align-items:center;gap:0.25rem;background:transparent;border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:0.25rem;padding:0.2rem 0.5rem;font-size:0.75rem;font-family:inherit;color:inherit;cursor:pointer;transition:background 0.15s ease,border-color 0.15s ease}[data-markdown] .nexus-copy-btn:hover{background:color-mix(in srgb,currentColor 10%,transparent)}[data-markdown] .nexus-code-pre{margin:0;padding:1rem;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:0.875rem;line-height:1.6}[data-markdown] .nexus-blockquote{border-left:4px solid var(--color-primary,#3b82f6);background-color:color-mix(in srgb,var(--color-primary,#3b82f6) 6%,transparent);padding:0.625rem 1rem;margin:1rem 0;font-style:italic;border-radius:0 0.5rem 0.5rem 0;opacity:0.95}[data-markdown] .nexus-alert{display:flex;align-items:flex-start;gap:0.75rem;margin:1rem 0;padding:0.875rem 1rem;border-radius:0.75rem;border:1px solid;box-shadow:0 1px 2px rgba(0,0,0,0.05)}[data-markdown] .nexus-alert-icon{font-size:1.5rem;flex-shrink:0;margin-top:0.125rem}[data-markdown] .nexus-alert-body{flex:1;min-width:0;font-size:0.875rem}[data-markdown] .nexus-alert-title{font-weight:700;margin-bottom:0.125rem}[data-markdown] .nexus-alert-content{line-height:1.6;opacity:0.9}[data-markdown] .nexus-alert-note{background-color:color-mix(in srgb,var(--color-info,#0284c7) 10%,transparent);border-color:color-mix(in srgb,var(--color-info,#0284c7) 30%,transparent);color:var(--color-info-content,inherit)}[data-markdown] .nexus-alert-tip{background-color:color-mix(in srgb,var(--color-success,#16a34a) 10%,transparent);border-color:color-mix(in srgb,var(--color-success,#16a34a) 30%,transparent);color:var(--color-success-content,inherit)}[data-markdown] .nexus-alert-important{background-color:color-mix(in srgb,var(--color-secondary,#9333ea) 10%,transparent);border-color:color-mix(in srgb,var(--color-secondary,#9333ea) 30%,transparent);color:var(--color-secondary-content,inherit)}[data-markdown] .nexus-alert-warning{background-color:color-mix(in srgb,var(--color-warning,#d97706) 10%,transparent);border-color:color-mix(in srgb,var(--color-warning,#d97706) 30%,transparent);color:var(--color-warning-content,inherit)}[data-markdown] .nexus-alert-caution{background-color:color-mix(in srgb,var(--color-error,#dc2626) 10%,transparent);border-color:color-mix(in srgb,var(--color-error,#dc2626) 30%,transparent);color:var(--color-error-content,inherit)}[data-markdown] .nexus-table-wrapper{overflow-x:auto;margin:1rem 0;border-radius:0.75rem;border:1px solid color-mix(in srgb,currentColor 12%,transparent)}[data-markdown] .nexus-table{width:100%;border-collapse:collapse;text-align:left;font-size:0.875rem}[data-markdown] .nexus-table thead tr{background-color:color-mix(in srgb,currentColor 6%,transparent);border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent)}[data-markdown] .nexus-table th{padding:0.625rem 1rem;font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.05em}[data-markdown] .nexus-table td{padding:0.5rem 1rem;border-bottom:1px solid color-mix(in srgb,currentColor 6%,transparent)}[data-markdown] .nexus-table tbody tr:hover{background-color:color-mix(in srgb,currentColor 4%,transparent)}[data-markdown] .nexus-align-left{text-align:left}[data-markdown] .nexus-align-center{text-align:center}[data-markdown] .nexus-align-right{text-align:right}[data-markdown] ul.nexus-list-ul,[data-markdown] ol.nexus-list-ol{margin:0.75rem 0;padding-left:1.5rem}[data-markdown] li.nexus-list-item,[data-markdown] li.nexus-list-item-ordered{margin-bottom:0.25rem;font-size:0.875rem;line-height:1.6}[data-markdown] ul.nexus-task-list{list-style:none;padding-left:0;margin:0.75rem 0}[data-markdown] .nexus-task-item{display:flex;align-items:flex-start;gap:0.625rem;padding:0.25rem 0;font-size:0.875rem}[data-markdown] .nexus-checkbox{margin-top:0.2rem;accent-color:var(--color-primary,#3b82f6)}[data-markdown] .nexus-task-done{text-decoration:line-through;opacity:0.6}[data-markdown] hr.nexus-divider,[data-markdown] .nexus-divider{border:none;border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);margin:1.5rem 0}[data-markdown] .nexus-img{max-width:100%;height:auto;border-radius:0.75rem;margin:1rem 0;border:1px solid color-mix(in srgb,currentColor 12%,transparent)}`;
+  var MARKDOWN_BASE_CSS = `[data-markdown]{--p:var(--color-primary,#3b82f6);--b12:color-mix(in srgb,currentColor 12%,transparent);--b8:color-mix(in srgb,currentColor 8%,transparent);--b6:color-mix(in srgb,currentColor 6%,transparent);line-height:1.65;color:inherit;word-break:break-word;& h1,& .nexus-h1{font-size:2rem;font-weight:800;margin:2rem 0 1rem;letter-spacing:-.025em;border-bottom:1px solid var(--b12);padding-bottom:.5rem}& h2,& .nexus-h2{font-size:1.5rem;font-weight:700;margin:1.75rem 0 .75rem;border-bottom:1px solid color-mix(in srgb,currentColor 10%,transparent);padding-bottom:.375rem}& h3,& .nexus-h3{font-size:1.25rem;font-weight:700;margin:1.5rem 0 .625rem}& h4,& .nexus-h4{font-size:1.1rem;font-weight:600;margin:1.25rem 0 .5rem}& h5,& .nexus-h5{font-size:1rem;font-weight:600;margin:1rem 0 .375rem}& h6,& .nexus-h6{font-size:.875rem;font-weight:600;margin:.75rem 0 .25rem;text-transform:uppercase;letter-spacing:.05em;opacity:.7}& .nexus-heading{display:flex;align-items:center;&:hover .nexus-anchor-link{opacity:.45}}& .nexus-anchor-link{opacity:0;margin-left:.5rem;text-decoration:none;color:var(--p);font-family:ui-monospace,monospace;font-size:.875rem;transition:opacity .15s;&:hover{opacity:1!important}}& p,& .nexus-p{margin-bottom:.75rem;line-height:1.65;font-size:.875rem}& a.nexus-link,& a:not([class]){color:var(--p);text-decoration:underline;text-underline-offset:3px;font-weight:500;transition:color .15s}& code.nexus-inline-code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:.875em;padding:.15em .35em;border-radius:.25rem;background:var(--b8);border:1px solid var(--b12);color:var(--p)}& .nexus-code-block{position:relative;margin:1rem 0;border-radius:.75rem;overflow:hidden;border:1px solid var(--b12);background:color-mix(in srgb,currentColor 5%,transparent)}& .nexus-code-header{display:flex;align-items:center;justify-content:space-between;padding:.375rem 1rem;font-family:ui-monospace,monospace;font-size:.75rem;background:var(--b8);border-bottom:1px solid var(--b8);opacity:.8}& .nexus-code-lang{font-weight:600;text-transform:uppercase;letter-spacing:.05em}& .nexus-copy-btn{display:inline-flex;align-items:center;gap:.25rem;background:0 0;border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:.25rem;padding:.2rem .5rem;font-size:.75rem;font-family:inherit;color:inherit;cursor:pointer;transition:background .15s,border-color .15s;&:hover{background:color-mix(in srgb,currentColor 10%,transparent)}}& .nexus-code-pre{margin:0;padding:1rem;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:.875rem;line-height:1.6}& .nexus-blockquote{border-left:4px solid var(--p);background:color-mix(in srgb,var(--p) 6%,transparent);padding:.625rem 1rem;margin:1rem 0;font-style:italic;border-radius:0 .5rem .5rem 0;opacity:.95}& .nexus-alert{display:flex;align-items:flex-start;gap:.75rem;margin:1rem 0;padding:.875rem 1rem;border-radius:.75rem;border:1px solid;box-shadow:0 1px 2px rgba(0,0,0,.05)}& .nexus-alert-icon{font-size:1.5rem;flex-shrink:0;margin-top:.125rem}& .nexus-alert-body{flex:1;min-width:0;font-size:.875rem}& .nexus-alert-title{font-weight:700;margin-bottom:.125rem}& .nexus-alert-content{line-height:1.6;opacity:.9}& .nexus-alert-note{--a:var(--color-info,#0284c7);background:color-mix(in srgb,var(--a) 10%,transparent);border-color:color-mix(in srgb,var(--a) 30%,transparent);color:var(--color-info-content,inherit)}& .nexus-alert-tip{--a:var(--color-success,#16a34a);background:color-mix(in srgb,var(--a) 10%,transparent);border-color:color-mix(in srgb,var(--a) 30%,transparent);color:var(--color-success-content,inherit)}& .nexus-alert-important{--a:var(--color-secondary,#9333ea);background:color-mix(in srgb,var(--a) 10%,transparent);border-color:color-mix(in srgb,var(--a) 30%,transparent);color:var(--color-secondary-content,inherit)}& .nexus-alert-warning{--a:var(--color-warning,#d97706);background:color-mix(in srgb,var(--a) 10%,transparent);border-color:color-mix(in srgb,var(--a) 30%,transparent);color:var(--color-warning-content,inherit)}& .nexus-alert-caution{--a:var(--color-error,#dc2626);background:color-mix(in srgb,var(--a) 10%,transparent);border-color:color-mix(in srgb,var(--a) 30%,transparent);color:var(--color-error-content,inherit)}& .nexus-table-wrapper{overflow-x:auto;margin:1rem 0;border-radius:.75rem;border:1px solid var(--b12)}& .nexus-table{width:100%;border-collapse:collapse;text-align:left;font-size:.875rem;& thead tr{background:var(--b6);border-bottom:1px solid var(--b12)}& th{padding:.625rem 1rem;font-weight:600;font-size:.75rem;text-transform:uppercase;letter-spacing:.05em}& td{padding:.5rem 1rem;border-bottom:1px solid var(--b6)}& tbody tr:hover{background:color-mix(in srgb,currentColor 4%,transparent)}}& .nexus-align-left{text-align:left}& .nexus-align-center{text-align:center}& .nexus-align-right{text-align:right}& ul.nexus-list-ul,& ol.nexus-list-ol{margin:.75rem 0;padding-left:1.5rem}& li.nexus-list-item,& li.nexus-list-item-ordered{margin-bottom:.25rem;font-size:.875rem;line-height:1.6}& ul.nexus-task-list{list-style:none;padding-left:0;margin:.75rem 0}& .nexus-task-item{display:flex;align-items:flex-start;gap:.625rem;padding:.25rem 0;font-size:.875rem}& .nexus-checkbox{margin-top:.2rem;accent-color:var(--p)}& .nexus-task-done{text-decoration:line-through;opacity:.6}& hr.nexus-divider,& .nexus-divider{border:none;border-top:1px solid var(--b12);margin:1.5rem 0}& .nexus-img{max-width:100%;height:auto;border-radius:.75rem;margin:1rem 0;border:1px solid var(--b12)}}`;
   var markdownSheetRef = { sheet: null };
   function ensureMarkdownStyles(root) {
     ensureAdoptedStylesheet(MARKDOWN_BASE_CSS, markdownSheetRef, root);
@@ -9307,7 +9307,8 @@ ${match}</ul>
     const height = typeof cfg.height === "number" ? `${cfg.height * 0.25}rem` : cfg.height || width;
     const fadeOut = typeof cfg.fadeOut === "number" ? `${cfg.fadeOut}ms` : cfg.fadeOut || cfg.fade || "0.4s";
     const fadeIn = typeof cfg.fadeIn === "number" ? `${cfg.fadeIn}ms` : cfg.fadeIn || "0.2s";
-    return `[style*="overflow"],[data-scrollbar],.overflow-y-auto,.overflow-x-auto,.overflow-auto,.scrollbar-none,.scrollbar-overlay-active{scrollbar-width:none !important}[style*="overflow"]::-webkit-scrollbar,[data-scrollbar]::-webkit-scrollbar,.overflow-y-auto::-webkit-scrollbar,.overflow-x-auto::-webkit-scrollbar,.overflow-auto::-webkit-scrollbar,.scrollbar-none::-webkit-scrollbar,.scrollbar-overlay-active::-webkit-scrollbar{display:none !important;width:0 !important;height:0 !important}[data-scrollbar]::-webkit-scrollbar-thumb,.overflow-y-auto::-webkit-scrollbar-thumb,.overflow-x-auto::-webkit-scrollbar-thumb,.overflow-auto::-webkit-scrollbar-thumb,.scrollbar-none::-webkit-scrollbar-thumb,.scrollbar-overlay-active::-webkit-scrollbar-thumb{display:none !important;background-color:transparent !important}:root,:host,[data-scrollbar_global]{--scrollbar-width:${width};--scrollbar-height:${height};--scrollbar-thumb:color-mix(in srgb,currentColor 30%,transparent);--scrollbar-thumb-hover:color-mix(in srgb,currentColor 50%,transparent);--scrollbar-thumb-active:color-mix(in srgb,currentColor 70%,transparent);--scrollbar-track:transparent;--scrollbar-thumb-radius:9999px;--scrollbar-fade-in:${fadeIn};--scrollbar-fade-out:${fadeOut}}.scrollbar-track-v{display:none;position:absolute;inset-block-start:0;inset-block-end:0;inset-inline-end:0;width:var(--scrollbar-width,0.625rem);overflow:visible;pointer-events:auto;z-index:50}.scrollbar-thumb-v{position:absolute;inset-block-start:0;inset-inline-start:0;width:100%;min-height:1.5rem;background-color:var(--scrollbar-thumb);border-radius:var(--scrollbar-thumb-radius,9999px);opacity:0;pointer-events:auto;cursor:grab;will-change:transform,opacity;transition:opacity var(--scrollbar-fade-out,0.4s) cubic-bezier(0.4,0,0.2,1),background-color 0.2s ease-out}.scrollbar-track-h{display:none;position:absolute;inset-block-end:0;inset-inline-start:0;inset-inline-end:0;height:var(--scrollbar-height,0.625rem);overflow:visible;pointer-events:auto;z-index:50}.scrollbar-thumb-h{position:absolute;inset-block-start:0;inset-inline-start:0;height:100%;min-width:1.5rem;background-color:var(--scrollbar-thumb);border-radius:var(--scrollbar-thumb-radius,9999px);opacity:0;pointer-events:auto;cursor:grab;will-change:transform,opacity;transition:opacity var(--scrollbar-fade-out,0.4s) cubic-bezier(0.4,0,0.2,1),background-color 0.2s ease-out}.scrollbar-track-v[style*="display:none"],.scrollbar-track-h[style*="display:none"]{display:none !important;pointer-events:none !important}.is-scrolling>.scrollbar-track-v>.scrollbar-thumb-v,.is-scrolling>.scrollbar-track-h>.scrollbar-thumb-h,.is-scrolling.scrollbar-track-v>.scrollbar-thumb-v,.is-scrolling.scrollbar-track-h>.scrollbar-thumb-h,.scrollbar-overlay-active.scrollbar-no-autohide>.scrollbar-track-v>.scrollbar-thumb-v,.scrollbar-overlay-active.scrollbar-no-autohide>.scrollbar-track-h>.scrollbar-thumb-h,.scrollbar-track-v:not([style*="display:none"]):hover>.scrollbar-thumb-v,.scrollbar-track-h:not([style*="display:none"]):hover>.scrollbar-thumb-h,.scrollbar-thumb-v.is-dragging,.scrollbar-thumb-h.is-dragging{opacity:1 !important;transition:opacity var(--scrollbar-fade-in,0.2s) ease-out,background-color 0.2s ease-out !important}.scrollbar-thumb-v:hover,.scrollbar-thumb-h:hover{background-color:var(--scrollbar-thumb-hover) !important}.scrollbar-thumb-v.is-dragging,.scrollbar-thumb-h.is-dragging{cursor:grabbing !important;background-color:var(--scrollbar-thumb-active) !important}`;
+    const S = ':is([style*="overflow"],[data-scrollbar],.overflow-y-auto,.overflow-x-auto,.overflow-auto,.scrollbar-none,.scrollbar-overlay-active)';
+    return `${S}{scrollbar-width:none!important}${S}::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}${S}::-webkit-scrollbar-thumb{display:none!important;background:0 0!important}:root,:host,[data-scrollbar_global]{--scrollbar-width:${width};--scrollbar-height:${height};--scrollbar-thumb:color-mix(in srgb,currentColor 30%,transparent);--scrollbar-thumb-hover:color-mix(in srgb,currentColor 50%,transparent);--scrollbar-thumb-active:color-mix(in srgb,currentColor 70%,transparent);--scrollbar-track:transparent;--scrollbar-thumb-radius:9999px;--scrollbar-fade-in:${fadeIn};--scrollbar-fade-out:${fadeOut}}.scrollbar-track-v,.scrollbar-track-h{display:none;position:absolute;inset-block-end:0;inset-inline-end:0;overflow:visible;pointer-events:auto;z-index:50}.scrollbar-track-v{inset-block-start:0;width:var(--scrollbar-width,.625rem)}.scrollbar-track-h{inset-inline-start:0;height:var(--scrollbar-height,.625rem)}.scrollbar-thumb-v,.scrollbar-thumb-h{position:absolute;inset-block-start:0;inset-inline-start:0;background:var(--scrollbar-thumb);border-radius:var(--scrollbar-thumb-radius,9999px);opacity:0;pointer-events:auto;cursor:grab;will-change:transform,opacity;transition:opacity var(--scrollbar-fade-out,.4s) cubic-bezier(.4,0,.2,1),background-color .2s ease-out}.scrollbar-thumb-v{width:100%;min-height:1.5rem}.scrollbar-thumb-h{height:100%;min-width:1.5rem}:is(.scrollbar-track-v,.scrollbar-track-h)[style*="display:none"]{display:none!important;pointer-events:none!important}:is(.is-scrolling,.scrollbar-overlay-active.scrollbar-no-autohide)>:is(.scrollbar-track-v,.scrollbar-track-h)>:is(.scrollbar-thumb-v,.scrollbar-thumb-h),:is(.is-scrolling,:not([style*="display:none"]):hover):is(.scrollbar-track-v,.scrollbar-track-h)>:is(.scrollbar-thumb-v,.scrollbar-thumb-h),:is(.scrollbar-thumb-v,.scrollbar-thumb-h).is-dragging{opacity:1!important;transition:opacity var(--scrollbar-fade-in,.2s) ease-out,background-color .2s ease-out!important}:is(.scrollbar-thumb-v,.scrollbar-thumb-h):hover{background:var(--scrollbar-thumb-hover)!important}:is(.scrollbar-thumb-v,.scrollbar-thumb-h).is-dragging{cursor:grabbing!important;background:var(--scrollbar-thumb-active)!important}`;
   }
   var scrollbarSheetRef = { sheet: null };
   function ensureScrollbarStyles(root, config) {
@@ -9455,100 +9456,64 @@ ${match}</ul>
         triggerContainerMotion(this.el);
       };
       this.el.addEventListener("scroll", this.scrollHandler, { passive: true });
-      if (this.thumbV) {
-        let startScrollTop = 0;
-        this.cleanups.push(
-          trackPointerDrag(this.thumbV, {
-            capture: true,
-            onStart: (e) => {
-              if (e.button !== 0)
-                return false;
-              e.stopPropagation();
-              e.preventDefault();
-              this.thumbV.classList.add("is-dragging");
-              startScrollTop = this.el.scrollTop;
-            },
-            onMove: (_e, delta) => {
-              const { clientHeight, scrollHeight } = this.el;
-              const thumbH = Math.max(24, clientHeight / scrollHeight * clientHeight);
-              const maxThumb = clientHeight - thumbH;
-              const maxScroll = scrollHeight - clientHeight;
-              if (maxThumb > 0) {
-                this.el.scrollTop = startScrollTop + delta.dy / maxThumb * maxScroll;
-              }
-            },
-            onEnd: () => {
-              this.thumbV?.classList.remove("is-dragging");
+      const bindAxis = (track2, thumb, isV) => {
+        if (thumb) {
+          let startScroll = 0;
+          this.cleanups.push(
+            trackPointerDrag(thumb, {
+              capture: true,
+              onStart: (e) => {
+                if (e.button !== 0)
+                  return false;
+                e.stopPropagation();
+                e.preventDefault();
+                thumb.classList.add("is-dragging");
+                startScroll = isV ? this.el.scrollTop : this.el.scrollLeft;
+              },
+              onMove: (_e, delta) => {
+                const client = isV ? this.el.clientHeight : this.el.clientWidth;
+                const scroll = isV ? this.el.scrollHeight : this.el.scrollWidth;
+                const maxThumb = client - Math.max(24, client / scroll * client);
+                if (maxThumb <= 0)
+                  return;
+                const isRTL = !isV && window.getComputedStyle(this.el).direction === "rtl";
+                const d = isV ? delta.dy : isRTL ? -delta.dx : delta.dx;
+                const next = startScroll + d / maxThumb * (scroll - client);
+                if (isV)
+                  this.el.scrollTop = next;
+                else
+                  this.el.scrollLeft = next;
+              },
+              onEnd: () => thumb.classList.remove("is-dragging")
+            })
+          );
+        }
+        if (track2) {
+          track2.addEventListener("pointerdown", (e) => {
+            if (e.target === thumb)
+              return;
+            e.stopPropagation();
+            e.preventDefault();
+            const rect = track2.getBoundingClientRect();
+            const isRTL = !isV && window.getComputedStyle(this.el).direction === "rtl";
+            const clickPos = isV ? e.clientY - rect.top : isRTL ? rect.right - e.clientX : e.clientX - rect.left;
+            const client = isV ? this.el.clientHeight : this.el.clientWidth;
+            const scroll = isV ? this.el.scrollHeight : this.el.scrollWidth;
+            const thumbSize = Math.max(24, client / scroll * client);
+            const maxThumb = client - thumbSize;
+            const maxScroll = scroll - client;
+            if (maxThumb > 0) {
+              const target = Math.max(0, Math.min(maxScroll, (clickPos - thumbSize / 2) / maxThumb * maxScroll));
+              if (isV)
+                this.el.scrollTop = target;
+              else
+                this.el.scrollLeft = isRTL ? -target : target;
             }
-          })
-        );
-      }
-      if (this.thumbH) {
-        let startScrollLeft = 0;
-        this.cleanups.push(
-          trackPointerDrag(this.thumbH, {
-            capture: true,
-            onStart: (e) => {
-              if (e.button !== 0)
-                return false;
-              e.stopPropagation();
-              e.preventDefault();
-              this.thumbH.classList.add("is-dragging");
-              startScrollLeft = this.el.scrollLeft;
-            },
-            onMove: (_e, delta) => {
-              const isRTL = window.getComputedStyle(this.el).direction === "rtl";
-              const { clientWidth, scrollWidth } = this.el;
-              const thumbW = Math.max(24, clientWidth / scrollWidth * clientWidth);
-              const maxThumb = clientWidth - thumbW;
-              const maxScroll = scrollWidth - clientWidth;
-              if (maxThumb > 0) {
-                const dx = isRTL ? -delta.dx : delta.dx;
-                this.el.scrollLeft = startScrollLeft + dx / maxThumb * maxScroll;
-              }
-            },
-            onEnd: () => {
-              this.thumbH?.classList.remove("is-dragging");
-            }
-          })
-        );
-      }
-      if (this.trackV) {
-        this.trackV.addEventListener("pointerdown", (e) => {
-          if (e.target === this.thumbV)
-            return;
-          e.stopPropagation();
-          e.preventDefault();
-          const rect = this.trackV.getBoundingClientRect();
-          const clickY = e.clientY - rect.top;
-          const { clientHeight, scrollHeight } = this.el;
-          const thumbH = Math.max(24, clientHeight / scrollHeight * clientHeight);
-          const maxThumb = clientHeight - thumbH;
-          const maxScroll = scrollHeight - clientHeight;
-          if (maxThumb > 0) {
-            this.el.scrollTop = Math.max(0, Math.min(maxScroll, (clickY - thumbH / 2) / maxThumb * maxScroll));
-          }
-        });
-      }
-      if (this.trackH) {
-        this.trackH.addEventListener("pointerdown", (e) => {
-          if (e.target === this.thumbH)
-            return;
-          e.stopPropagation();
-          e.preventDefault();
-          const isRTL = window.getComputedStyle(this.el).direction === "rtl";
-          const rect = this.trackH.getBoundingClientRect();
-          const clickX = isRTL ? rect.right - e.clientX : e.clientX - rect.left;
-          const { clientWidth, scrollWidth } = this.el;
-          const thumbW = Math.max(24, clientWidth / scrollWidth * clientWidth);
-          const maxThumb = clientWidth - thumbW;
-          const maxScroll = scrollWidth - clientWidth;
-          if (maxThumb > 0) {
-            const targetScroll = Math.max(0, Math.min(maxScroll, (clickX - thumbW / 2) / maxThumb * maxScroll));
-            this.el.scrollLeft = isRTL ? -targetScroll : targetScroll;
-          }
-        });
-      }
+          });
+        }
+      };
+      bindAxis(this.trackV, this.thumbV, true);
+      bindAxis(this.trackH, this.thumbH, false);
     }
     destroy() {
       if (this.rafId !== null) {
@@ -11719,181 +11684,39 @@ ${match}</ul>
   }
 
   // ux/src/engine/predictive.ts
-  var Quadtree = class _Quadtree {
-    bounds;
-    capacity;
-    depth = 0;
-    points = [];
-    divided = false;
-    northeast = null;
-    northwest = null;
-    southeast = null;
-    southwest = null;
-    constructor(bounds, capacity = 10) {
-      this.bounds = bounds;
-      this.capacity = capacity;
-    }
-    insert(el, x, y) {
-      if (!this.contains(x, y))
-        return false;
-      if (this.points.length < this.capacity) {
-        this.points.push({ el, x, y });
-        return true;
-      }
-      let allIdentical = true;
-      for (let i = 0; i < this.points.length; i++) {
-        if (this.points[i].x !== x || this.points[i].y !== y) {
-          allIdentical = false;
-          break;
-        }
-      }
-      if (allIdentical || this.depth >= 8) {
-        this.points.push({ el, x, y });
-        return true;
-      }
-      if (!this.divided) {
-        this.subdivide();
-      }
-      return this.northeast.insert(el, x, y) || this.northwest.insert(el, x, y) || this.southeast.insert(el, x, y) || this.southwest.insert(el, x, y);
-    }
-    subdivide() {
-      const { x, y, width, height } = this.bounds;
-      const w = width / 2;
-      const h = height / 2;
-      this.northeast = new _Quadtree({ x: x + w, y, width: w, height: h }, this.capacity);
-      this.northwest = new _Quadtree({ x, y, width: w, height: h }, this.capacity);
-      this.southeast = new _Quadtree({ x: x + w, y: y + h, width: w, height: h }, this.capacity);
-      this.southwest = new _Quadtree({ x, y: y + h, width: w, height: h }, this.capacity);
-      this.northeast.depth = this.depth + 1;
-      this.northwest.depth = this.depth + 1;
-      this.southeast.depth = this.depth + 1;
-      this.southwest.depth = this.depth + 1;
-      this.divided = true;
-    }
-    contains(x, y) {
-      return x >= this.bounds.x && x <= this.bounds.x + this.bounds.width && y >= this.bounds.y && y <= this.bounds.y + this.bounds.height;
-    }
-    query(range, found = /* @__PURE__ */ new Set()) {
-      if (range.x > this.bounds.x + this.bounds.width || range.x + range.width < this.bounds.x || range.y > this.bounds.y + this.bounds.height || range.y + range.height < this.bounds.y) {
-        return found;
-      }
-      for (const p of this.points) {
-        if (p.x >= range.x && p.x <= range.x + range.width && p.y >= range.y && p.y <= range.y + range.height) {
-          found.add(p.el);
-        }
-      }
-      if (this.divided) {
-        this.northwest.query(range, found);
-        this.northeast.query(range, found);
-        this.southwest.query(range, found);
-        this.southeast.query(range, found);
-      }
-      return found;
-    }
-    clear() {
-      this.points = [];
-      if (this.divided) {
-        this.northwest?.clear();
-        this.northeast?.clear();
-        this.southwest?.clear();
-        this.southeast?.clear();
-        this.divided = false;
-      }
-    }
-  };
+  var WARM_PREFIXES = ["/_pages/", "/_components/", "/_assets/", "_pages/", "_components/", "_assets/"];
   var CorePredictiveEngine = class {
     history = [];
-    quadtree;
     candidateMap = /* @__PURE__ */ new Map();
     candidateRects = [];
-    viewportWidth = 1920;
-    viewportHeight = 1080;
     cleanupFns = [];
-    prewarmHook = null;
     activePredictiveNodes = /* @__PURE__ */ new Set();
-    eyeTrackingActive = false;
-    voiceIntentActive = false;
-    debugTracker;
-    fadeTimer = null;
+    prewarmManifest = /* @__PURE__ */ new Set();
     velocity = { x: 0, y: 0, z: 0, t: 1 };
     quadtreeDebounce = null;
-    scheduleQuadtreeRebuild() {
-      if (this.quadtreeDebounce !== null)
-        return;
-      if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-        this.quadtreeDebounce = window.requestIdleCallback(() => {
-          this.quadtreeDebounce = null;
-          this.rebuildQuadtree();
-        }, { timeout: 1e3 });
-      } else if (typeof window !== "undefined") {
-        this.quadtreeDebounce = window.setTimeout(() => {
-          this.quadtreeDebounce = null;
-          this.rebuildQuadtree();
-        }, 200);
-      }
-    }
+    fadeTimer = null;
+    prewarmHook = null;
+    eyeTrackingActive = false;
+    voiceIntentActive = false;
     constructor() {
-      if (typeof window !== "undefined") {
-        this.viewportWidth = window.innerWidth;
-        this.viewportHeight = window.innerHeight;
+      if (typeof window !== "undefined")
         this.init();
-      }
+    }
+    scheduleCandidateRebuild() {
+      if (this.quadtreeDebounce !== null || typeof window === "undefined")
+        return;
+      const ric = window.requestIdleCallback;
+      const run = () => {
+        this.quadtreeDebounce = null;
+        this.rebuildCandidates();
+      };
+      this.quadtreeDebounce = ric ? ric(run, { timeout: 1e3 }) : window.setTimeout(run, 200);
     }
     init() {
-      this.rebuildQuadtree();
+      this.rebuildCandidates();
       if (typeof window === "undefined")
         return;
-      const setupDebugTracker = () => {
-        if (typeof document !== "undefined" && document.body && document.documentElement.hasAttribute("data-debug") && !this.debugTracker) {
-          const svgNS = "http://www.w3.org/2000/svg";
-          const svg = document.createElementNS(svgNS, "svg");
-          svg.setAttribute("class", "nexus-predictive-tracker");
-          svg.style.position = "fixed";
-          svg.style.pointerEvents = "none";
-          svg.style.zIndex = "999999";
-          svg.style.overflow = "visible";
-          svg.style.transform = "translate(-50%, -50%)";
-          svg.style.width = "200px";
-          svg.style.height = "200px";
-          svg.style.left = "-1000px";
-          svg.style.top = "-1000px";
-          const halo = document.createElementNS(svgNS, "circle");
-          halo.setAttribute("cx", "100");
-          halo.setAttribute("cy", "100");
-          halo.setAttribute("r", "20");
-          halo.setAttribute("fill", "rgba(99, 102, 241, 0.15)");
-          halo.setAttribute("stroke", "rgba(99, 102, 241, 0.6)");
-          halo.setAttribute("stroke-width", "1.5");
-          svg.appendChild(halo);
-          const line = document.createElementNS(svgNS, "line");
-          line.setAttribute("x1", "100");
-          line.setAttribute("y1", "100");
-          line.setAttribute("x2", "100");
-          line.setAttribute("y2", "100");
-          line.setAttribute("stroke", "rgba(99, 102, 241, 0.6)");
-          line.setAttribute("stroke-width", "2");
-          line.setAttribute("stroke-dasharray", "3 3");
-          line.style.opacity = "0";
-          svg.appendChild(line);
-          const targetLine = document.createElementNS(svgNS, "line");
-          targetLine.setAttribute("x1", "100");
-          targetLine.setAttribute("y1", "100");
-          targetLine.setAttribute("x2", "100");
-          targetLine.setAttribute("y2", "100");
-          targetLine.setAttribute("stroke", "rgba(34, 197, 94, 0.8)");
-          targetLine.setAttribute("stroke-width", "2");
-          targetLine.style.opacity = "0";
-          svg.appendChild(targetLine);
-          document.body.appendChild(svg);
-          this.debugTracker = { svg, halo, line, targetLine };
-        }
-      };
-      if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", setupDebugTracker);
-      } else {
-        setupDebugTracker();
-      }
-      const onDomMutated = () => this.scheduleQuadtreeRebuild();
+      const onDomMutated = () => this.scheduleCandidateRebuild();
       document.addEventListener("ux:dom-mutated", onDomMutated, { passive: true });
       let predictionRaf = null;
       const schedulePrediction = () => {
@@ -11904,236 +11727,177 @@ ${match}</ul>
           this.processPrediction();
         });
       };
-      const onMouseMove = (e) => {
-        setupDebugTracker();
-        this.recordPoint(e.clientX, e.clientY, 0, performance.now());
+      const record = (x, y, z = 0) => {
+        this.history.push({ x, y, z, t: performance.now() });
+        if (this.history.length > 5)
+          this.history.shift();
         schedulePrediction();
       };
+      const onMouseMove = (e) => record(e.clientX, e.clientY);
       const onTouchStart = (e) => {
-        if (e.touches.length > 0) {
-          const touch = e.touches[0];
-          this.prewarmElementAtPoint(touch.clientX, touch.clientY);
-          this.recordPoint(touch.clientX, touch.clientY, 0, performance.now());
-        }
+        const t = e.touches[0];
+        if (!t)
+          return;
+        const el = document.elementFromPoint(t.clientX, t.clientY);
+        if (el instanceof HTMLElement)
+          this.prewarmElement(el);
+        record(t.clientX, t.clientY);
       };
       const onTouchMove = (e) => {
-        if (e.touches.length > 0) {
-          const touch = e.touches[0];
-          this.recordPoint(touch.clientX, touch.clientY, 0, performance.now());
-          schedulePrediction();
-        }
+        const t = e.touches[0];
+        if (t)
+          record(t.clientX, t.clientY);
       };
       const onPointerMove = (e) => {
-        if (e.pointerType === "pen") {
-          const z = e.pressure ? e.pressure * 10 : 1;
-          this.recordPoint(e.clientX, e.clientY, z, performance.now());
-          schedulePrediction();
-        }
+        if (e.pointerType === "pen")
+          record(e.clientX, e.clientY, e.pressure ? e.pressure * 10 : 1);
       };
       const onFocusIn = (e) => {
-        if (e.target instanceof HTMLElement && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)) {
-          this.prewarmElement(e.target);
+        const t = e.target;
+        if (t instanceof HTMLElement && !(t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement)) {
+          this.prewarmElement(t);
         }
       };
       let gamepadTimer = null;
-      let connectedGamepadsCount = 0;
+      let connectedGamepads = 0;
       const pollGamepad = () => {
-        if (connectedGamepadsCount <= 0) {
+        if (connectedGamepads <= 0) {
           gamepadTimer = null;
           return;
         }
-        if (typeof navigator !== "undefined" && navigator.getGamepads) {
-          const gamepads = navigator.getGamepads();
-          for (const gp of gamepads) {
-            if (gp && (gp.buttons.some((b) => b.pressed) || gp.axes.some((a) => Math.abs(a) > 0.2))) {
-              const active = document.activeElement;
-              if (active instanceof HTMLElement) {
-                this.prewarmElement(active);
-              }
-            }
+        for (const gp of navigator.getGamepads?.() || []) {
+          if (gp && (gp.buttons.some((b) => b.pressed) || gp.axes.some((a) => Math.abs(a) > 0.2))) {
+            if (document.activeElement instanceof HTMLElement)
+              this.prewarmElement(document.activeElement);
           }
         }
         gamepadTimer = requestAnimationFrame(pollGamepad);
       };
       const onGamepadConnected = () => {
-        connectedGamepadsCount++;
-        if (gamepadTimer === null) {
+        if (++connectedGamepads > 0 && gamepadTimer === null)
           gamepadTimer = requestAnimationFrame(pollGamepad);
-        }
       };
       const onGamepadDisconnected = () => {
-        connectedGamepadsCount = Math.max(0, connectedGamepadsCount - 1);
+        connectedGamepads = Math.max(0, connectedGamepads - 1);
       };
-      window.addEventListener("gamepadconnected", onGamepadConnected, { passive: true });
-      window.addEventListener("gamepaddisconnected", onGamepadDisconnected, { passive: true });
-      window.addEventListener("mousemove", onMouseMove, { passive: true });
-      window.addEventListener("touchstart", onTouchStart, { passive: true });
-      window.addEventListener("touchmove", onTouchMove, { passive: true });
-      window.addEventListener("pointermove", onPointerMove, { passive: true });
-      window.addEventListener("focusin", onFocusIn, { passive: true });
+      const winEvents = [
+        ["gamepadconnected", onGamepadConnected],
+        ["gamepaddisconnected", onGamepadDisconnected],
+        ["mousemove", onMouseMove],
+        ["touchstart", onTouchStart],
+        ["touchmove", onTouchMove],
+        ["pointermove", onPointerMove],
+        ["focusin", onFocusIn]
+      ];
+      for (const [ev, fn] of winEvents)
+        window.addEventListener(ev, fn, { passive: true });
       this.cleanupFns.push(() => {
         document.removeEventListener("ux:dom-mutated", onDomMutated);
-        window.removeEventListener("gamepadconnected", onGamepadConnected);
-        window.removeEventListener("gamepaddisconnected", onGamepadDisconnected);
-        window.removeEventListener("mousemove", onMouseMove);
-        window.removeEventListener("touchstart", onTouchStart);
-        window.removeEventListener("touchmove", onTouchMove);
-        window.removeEventListener("pointermove", onPointerMove);
-        window.removeEventListener("focusin", onFocusIn);
+        for (const [ev, fn] of winEvents)
+          window.removeEventListener(ev, fn);
         if (predictionRaf !== null)
           cancelAnimationFrame(predictionRaf);
-        if (gamepadTimer)
+        if (gamepadTimer !== null)
           cancelAnimationFrame(gamepadTimer);
         if (this.quadtreeDebounce !== null) {
-          if (typeof window.cancelIdleCallback === "function") {
-            window.cancelIdleCallback(this.quadtreeDebounce);
-          } else {
-            clearTimeout(this.quadtreeDebounce);
-          }
+          const cic = window.cancelIdleCallback;
+          cic ? cic(this.quadtreeDebounce) : clearTimeout(this.quadtreeDebounce);
         }
       });
-    }
-    recordPoint(x, y, z, t) {
-      this.history.push({ x, y, z, t });
-      if (this.history.length > 5)
-        this.history.shift();
-    }
-    prewarmManifest = /* @__PURE__ */ new Set();
-    parseSrcset(value) {
-      const urls = [];
-      if (!value)
-        return urls;
-      const candidates = value.split(",");
-      for (const cand of candidates) {
-        const trimmed = cand.trim();
-        if (!trimmed)
-          continue;
-        const urlToken = trimmed.split(/\s+/)[0];
-        if (urlToken)
-          urls.push(urlToken);
-      }
-      return urls;
     }
     extractTargetUrls(el) {
       const urls = [];
-      const href = el.getAttribute("href");
-      if (href)
-        urls.push(href);
-      const src = el.getAttribute("src");
-      if (src)
-        urls.push(src);
-      const action = el.getAttribute("action");
-      if (action)
-        urls.push(action);
-      const dataAttr = el.getAttribute("data");
-      if (dataAttr && el.tagName === "OBJECT")
-        urls.push(dataAttr);
+      for (const attr of ["href", "src", "action", "data-route-link"]) {
+        const v = el.getAttribute(attr);
+        if (v)
+          urls.push(v);
+      }
+      if (el.tagName === "OBJECT") {
+        const d = el.getAttribute("data");
+        if (d)
+          urls.push(d);
+      }
       const srcset = el.getAttribute("srcset");
-      if (srcset)
-        urls.push(...this.parseSrcset(srcset));
+      if (srcset) {
+        for (const part of srcset.split(",")) {
+          const tok = part.trim().split(/\s+/)[0];
+          if (tok)
+            urls.push(tok);
+        }
+      }
       const comp = el.getAttribute("data-component") || el.getAttribute("data-component-path");
       if (comp && !el.hasAttribute("data-route")) {
-        const trimmed = comp.trim();
-        if (trimmed.startsWith("'") && trimmed.endsWith("'") || trimmed.startsWith('"') && trimmed.endsWith('"')) {
-          urls.push(trimmed.slice(1, -1).trim());
-        } else if (!trimmed.includes(" ") && !trimmed.includes("||") && !trimmed.includes("&&") && (trimmed.startsWith("/") || trimmed.endsWith(".html") || trimmed.endsWith(".md"))) {
-          urls.push(trimmed);
+        const t = comp.trim();
+        if (t.startsWith("'") && t.endsWith("'") || t.startsWith('"') && t.endsWith('"')) {
+          urls.push(t.slice(1, -1).trim());
+        } else if (!/[ |&]/.test(t) && (t.startsWith("/") || t.endsWith(".html") || t.endsWith(".md"))) {
+          urls.push(t);
         }
       }
-      const routeLink = el.getAttribute("data-route-link");
-      if (routeLink)
-        urls.push(routeLink);
-      const isWarmableLocalTarget = (rawUrl) => {
-        const cleaned = rawUrl.trim();
-        return cleaned.startsWith("/_pages/") || cleaned.startsWith("/_components/") || cleaned.startsWith("/_assets/") || cleaned.startsWith("_pages/") || cleaned.startsWith("_components/") || cleaned.startsWith("_assets/");
-      };
-      return Array.from(new Set(urls.filter(isWarmableLocalTarget)));
+      const out = /* @__PURE__ */ new Set();
+      for (const raw of urls) {
+        const c = raw.trim();
+        if (WARM_PREFIXES.some((p) => c.startsWith(p)))
+          out.add(c);
+      }
+      return Array.from(out);
     }
-    rebuildQuadtree() {
-      this.quadtree = new Quadtree({
-        x: 0,
-        y: 0,
-        width: this.viewportWidth,
-        height: this.viewportHeight
-      });
+    rebuildCandidates() {
       this.candidateMap.clear();
       this.candidateRects = [];
-      let nextId = 1;
       if (typeof document === "undefined")
         return;
-      const candidates = document.querySelectorAll(
-        "a, button, input, [href], [data-route-link], [data-component], [data-on-click]"
-      );
-      const len = candidates.length;
+      const candidates = document.querySelectorAll("a,button,input,[href],[data-route-link],[data-component],[data-on-click]");
       const isLowTier = topology.getTier() < 2;
-      for (let i = 0; i < len; i++) {
+      let nextId = 1;
+      for (let i = 0; i < candidates.length; i++) {
         const el = candidates[i];
-        if (el instanceof HTMLElement) {
-          const rect = el.getBoundingClientRect();
-          if (rect.width > 0 && rect.height > 0) {
-            const id = nextId++;
-            this.candidateMap.set(id, el);
-            this.candidateRects.push({
-              id,
-              left: rect.left,
-              top: rect.top,
-              width: rect.width,
-              height: rect.height
-            });
-            const centerX = rect.left + rect.width / 2;
-            const centerY = rect.top + rect.height / 2;
-            this.quadtree.insert(el, centerX, centerY);
-            if (isLowTier && !el.__nxsPrewarmAttached) {
-              el.__nxsPrewarmAttached = true;
-              el.addEventListener("pointerenter", () => this.prewarmElement(el), { passive: true });
-            }
-          }
+        if (!(el instanceof HTMLElement))
+          continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0)
+          continue;
+        const id = nextId++;
+        this.candidateMap.set(id, el);
+        this.candidateRects.push({ id, left: r.left, top: r.top, width: r.width, height: r.height });
+        if (isLowTier && !el.__nxsPrewarmAttached) {
+          el.__nxsPrewarmAttached = true;
+          el.addEventListener("pointerenter", () => this.prewarmElement(el), { passive: true });
         }
       }
     }
+    applyPredictiveNodes(next) {
+      next.forEach((n) => {
+        if (!this.activePredictiveNodes.has(n))
+          this.prewarmElement(n);
+      });
+      this.activePredictiveNodes.forEach((n) => {
+        if (!next.has(n)) {
+          n.classList.remove("nexus-predictive-warm");
+          n.dispatchEvent(new CustomEvent("nexus:predictive-cool"));
+        }
+      });
+      this.activePredictiveNodes = next;
+    }
     async processPrediction() {
-      if (this.history.length < 3)
+      if (this.history.length < 3 || topology.getTier() < 2)
         return;
-      const isLowTier = topology.getTier() < 2;
-      if (isLowTier) {
-        return;
-      }
       try {
         const result = await topology.executeTask("PREDICT_TRAJECTORY", {
           history: this.history,
           candidates: this.candidateRects
         });
-        if (!result || !result.matchedIds)
+        if (result?.matchedIds) {
+          const next2 = /* @__PURE__ */ new Set();
+          for (let i = 0; i < result.matchedIds.length; i++) {
+            const el = this.candidateMap.get(result.matchedIds[i]);
+            if (el)
+              next2.add(el);
+          }
+          this.applyPredictiveNodes(next2);
           return;
-        if (this.debugTracker && result.snappedTarget) {
-          const p22 = this.history[this.history.length - 1];
-          const targetX = 100 + (result.snappedTarget.cx - p22.x);
-          const targetY = 100 + (result.snappedTarget.cy - p22.y);
-          this.debugTracker.targetLine.setAttribute("x2", targetX.toString());
-          this.debugTracker.targetLine.setAttribute("y2", targetY.toString());
-          this.debugTracker.targetLine.style.opacity = "1";
         }
-        const newPredictiveNodes2 = /* @__PURE__ */ new Set();
-        const matchedLen = result.matchedIds.length;
-        for (let i = 0; i < matchedLen; i++) {
-          const el = this.candidateMap.get(result.matchedIds[i]);
-          if (el)
-            newPredictiveNodes2.add(el);
-        }
-        newPredictiveNodes2.forEach((node) => {
-          if (!this.activePredictiveNodes.has(node)) {
-            this.prewarmElement(node);
-          }
-        });
-        this.activePredictiveNodes.forEach((node) => {
-          if (!newPredictiveNodes2.has(node)) {
-            node.classList.remove("nexus-predictive-warm");
-            node.dispatchEvent(new CustomEvent("nexus:predictive-cool"));
-          }
-        });
-        this.activePredictiveNodes = newPredictiveNodes2;
-        return;
-      } catch (_err) {
+      } catch {
       }
       const p0 = this.history[this.history.length - 3];
       const p2 = this.history[this.history.length - 1];
@@ -12142,162 +11906,87 @@ ${match}</ul>
         return;
       const vx = (p2.x - p0.x) / dt;
       const vy = (p2.y - p0.y) / dt;
-      const speed = Math.sqrt(vx * vx + vy * vy);
+      const speed = Math.hypot(vx, vy);
       this.velocity = { x: vx, y: vy, z: 0, t: dt };
-      if (this.debugTracker) {
-        this.debugTracker.svg.style.left = `${p2.x}px`;
-        this.debugTracker.svg.style.top = `${p2.y}px`;
-        const targetR = Math.min(80, Math.max(20, 20 + speed * 0.05));
-        this.debugTracker.halo.setAttribute("r", targetR.toString());
-        const trajX = 100 + vx * 0.1;
-        const trajY = 100 + vy * 0.1;
-        this.debugTracker.line.setAttribute("x2", trajX.toString());
-        this.debugTracker.line.setAttribute("y2", trajY.toString());
-        this.debugTracker.line.style.opacity = speed > 30 ? "1" : "0";
-      }
       if (this.fadeTimer)
         clearTimeout(this.fadeTimer);
       this.fadeTimer = setTimeout(() => {
         this.velocity = { x: 0, y: 0, z: 0, t: 1 };
-        if (this.debugTracker) {
-          this.debugTracker.line.style.opacity = "0";
-          this.debugTracker.targetLine.style.opacity = "0";
-        }
       }, 150);
       if (speed < 50)
         return;
-      const timeHorizon = 0.15;
-      const projX = p2.x + vx * timeHorizon;
-      const projY = p2.y + vy * timeHorizon;
+      const projX = p2.x + vx * 0.15;
+      const projY = p2.y + vy * 0.15;
       const minX = Math.min(p2.x, projX) - 20;
       const minY = Math.min(p2.y, projY) - 20;
       const maxX = Math.max(p2.x, projX) + 20;
       const maxY = Math.max(p2.y, projY) + 20;
-      const range = {
-        x: minX,
-        y: minY,
-        width: maxX - minX,
-        height: maxY - minY
-      };
-      const newPredictiveNodes = this.quadtree.query(range);
-      let snappedTarget = void 0;
-      let minD = Infinity;
-      newPredictiveNodes.forEach((target) => {
-        const rect = target.getBoundingClientRect();
-        const cx = rect.left + rect.width / 2;
-        const cy = rect.top + rect.height / 2;
-        const d = Math.hypot(cx - projX, cy - projY);
-        if (d < minD) {
-          minD = d;
-          snappedTarget = { cx, cy };
-        }
-      });
-      if (this.debugTracker) {
-        if (snappedTarget) {
-          const target = snappedTarget;
-          const targetX = 100 + (target.cx - p2.x);
-          const targetY = 100 + (target.cy - p2.y);
-          this.debugTracker.targetLine.setAttribute("x2", targetX.toString());
-          this.debugTracker.targetLine.setAttribute("y2", targetY.toString());
-          this.debugTracker.targetLine.style.opacity = "1";
-        } else {
-          this.debugTracker.targetLine.style.opacity = "0";
+      const next = /* @__PURE__ */ new Set();
+      for (let i = 0; i < this.candidateRects.length; i++) {
+        const c = this.candidateRects[i];
+        const cx = c.left + c.width / 2;
+        const cy = c.top + c.height / 2;
+        if (cx >= minX && cx <= maxX && cy >= minY && cy <= maxY) {
+          const el = this.candidateMap.get(c.id);
+          if (el)
+            next.add(el);
         }
       }
-      newPredictiveNodes.forEach((node) => {
-        if (!this.activePredictiveNodes.has(node)) {
-          this.prewarmElement(node);
-        }
-      });
-      this.activePredictiveNodes.forEach((node) => {
-        if (!newPredictiveNodes.has(node)) {
-          node.classList.remove("nexus-predictive-warm");
-          node.dispatchEvent(new CustomEvent("nexus:predictive-cool"));
-        }
-      });
-      this.activePredictiveNodes = newPredictiveNodes;
-    }
-    prewarmElementAtPoint(x, y) {
-      if (typeof document === "undefined")
-        return;
-      const el = document.elementFromPoint(x, y);
-      if (el instanceof HTMLElement) {
-        this.prewarmElement(el);
-      }
+      this.applyPredictiveNodes(next);
     }
     prewarmElement(el) {
       el.classList.add("nexus-predictive-warm");
-      el.dispatchEvent(
-        new CustomEvent("nexus:predictive-warm", {
-          detail: { velocity: this.velocity }
-        })
-      );
-      const targets = this.extractTargetUrls(el);
-      targets.forEach((url) => {
+      el.dispatchEvent(new CustomEvent("nexus:predictive-warm", { detail: { velocity: this.velocity } }));
+      for (const url of this.extractTargetUrls(el)) {
         if (!this.prewarmManifest.has(url)) {
           this.prewarmManifest.add(url);
+          this.prewarmHook?.(url);
           cacheEngine.fetchWithCache(url, { storage: "session", responseType: "text" }).catch(() => {
           });
         }
-      });
+      }
     }
-    /**
-     * Reactive Real-Time DOM Integration:
-     * Called by the central MutationObserver when new DOM nodes are mounted or morphed.
-     * Defers execution to queueMicrotask to ensure synchronous layout thrashing (getBoundingClientRect)
-     * never interrupts DOM element rendering or component adoption.
-     */
     onNodesAdded(nodes) {
       if (typeof document === "undefined")
         return;
-      const nodeList = Array.from(nodes);
-      if (nodeList.length === 0)
+      const list = Array.from(nodes);
+      if (list.length === 0)
         return;
       queueMicrotask(() => {
-        const processElement = (el) => {
-          const urls = this.extractTargetUrls(el);
-          urls.forEach((url) => {
+        const warm = (el) => {
+          for (const url of this.extractTargetUrls(el)) {
             if (!this.prewarmManifest.has(url)) {
               this.prewarmManifest.add(url);
               cacheEngine.fetchWithCache(url, { storage: "session", responseType: "text" }).catch(() => {
               });
             }
-          });
+          }
         };
-        nodeList.forEach((node) => {
+        for (const node of list) {
           if (node instanceof HTMLElement) {
-            processElement(node);
-            node.querySelectorAll("*").forEach((child) => {
-              if (child instanceof HTMLElement)
-                processElement(child);
+            warm(node);
+            node.querySelectorAll("[href],[src],[data-component],[data-route-link]").forEach((c) => {
+              if (c instanceof HTMLElement)
+                warm(c);
             });
           }
-        });
-        this.scheduleQuadtreeRebuild();
+        }
+        this.scheduleCandidateRebuild();
       });
     }
     setPrewarmHook(fn) {
       this.prewarmHook = fn;
     }
-    // Opt-In Hardware Permission API Methods
-    enableEyeTracking(options = {}) {
+    enableEyeTracking(_options = {}) {
       this.eyeTrackingActive = true;
-      if (typeof document !== "undefined" && document.documentElement.hasAttribute("data-debug")) {
-        /* @__PURE__ */ console.log("[Predictive Core] Opt-In Eye-Tracking activated with options:", options);
-      }
     }
-    enableVoiceIntent(options = {}) {
+    enableVoiceIntent(_options = {}) {
       this.voiceIntentActive = true;
-      if (typeof document !== "undefined" && document.documentElement.hasAttribute("data-debug")) {
-        /* @__PURE__ */ console.log("[Predictive Core] Opt-In Voice Intent activated with options:", options);
-      }
     }
     dispose() {
       this.cleanupFns.forEach((fn) => fn());
-      this.quadtree.clear();
-      if (this.debugTracker && this.debugTracker.svg.parentNode) {
-        this.debugTracker.svg.parentNode.removeChild(this.debugTracker.svg);
-      }
+      this.candidateMap.clear();
+      this.candidateRects = [];
     }
   };
   var corePredictiveEngine = new CorePredictiveEngine();
@@ -12431,13 +12120,28 @@ ${match}</ul>
     maxStackDepth: 20,
     emitToConsole: true,
     emitToPlatform: false
-    // Disabled by default - requires platform endpoint
   };
+  var emptyHeap = () => ({
+    numericSignals: null,
+    booleanSignals: null,
+    objectSignals: [],
+    signalIndexMap: {},
+    size: 0
+  });
+  var captureNavigator = () => typeof navigator === "undefined" ? { userAgent: "", language: "", hardwareConcurrency: 0 } : {
+    userAgent: navigator.userAgent,
+    language: navigator.language,
+    hardwareConcurrency: navigator.hardwareConcurrency || 0,
+    deviceMemory: navigator.deviceMemory
+  };
+  var captureMemory = () => {
+    const m = performance.memory;
+    return m ? { usedJSHeapSize: m.usedJSHeapSize, totalJSHeapSize: m.totalJSHeapSize, jsHeapSizeLimit: m.jsHeapSizeLimit } : void 0;
+  };
+  var genId = () => `beacon_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
   var SelfHealAgent = class {
     config;
     beaconHistory = [];
-    maxHistorySize = 10;
-    heapSnapshot = null;
     isCapturing = false;
     globalErrorHandler = null;
     globalRejectionHandler = null;
@@ -12445,84 +12149,61 @@ ${match}</ul>
     constructor(runtime, config = {}) {
       if (runtime) {
         this.runtime = runtime;
-        this.runtime.agent = this;
+        runtime.agent = this;
       }
       this.config = { ...DEFAULT_CONFIG, ...config };
-      this.setupGlobalHandlers();
-    }
-    /**
-     * Setup global error handlers for automatic beacon capture
-     */
-    setupGlobalHandlers() {
-      if (typeof window === "undefined")
-        return;
-      this.globalErrorHandler = (eventOrError, context) => {
-        const error = eventOrError instanceof Error ? eventOrError : eventOrError?.error instanceof Error ? eventOrError.error : new Error(eventOrError?.message || String(eventOrError));
-        this.captureBeacon(error, "error", context ?? eventOrError);
-      };
-      globalThis.addEventListener("error", this.globalErrorHandler);
-      this.globalRejectionHandler = (eventOrReason, promise) => {
-        const isRejectionEvent = typeof PromiseRejectionEvent !== "undefined" && eventOrReason instanceof PromiseRejectionEvent;
-        const reason = isRejectionEvent ? eventOrReason.reason : eventOrReason?.reason ?? eventOrReason;
-        const rejectionPromise = isRejectionEvent ? eventOrReason.promise : promise;
-        const error = toError(reason);
-        this.captureBeacon(error, "unhandledRejection", { promise: rejectionPromise });
-      };
-      globalThis.addEventListener("unhandledrejection", this.globalRejectionHandler);
-    }
-    /**
-     * Capture a crash beacon with full state snapshot
-     */
-    captureBeacon(error, type, context) {
-      if (this.isCapturing) {
-        return this.createMinimalBeacon(error, type);
+      if (typeof window !== "undefined") {
+        this.globalErrorHandler = (ev) => {
+          const e = ev;
+          const err = e instanceof Error ? e : e?.error instanceof Error ? e.error : new Error(e?.message || String(e));
+          this.captureBeacon(err, "error", ev);
+        };
+        this.globalRejectionHandler = (ev) => {
+          const r = ev?.reason ?? ev;
+          this.captureBeacon(toError(r), "unhandledRejection", { promise: ev?.promise });
+        };
+        globalThis.addEventListener("error", this.globalErrorHandler);
+        globalThis.addEventListener("unhandledrejection", this.globalRejectionHandler);
       }
+    }
+    captureBeacon(error, type, context) {
+      const minimal = () => ({
+        id: genId(),
+        timestamp: Date.now(),
+        tier: topology.getTier(),
+        signalHeap: emptyHeap(),
+        callStack: [{ function: error.message, file: error.stack?.split("\n")[0] || "unknown", line: 0, column: 0 }],
+        navigator: captureNavigator(),
+        memory: captureMemory()
+      });
+      if (this.isCapturing)
+        return minimal();
       this.isCapturing = true;
-      const _startTime = performance.now();
       try {
         const beacon = {
-          id: this.generateBeaconId(),
+          id: genId(),
           timestamp: Date.now(),
           tier: topology.getTier(),
-          signalHeap: this.config.captureHeap ? this.captureSignalHeap() : this.createEmptyHeapSnapshot(),
+          signalHeap: this.config.captureHeap ? this.captureSignalHeap() : emptyHeap(),
           callStack: this.config.captureStack ? this.captureCallStack(error) : [],
-          navigator: this.captureNavigator(),
-          memory: this.captureMemory()
+          navigator: captureNavigator(),
+          memory: captureMemory()
         };
         this.beaconHistory.push(beacon);
-        if (this.beaconHistory.length > this.maxHistorySize) {
+        if (this.beaconHistory.length > 10)
           this.beaconHistory.shift();
-        }
         if (this.config.emitToConsole) {
-          this.emitToConsole(beacon, type, context);
+          console.error("[Nexus Self-Heal]", beacon.id, type, beacon.callStack[0]?.function || "Unknown", context ?? "");
         }
-        if (this.config.emitToPlatform && this.config.platformEndpoint) {
+        if (this.config.emitToPlatform && this.config.platformEndpoint)
           this.emitToPlatform(beacon);
-        }
         return beacon;
-      } catch (e) {
-        return this.createMinimalBeacon(error, type);
+      } catch {
+        return minimal();
       } finally {
         this.isCapturing = false;
       }
     }
-    /**
-     * Create a minimal beacon when full capture fails
-     */
-    createMinimalBeacon(error, type) {
-      return {
-        id: this.generateBeaconId(),
-        timestamp: Date.now(),
-        tier: topology.getTier(),
-        signalHeap: this.createEmptyHeapSnapshot(),
-        callStack: [{ function: error.message, file: error.stack?.split("\n")[0] || "unknown", line: 0, column: 0 }],
-        navigator: this.captureNavigator(),
-        memory: this.captureMemory()
-      };
-    }
-    /**
-     * Capture Signal Heap snapshot (Zero-Copy optimized)
-     */
     captureSignalHeap() {
       let numericSignals = null;
       let booleanSignals = null;
@@ -12530,131 +12211,33 @@ ${match}</ul>
       let signalIndexMap = {};
       try {
         if (this.runtime) {
-          if (heap) {
-            const h = heap;
-            if (h._floatHeap instanceof Float64Array)
-              numericSignals = new Float64Array(h._floatHeap);
-            if (h._boolHeap instanceof Uint8Array)
-              booleanSignals = new Uint8Array(h._boolHeap);
-            signalIndexMap = h._indexMap instanceof Map ? Object.fromEntries(h._indexMap) : { ...h._indexMap || {} };
-          }
-          const globalState = this.runtime.globalSignals();
-          if (globalState) {
-            objectSignals = [globalState];
-          }
+          const h = heap;
+          if (h?._floatHeap instanceof Float64Array)
+            numericSignals = new Float64Array(h._floatHeap);
+          if (h?._boolHeap instanceof Uint8Array)
+            booleanSignals = new Uint8Array(h._boolHeap);
+          if (h?._indexMap)
+            signalIndexMap = h._indexMap instanceof Map ? Object.fromEntries(h._indexMap) : { ...h._indexMap };
+          const g = this.runtime.globalSignals();
+          if (g)
+            objectSignals = [g];
         }
-      } catch (_e) {
+      } catch {
       }
-      const size = (numericSignals?.byteLength || 0) + (booleanSignals?.byteLength || 0);
-      return {
-        numericSignals,
-        booleanSignals,
-        objectSignals,
-        signalIndexMap,
-        size
-      };
+      return { numericSignals, booleanSignals, objectSignals, signalIndexMap, size: (numericSignals?.byteLength || 0) + (booleanSignals?.byteLength || 0) };
     }
-    /**
-     * Capture call stack from error
-     */
     captureCallStack(error) {
-      const frames = [];
       if (!error.stack)
-        return frames;
-      const stackLines = error.stack.split("\n").slice(1);
-      const maxDepth = Math.min(stackLines.length, this.config.maxStackDepth);
-      for (let i = 0; i < maxDepth; i++) {
-        const line = stackLines[i].trim();
-        if (!line)
-          continue;
-        let match = line.match(/at\s+(?:(.+?)\s+)?\(?(.+?):(\d+):(\d+)\)?/);
-        if (match) {
-          frames.push({
-            function: match[1] || "anonymous",
-            file: match[2],
-            line: parseInt(match[3], 10),
-            column: parseInt(match[4], 10)
-          });
-        } else {
-          match = line.match(/(?:(.+?)@)?(.+?):(\d+):(\d+)/);
-          if (match) {
-            frames.push({
-              function: match[1] || "anonymous",
-              file: match[2],
-              line: parseInt(match[3], 10),
-              column: parseInt(match[4], 10)
-            });
-          }
-        }
+        return [];
+      const frames = [];
+      const lines = error.stack.split("\n").slice(1, this.config.maxStackDepth + 1);
+      for (const raw of lines) {
+        const m = raw.trim().match(/(?:at\s+(?:(.+?)\s+)?\(?|(.+?)@)(.+?):(\d+):(\d+)\)?/);
+        if (m)
+          frames.push({ function: m[1] || m[2] || "anonymous", file: m[3], line: +m[4], column: +m[5] });
       }
       return frames;
     }
-    /**
-     * Capture navigator info
-     */
-    captureNavigator() {
-      if (typeof navigator === "undefined") {
-        return { userAgent: "", language: "", hardwareConcurrency: 0 };
-      }
-      return {
-        userAgent: navigator.userAgent,
-        language: navigator.language,
-        hardwareConcurrency: navigator.hardwareConcurrency || 0,
-        deviceMemory: navigator.deviceMemory
-      };
-    }
-    /**
-     * Capture memory info if available
-     */
-    captureMemory() {
-      if (typeof performance.memory === "undefined") {
-        return void 0;
-      }
-      const mem = performance.memory;
-      return {
-        usedJSHeapSize: mem.usedJSHeapSize,
-        totalJSHeapSize: mem.totalJSHeapSize,
-        jsHeapSizeLimit: mem.jsHeapSizeLimit
-      };
-    }
-    /**
-     * Create empty heap snapshot
-     */
-    createEmptyHeapSnapshot() {
-      return {
-        numericSignals: null,
-        booleanSignals: null,
-        objectSignals: [],
-        signalIndexMap: {},
-        size: 0
-      };
-    }
-    /**
-     * Generate unique beacon ID
-     */
-    generateBeaconId() {
-      return `beacon_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
-    }
-    /**
-     * Emit beacon to console
-     */
-    emitToConsole(beacon, type, context) {
-      console.error("[Nexus Self-Heal] Crash Beacon captured", {
-        id: beacon.id,
-        type,
-        timestamp: new Date(beacon.timestamp).toISOString(),
-        tier: beacon.tier,
-        memory: beacon.memory,
-        error: beacon.callStack[0]?.function || "Unknown",
-        stack: beacon.callStack
-      });
-      if (context) {
-        console.error("[Nexus Self-Heal] Context:", context);
-      }
-    }
-    /**
-     * Emit beacon to Aerea platform for AI analysis
-     */
     async emitToPlatform(beacon) {
       if (!this.config.platformEndpoint)
         return;
@@ -12664,132 +12247,70 @@ ${match}</ul>
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(beacon)
         });
-      } catch (e) {
+      } catch {
       }
     }
-    /**
-     * Get beacon history
-     */
     getBeaconHistory() {
       return [...this.beaconHistory];
     }
-    /**
-     * Get latest beacon
-     */
     getLatestBeacon() {
       return this.beaconHistory[this.beaconHistory.length - 1] || null;
     }
-    /**
-     * Get beacon by ID
-     */
     getBeaconById(id) {
       return this.beaconHistory.find((b) => b.id === id) || null;
     }
-    /**
-     * Clear beacon history
-     */
     clearHistory() {
       this.beaconHistory = [];
     }
-    /**
-     * Update configuration
-     */
     updateConfig(config) {
       this.config = { ...this.config, ...config };
     }
-    /**
-     * Manually trigger a beacon capture
-     */
     manualCapture(message, context) {
-      const error = new Error(message);
-      return this.captureBeacon(error, "manual", context);
+      return this.captureBeacon(new Error(message), "manual", context);
     }
-    /**
-     * Report a non-breaking resolution failure to the Agentic Host.
-     * This is used for missing selectors or failed expression evaluations
-     * that don't throw but impede framework functionality.
-     */
     reportResolutionFailure(type, identifier, context) {
       if (!this.config.enabled)
         return;
-      const emitBeacon = () => {
-        const errMsg2 = context?.error ? ` (Error: ${context.error})` : "";
-        console.warn(`[Nexus Resolution Beacon] ${type.toUpperCase()} Failure: "${identifier}"${errMsg2}`, {
-          context,
-          timestamp: (/* @__PURE__ */ new Date()).toISOString()
-        });
+      const emit = () => {
+        console.warn(`[Nexus Resolution Beacon] ${type}: "${identifier}"`, context);
         if (this.config.emitToPlatform && this.config.platformEndpoint) {
-          const resolutionBeacon = {
-            id: `res_${this.generateBeaconId()}`,
-            timestamp: Date.now(),
-            type: "resolution_failure",
-            failureType: type,
-            identifier,
-            context,
-            tier: topology.getTier(),
-            navigator: this.captureNavigator()
-          };
-          this.emitToPlatform(resolutionBeacon);
+          this.emitToPlatform({ id: `res_${genId()}`, timestamp: Date.now(), type: "resolution_failure", failureType: type, identifier, context, tier: topology.getTier(), navigator: captureNavigator() });
         }
       };
-      if (type === "expression" && context && context.node instanceof Element) {
-        const el = context.node;
+      const node = context?.node;
+      if (type === "expression" && typeof Element !== "undefined" && node instanceof Element) {
         requestAnimationFrame(() => {
-          if (el[IS_TEMPLATE_KEY])
+          if (node[IS_TEMPLATE_KEY] || !node.isConnected)
             return;
-          if (!el.isConnected)
-            return;
-          if (this.runtime) {
-            let resolved = false;
-            try {
-              const res = this.runtime.evaluate(el, identifier);
-              if (res !== void 0)
-                resolved = true;
-            } catch (_e) {
-              resolved = false;
-            }
-            if (resolved)
+          try {
+            if (this.runtime?.evaluate(node, identifier) !== void 0)
               return;
+          } catch {
           }
-          emitBeacon();
+          emit();
         });
       } else {
-        emitBeacon();
+        emit();
       }
     }
-    /**
-     * Cleanup - remove global handlers
-     */
     dispose() {
-      if (typeof globalThis === "undefined")
-        return;
-      if (this.globalErrorHandler) {
+      if (this.globalErrorHandler)
         globalThis.removeEventListener("error", this.globalErrorHandler);
-      }
-      if (this.globalRejectionHandler) {
+      if (this.globalRejectionHandler)
         globalThis.removeEventListener("unhandledrejection", this.globalRejectionHandler);
-      }
       this.beaconHistory = [];
     }
   };
   var agentInstance = null;
-  function getSelfHealAgent(runtime, config) {
-    if (!agentInstance) {
-      agentInstance = new SelfHealAgent(runtime, config);
-    }
-    return agentInstance;
-  }
-  function initSelfHeal(runtime, config) {
+  var getSelfHealAgent = (runtime, config) => agentInstance || (agentInstance = new SelfHealAgent(runtime, config));
+  var initSelfHeal = (runtime, config) => {
     if (agentInstance) {
       agentInstance.updateConfig(config || {});
       return agentInstance;
     }
-    agentInstance = new SelfHealAgent(runtime, config);
-    return agentInstance;
-  }
-  function getBeaconHistory() {
-    return getSelfHealAgent().getBeaconHistory();
-  }
+    return agentInstance = new SelfHealAgent(runtime, config);
+  };
+  var getBeaconHistory = () => getSelfHealAgent().getBeaconHistory();
 
   // ux/src/modules/sprites/selector.ts
   function resolveSelector(contextEl, selector) {
