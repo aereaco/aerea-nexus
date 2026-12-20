@@ -769,7 +769,7 @@ export function elementBoundEffect(
   const stableJob = () => { if (runner) runner(); };
   try {
     const schedulerOptions: ReactiveEffectOptions = {
-      scheduler: () => { scheduler.enqueueEvaluate(stableJob, el); },
+      scheduler: () => { scheduler.enqueueEvaluate(stableJob, el, scheduler.getCurrentPriority()); },
       ...options
     };
     runner = effect(suspenseWrappedCallback, schedulerOptions);

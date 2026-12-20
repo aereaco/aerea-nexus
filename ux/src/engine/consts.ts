@@ -70,6 +70,7 @@ export const EFFECT_RUNNERS_KEY = Symbol.for('__effect_runners__');
 export const RUN_EFFECT_RUNNERS_KEY = Symbol.for('__run_effect_runners__');
 export const MARKER_KEY = Symbol.for('__nexus_marker__');
 export const IS_TEMPLATE_KEY = Symbol.for('__nexus_is_template__');
+export const HYDRATING_KEY = Symbol.for('__nexus_hydrating__');
 export const TIMER_MAP_KEY = Symbol.for('__nexus_timer_map__');
 
 // 5. Default Values

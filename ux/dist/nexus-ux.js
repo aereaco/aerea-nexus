@@ -10,7 +10,7 @@
   };
 
   // ux/src/engine/consts.ts
-  var ROOT_SELECTOR, STATE, ATTRIBUTE_PREFIX, CUSTOM_EVENT_PREFIX, DATA_PRESERVE_ATTR, NEG_TOKENS, MODIFIER_DELIMITER, DATA_STACK_KEY, LOCAL_SCOPES_KEY, COMPONENT_CONTEXT_KEY, CLEANUP_FUNCTIONS_KEY, EFFECT_RUNNERS_KEY, RUN_EFFECT_RUNNERS_KEY, MARKER_KEY, IS_TEMPLATE_KEY, TIMER_MAP_KEY, DEFAULT_DEBOUNCE_TIME, DEFAULT_THROTTLE_TIME;
+  var ROOT_SELECTOR, STATE, ATTRIBUTE_PREFIX, CUSTOM_EVENT_PREFIX, DATA_PRESERVE_ATTR, NEG_TOKENS, MODIFIER_DELIMITER, DATA_STACK_KEY, LOCAL_SCOPES_KEY, COMPONENT_CONTEXT_KEY, CLEANUP_FUNCTIONS_KEY, EFFECT_RUNNERS_KEY, RUN_EFFECT_RUNNERS_KEY, MARKER_KEY, IS_TEMPLATE_KEY, HYDRATING_KEY, TIMER_MAP_KEY, DEFAULT_DEBOUNCE_TIME, DEFAULT_THROTTLE_TIME;
   var init_consts = __esm({
     "ux/src/engine/consts.ts"() {
       ROOT_SELECTOR = "[data-init], [data-ux-init], [data-signal], [data-router], [data-import], [data-stylesheet], [data-ux-theme], body";
@@ -39,6 +39,7 @@
       RUN_EFFECT_RUNNERS_KEY = Symbol.for("__run_effect_runners__");
       MARKER_KEY = Symbol.for("__nexus_marker__");
       IS_TEMPLATE_KEY = Symbol.for("__nexus_is_template__");
+      HYDRATING_KEY = Symbol.for("__nexus_hydrating__");
       TIMER_MAP_KEY = Symbol.for("__nexus_timer_map__");
       DEFAULT_DEBOUNCE_TIME = 250;
       DEFAULT_THROTTLE_TIME = 250;
@@ -294,6 +295,14 @@ ${suggestion}`);
   init_debug();
 
   // ux/src/engine/scheduler.ts
+  var PRIORITY_RANK = {
+    "user-blocking": 3,
+    "user-visible": 2,
+    "background": 1
+  };
+  var MAX_CONSECUTIVE_INTERACTIVE = 8;
+  var MAX_CONSECUTIVE_VISIBLE = 16;
+  var MAX_LONG_JOB_RECORDS = 20;
   var currentEvalFrame = 0;
   function getEvalFrame() {
     return currentEvalFrame;
@@ -301,11 +310,116 @@ ${suggestion}`);
   function advanceEvalFrame() {
     return ++currentEvalFrame;
   }
+  var yieldChannel = null;
+  var yieldCallbacks = [];
+  function yieldToMain() {
+    const nativeScheduler = globalThis.scheduler;
+    if (nativeScheduler && typeof nativeScheduler.yield === "function") {
+      return nativeScheduler.yield();
+    }
+    if (typeof MessageChannel !== "undefined" && typeof globalThis.Deno === "undefined") {
+      if (!yieldChannel) {
+        yieldChannel = new MessageChannel();
+        yieldChannel.port1.onmessage = () => {
+          const cbs = yieldCallbacks.splice(0, yieldCallbacks.length);
+          for (let i = 0; i < cbs.length; i++)
+            cbs[i]();
+        };
+      }
+      return new Promise((resolve) => {
+        yieldCallbacks.push(resolve);
+        yieldChannel.port2.postMessage(null);
+      });
+    }
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
   var Scheduler = class {
-    domainQueues = /* @__PURE__ */ new Map();
-    pendingDomains = /* @__PURE__ */ new Set();
-    nextTickQueue = [];
+    queues = {
+      "user-blocking": /* @__PURE__ */ new Set(),
+      "user-visible": /* @__PURE__ */ new Set(),
+      "background": /* @__PURE__ */ new Set()
+    };
+    queuedPriority = /* @__PURE__ */ new Map();
+    queuedDomain = /* @__PURE__ */ new Map();
     domainCache = /* @__PURE__ */ new WeakMap();
+    flushScheduled = false;
+    isFlushing = false;
+    nextTickScheduled = false;
+    nextTickQueue = [];
+    activePriority = "user-visible";
+    sliceBudgetMs = 8;
+    consecutiveInteractive = 0;
+    consecutiveVisible = 0;
+    metrics = {
+      totalJobsRun: 0,
+      totalFlushes: 0,
+      totalYields: 0,
+      maxJobDurationMs: 0,
+      maxFlushDurationMs: 0,
+      longJobs: []
+    };
+    /**
+     * Returns the currently active priority context (defaults to 'user-visible').
+     */
+    getCurrentPriority() {
+      return this.activePriority;
+    }
+    /**
+     * Runs `fn` synchronously under the given priority context.
+     * Restores the previous priority even if `fn` throws.
+     * Note: synchronous propagation only; use `bindPriority()` across async boundaries.
+     */
+    runWithPriority(priority, fn) {
+      const prev = this.activePriority;
+      this.activePriority = priority;
+      try {
+        return fn();
+      } finally {
+        this.activePriority = prev;
+      }
+    }
+    /**
+     * Explicitly binds a callback to execute under `priority` (e.g. after `await`).
+     */
+    bindPriority(priority, fn) {
+      return (...args) => this.runWithPriority(priority, () => fn(...args));
+    }
+    /**
+     * Cooperative yield helper exposed on the scheduler singleton.
+     */
+    yieldToMain() {
+      return yieldToMain();
+    }
+    /**
+     * Adjusts the cooperative frame slice target in milliseconds (default 8 ms).
+     */
+    setSliceBudgetMs(ms) {
+      if (Number.isFinite(ms) && ms > 0) {
+        this.sliceBudgetMs = ms;
+      }
+    }
+    getSliceBudgetMs() {
+      return this.sliceBudgetMs;
+    }
+    /**
+     * Returns a snapshot of scheduler telemetry, including individual long jobs.
+     */
+    getMetrics() {
+      return {
+        ...this.metrics,
+        longJobs: [...this.metrics.longJobs]
+      };
+    }
+    resetMetrics() {
+      this.metrics = {
+        totalJobsRun: 0,
+        totalFlushes: 0,
+        totalYields: 0,
+        maxJobDurationMs: 0,
+        maxFlushDurationMs: 0,
+        longJobs: []
+      };
+    }
     /**
      * Resolve an element or context to its semantic ownership domain key.
      * Memoized per evaluation frame so repeated bursts avoid redundant closest() walks
@@ -336,73 +450,174 @@ ${suggestion}`);
       return "default";
     }
     /**
-     * Enqueue a job into its specific domain microtask queue.
-     * O(1) deduplication via Set while preserving insertion order.
+     * Enqueue a job with O(1) deduplication and highest-priority coalescing.
+     * Preserves FIFO insertion order within each lane.
      */
-    enqueueEvaluate(job, domainTarget) {
+    enqueueEvaluate(job, domainTarget, priority) {
+      const effectivePriority = priority ?? this.activePriority;
       const domain = this.resolveDomain(domainTarget);
-      let queue = this.domainQueues.get(domain);
-      if (!queue) {
-        queue = /* @__PURE__ */ new Set();
-        this.domainQueues.set(domain, queue);
+      const existingPriority = this.queuedPriority.get(job);
+      if (existingPriority !== void 0) {
+        if (PRIORITY_RANK[effectivePriority] > PRIORITY_RANK[existingPriority]) {
+          this.queues[existingPriority].delete(job);
+          this.queues[effectivePriority].add(job);
+          this.queuedPriority.set(job, effectivePriority);
+          this.queuedDomain.set(job, domain);
+        }
+      } else {
+        this.queues[effectivePriority].add(job);
+        this.queuedPriority.set(job, effectivePriority);
+        this.queuedDomain.set(job, domain);
       }
-      queue.add(job);
-      if (!this.pendingDomains.has(domain)) {
-        this.pendingDomains.add(domain);
-        queueMicrotask(() => this.flushDomain(domain));
+      if (!this.flushScheduled && !this.isFlushing) {
+        this.flushScheduled = true;
+        queueMicrotask(() => this.flush());
       }
     }
     // Compatibility aliases across the framework
-    enqueueEffect(job, domain) {
-      this.enqueueEvaluate(job, domain);
+    enqueueEffect(job, domain, priority) {
+      this.enqueueEvaluate(job, domain, priority);
     }
-    enqueueCapture(job, domain) {
-      this.enqueueEvaluate(job, domain);
+    enqueueCapture(job, domain, priority) {
+      this.enqueueEvaluate(job, domain, priority);
     }
-    enqueueResolve(job, domain) {
-      this.enqueueEvaluate(job, domain);
+    enqueueResolve(job, domain, priority) {
+      this.enqueueEvaluate(job, domain, priority);
     }
-    enqueuePaint(job, domain) {
-      this.enqueueEvaluate(job, domain);
+    enqueuePaint(job, domain, priority) {
+      this.enqueueEvaluate(job, domain, priority);
     }
-    enqueueMorph(job, domain) {
-      this.enqueueEvaluate(job, domain);
+    enqueueMorph(job, domain, priority) {
+      this.enqueueEvaluate(job, domain, priority);
     }
-    enqueueClean(job, domain) {
-      this.enqueueEvaluate(job, domain);
+    enqueueClean(job, domain, priority) {
+      this.enqueueEvaluate(job, domain, priority);
     }
     nextTick(job) {
       this.nextTickQueue.push(job);
-      if (!this.pendingDomains.has("__nextTick__")) {
-        this.pendingDomains.add("__nextTick__");
+      if (!this.nextTickScheduled) {
+        this.nextTickScheduled = true;
         queueMicrotask(() => this.flushNextTick());
       }
     }
+    hasPendingJobs() {
+      return this.queues["user-blocking"].size > 0 || this.queues["user-visible"].size > 0 || this.queues["background"].size > 0;
+    }
     /**
-     * Drain an isolated domain's microtask queue deterministically.
+     * Selects the next lane with interactive precedence and bounded anti-starvation fairness.
      */
-    flushDomain(domain) {
-      this.pendingDomains.delete(domain);
-      const queue = this.domainQueues.get(domain);
-      if (!queue || queue.size === 0)
-        return;
-      advanceEvalFrame();
-      const jobs = Array.from(queue);
-      queue.clear();
-      for (let i = 0; i < jobs.length; i++) {
-        try {
-          jobs[i]();
-        } catch (err) {
-          console.error(`[Nexus Scheduler] Error in domain '${domain}':`, err);
+    pickNextLane() {
+      const hasBlocking = this.queues["user-blocking"].size > 0;
+      const hasVisible = this.queues["user-visible"].size > 0;
+      const hasBackground = this.queues["background"].size > 0;
+      if (!hasBlocking && !hasVisible && !hasBackground)
+        return null;
+      if (hasBlocking) {
+        if (this.consecutiveInteractive >= MAX_CONSECUTIVE_INTERACTIVE && (hasVisible || hasBackground)) {
+          this.consecutiveInteractive = 0;
+          if (hasVisible) {
+            this.consecutiveVisible++;
+            return "user-visible";
+          }
+          this.consecutiveVisible = 0;
+          return "background";
         }
+        this.consecutiveInteractive++;
+        return "user-blocking";
       }
-      if (queue.size > 0 && !this.pendingDomains.has(domain)) {
-        this.pendingDomains.add(domain);
-        queueMicrotask(() => this.flushDomain(domain));
+      this.consecutiveInteractive = 0;
+      if (hasVisible) {
+        if (this.consecutiveVisible >= MAX_CONSECUTIVE_VISIBLE && hasBackground) {
+          this.consecutiveVisible = 0;
+          return "background";
+        }
+        this.consecutiveVisible++;
+        return "user-visible";
+      }
+      this.consecutiveVisible = 0;
+      return "background";
+    }
+    shiftFromLane(lane) {
+      const queue = this.queues[lane];
+      const iter = queue.values().next();
+      if (iter.done)
+        return null;
+      const job = iter.value;
+      queue.delete(job);
+      this.queuedPriority.delete(job);
+      const domain = this.queuedDomain.get(job) ?? "default";
+      this.queuedDomain.delete(job);
+      return { job, domain };
+    }
+    /**
+     * Drain queued jobs by priority lane with cooperative time-slicing.
+     * Fast batches complete in one microtask; heavy batches yield to the browser
+     * once the slice budget is exceeded so input and paint stay responsive.
+     */
+    flush() {
+      this.flushScheduled = false;
+      if (this.isFlushing || !this.hasPendingJobs())
+        return;
+      this.isFlushing = true;
+      this.metrics.totalFlushes++;
+      advanceEvalFrame();
+      const sliceStart = performance.now();
+      try {
+        while (true) {
+          const lane = this.pickNextLane();
+          if (!lane)
+            break;
+          const entry = this.shiftFromLane(lane);
+          if (!entry)
+            continue;
+          const jobStart = performance.now();
+          try {
+            this.runWithPriority(lane, entry.job);
+          } catch (err) {
+            console.error(`[Nexus Scheduler] Error in domain '${entry.domain}' (${lane}):`, err);
+          }
+          const jobDuration = performance.now() - jobStart;
+          this.metrics.totalJobsRun++;
+          if (jobDuration > this.metrics.maxJobDurationMs) {
+            this.metrics.maxJobDurationMs = jobDuration;
+          }
+          if (jobDuration > this.sliceBudgetMs) {
+            if (this.metrics.longJobs.length >= MAX_LONG_JOB_RECORDS) {
+              this.metrics.longJobs.shift();
+            }
+            this.metrics.longJobs.push({
+              domain: entry.domain,
+              priority: lane,
+              durationMs: jobDuration,
+              timestamp: jobStart
+            });
+          }
+          if (this.hasPendingJobs()) {
+            const elapsed = performance.now() - sliceStart;
+            const nextIsBlocking = this.queues["user-blocking"].size > 0;
+            const effectiveBudget = nextIsBlocking ? this.sliceBudgetMs * 2 : this.sliceBudgetMs;
+            if (elapsed >= effectiveBudget) {
+              this.metrics.totalYields++;
+              this.flushScheduled = true;
+              yieldToMain().then(() => this.flush());
+              break;
+            }
+          }
+        }
+      } finally {
+        const flushDuration = performance.now() - sliceStart;
+        if (flushDuration > this.metrics.maxFlushDurationMs) {
+          this.metrics.maxFlushDurationMs = flushDuration;
+        }
+        this.isFlushing = false;
+        if (this.hasPendingJobs() && !this.flushScheduled) {
+          this.flushScheduled = true;
+          queueMicrotask(() => this.flush());
+        }
       }
     }
     flushNextTick() {
-      this.pendingDomains.delete("__nextTick__");
+      this.nextTickScheduled = false;
       const ticks = this.nextTickQueue.splice(0, this.nextTickQueue.length);
       if (ticks.length > 0)
         advanceEvalFrame();
@@ -1202,7 +1417,7 @@ ${suggestion}`);
     try {
       const schedulerOptions = {
         scheduler: () => {
-          scheduler.enqueueEvaluate(stableJob, el);
+          scheduler.enqueueEvaluate(stableJob, el, scheduler.getCurrentPriority());
         },
         ...options
       };
@@ -2705,6 +2920,26 @@ ${scripts}
   });
   init_consts();
   init_debug();
+  async function hydrateChildrenCooperative(root, runtime, isCancelled) {
+    const children = Array.from(root.children);
+    const budgetMs = scheduler.getSliceBudgetMs();
+    let sliceStart = performance.now();
+    for (let i = 0; i < children.length; i++) {
+      if (isCancelled())
+        return false;
+      const child = children[i];
+      if (child instanceof HTMLElement || child instanceof SVGElement) {
+        runtime.processElement(child);
+      }
+      if (i + 1 < children.length && performance.now() - sliceStart >= budgetMs) {
+        await scheduler.yieldToMain();
+        if (isCancelled())
+          return false;
+        sliceStart = performance.now();
+      }
+    }
+    return !isCancelled();
+  }
   var ElementBase = typeof HTMLElement !== "undefined" ? HTMLElement : class {
   };
   var BaseComponent = class extends ElementBase {
@@ -3049,6 +3284,9 @@ ${scripts}
                 if (targetRoot)
                   clearComponentRoot(targetRoot);
               }
+              const isCancelled = () => currentSeq !== __loadSeq || !el.isConnected || !el.__component_init;
+              if (isCancelled())
+                return;
               if (config.shadowrootmode) {
                 if (!el.shadowRoot)
                   el.attachShadow({ mode: config.shadowrootmode });
@@ -3063,32 +3301,38 @@ ${scripts}
                   shadowScope = createInheritedShadowScope(el, ctx);
                 }
                 shadow[DATA_STACK_KEY] = [shadowScope];
-                if (isPathChange) {
-                  shadow.innerHTML = html;
-                } else {
-                  runtime.morphDOM(shadow, html);
-                }
-                stylesheet.adoptElementSubtree(shadow);
-                Array.from(shadow.children).forEach((child) => {
-                  if (child instanceof HTMLElement || child instanceof SVGElement) {
-                    runtime.processElement(child);
+                shadow[HYDRATING_KEY] = true;
+                try {
+                  if (isPathChange) {
+                    shadow.innerHTML = html;
+                  } else {
+                    runtime.morphDOM(shadow, html);
                   }
-                });
-                executeComponentScripts(shadow);
+                  stylesheet.adoptElementSubtree(shadow);
+                  const completed = await hydrateChildrenCooperative(shadow, runtime, isCancelled);
+                  if (!completed)
+                    return;
+                  executeComponentScripts(shadow);
+                } finally {
+                  delete shadow[HYDRATING_KEY];
+                }
               } else {
-                if (isPathChange) {
-                  el.innerHTML = html;
-                } else {
-                  runtime.morphDOM(el, html);
-                }
-                stylesheet.adoptElementSubtree(el);
-                Array.from(el.children).forEach((child) => {
-                  if (child instanceof HTMLElement || child instanceof SVGElement) {
-                    runtime.processElement(child);
+                el[HYDRATING_KEY] = true;
+                try {
+                  if (isPathChange) {
+                    el.innerHTML = html;
+                  } else {
+                    runtime.morphDOM(el, html);
                   }
-                });
-                executeComponentScripts(el);
-                el.setAttribute("data-nx-cmp-done", "true");
+                  stylesheet.adoptElementSubtree(el);
+                  const completed = await hydrateChildrenCooperative(el, runtime, isCancelled);
+                  if (!completed)
+                    return;
+                  executeComponentScripts(el);
+                  el.setAttribute("data-nx-cmp-done", "true");
+                } finally {
+                  delete el[HYDRATING_KEY];
+                }
               }
               const focusable = (config.shadowrootmode ? el.shadowRoot : el)?.querySelector("[autofocus], [data-autofocus]");
               if (focusable instanceof HTMLElement) {
@@ -3122,10 +3366,14 @@ ${scripts}
           load();
         });
         return () => {
+          __loadSeq++;
+          delete el[HYDRATING_KEY];
+          if (el.shadowRoot) {
+            delete el.shadowRoot[HYDRATING_KEY];
+            clearComponentRoot(el.shadowRoot);
+          }
           effectCleanup?.();
           scopeCleanup?.();
-          if (el.shadowRoot)
-            clearComponentRoot(el.shadowRoot);
           teardownSubtree(el, false);
           delete el.__component_init;
           if (el instanceof BaseComponent) {
@@ -7105,6 +7353,22 @@ ${match}</ul>
     default: () => on_default
   });
   init_debug();
+  var INTERACTIVE_EVENTS = /* @__PURE__ */ new Set([
+    "click",
+    "dblclick",
+    "input",
+    "change",
+    "submit",
+    "keydown",
+    "keyup",
+    "keypress",
+    "pointerdown",
+    "pointerup",
+    "mousedown",
+    "mouseup",
+    "touchstart",
+    "touchend"
+  ]);
   var onModule = {
     name: "on",
     attribute: "on",
@@ -7115,6 +7379,7 @@ ${match}</ul>
       const eventName = parsed.argument;
       const modifiers = parsed.modifiers;
       try {
+        const isInteractive = INTERACTIVE_EVENTS.has(eventName);
         let handler = (e) => {
           const detail = e.detail;
           const extras = {
@@ -7122,6 +7387,9 @@ ${match}</ul>
             $detail: detail,
             $newValue: e.target?.value ?? e.target?.checked ?? detail
           };
+          if (isInteractive) {
+            return scheduler.runWithPriority("user-blocking", () => runtime.evaluate(el, value, extras));
+          }
           return runtime.evaluate(el, value, extras);
         };
         let target = el;
@@ -14909,6 +15177,8 @@ ${match}</ul>
           for (const mutation of mutationsList) {
             if (mutation.type === "childList") {
               hasChildListMutations = true;
+              if (mutation.target?.[HYDRATING_KEY])
+                continue;
               const added = mutation.addedNodes;
               for (let i = 0; i < added.length; i++) {
                 const node = added[i];

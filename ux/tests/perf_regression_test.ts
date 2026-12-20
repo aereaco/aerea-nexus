@@ -229,3 +229,130 @@ Deno.test('Wave 1.4: shallowReactive preserves nested object identity and reacti
     iterRunner.effect.stop();
   }
 });
+
+Deno.test('Wave 2.1: scheduler priority lanes, FIFO ordering, and highest-priority deduplication', async () => {
+  const order: string[] = [];
+
+  const promotedJob = () => order.push('promoted');
+
+  // Enqueue background first, then user-visible, then user-blocking, and promote a duplicate
+  scheduler.enqueueEvaluate(() => order.push('bg-1'), 'd', 'background');
+  scheduler.enqueueEvaluate(promotedJob, 'd', 'background');
+  scheduler.enqueueEvaluate(() => order.push('vis-1'), 'd', 'user-visible');
+  scheduler.enqueueEvaluate(() => order.push('vis-2'), 'd', 'user-visible');
+  scheduler.enqueueEvaluate(() => order.push('blk-1'), 'd', 'user-blocking');
+  // Re-enqueue promotedJob at user-blocking: must coalesce and run ONCE at user-blocking
+  scheduler.enqueueEvaluate(promotedJob, 'd', 'user-blocking');
+  scheduler.enqueueEvaluate(() => order.push('bg-2'), 'd', 'background');
+
+  await Promise.resolve();
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert(
+    JSON.stringify(order) === JSON.stringify(['blk-1', 'promoted', 'vis-1', 'vis-2', 'bg-1', 'bg-2']),
+    `unexpected priority order: ${JSON.stringify(order)}`,
+  );
+});
+
+Deno.test('Wave 2.1: anti-starvation fairness gives bounded progress to lower-priority lanes', async () => {
+  const order: string[] = [];
+
+  // Enqueue 12 interactive jobs and 1 visible job
+  for (let i = 0; i < 12; i++) {
+    scheduler.enqueueEvaluate(() => order.push(`blk-${i}`), 'd', 'user-blocking');
+  }
+  scheduler.enqueueEvaluate(() => order.push('vis-fair'), 'd', 'user-visible');
+
+  await Promise.resolve();
+  await new Promise((r) => setTimeout(r, 10));
+
+  const visIdx = order.indexOf('vis-fair');
+  assert(visIdx !== -1, 'expected vis-fair to execute');
+  assert(
+    visIdx <= 9,
+    `expected vis-fair to execute before all 12 interactive jobs finished (index=${visIdx})`,
+  );
+});
+
+Deno.test('Wave 2.1: runWithPriority restores context on throw, bindPriority preserves across await, and errors are isolated', async () => {
+  const baseline = scheduler.getCurrentPriority();
+  let threw = false;
+  try {
+    scheduler.runWithPriority('user-blocking', () => {
+      assert(scheduler.getCurrentPriority() === 'user-blocking', 'inside runWithPriority');
+      throw new Error('boom');
+    });
+  } catch {
+    threw = true;
+  }
+  assert(threw, 'expected error to propagate');
+  assert(scheduler.getCurrentPriority() === baseline, 'priority must be restored after throw');
+
+  // bindPriority preserves priority across async boundary
+  let observedAfterAwait = '';
+  const bound = scheduler.bindPriority('user-blocking', () => {
+    observedAfterAwait = scheduler.getCurrentPriority();
+  });
+  await new Promise((r) => setTimeout(r, 1));
+  bound();
+  assert(observedAfterAwait === 'user-blocking', `expected user-blocking after await, got ${observedAfterAwait}`);
+
+  // Error isolation: a throwing job must not stop subsequent jobs
+  const ran: string[] = [];
+  const origErr = console.error;
+  console.error = () => {};
+  try {
+    scheduler.enqueueEvaluate(() => {
+      ran.push('before');
+      throw new Error('isolated failure');
+    }, 'err-domain', 'user-visible');
+    scheduler.enqueueEvaluate(() => {
+      ran.push('after');
+    }, 'err-domain', 'user-visible');
+
+    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 10));
+  } finally {
+    console.error = origErr;
+  }
+  assert(
+    JSON.stringify(ran) === JSON.stringify(['before', 'after']),
+    `expected both jobs to run despite throw, got ${JSON.stringify(ran)}`,
+  );
+});
+
+Deno.test('Wave 2.1: cooperative yielding splits over-budget batches and records long jobs', async () => {
+  const prevBudget = scheduler.getSliceBudgetMs();
+  scheduler.setSliceBudgetMs(2);
+  scheduler.resetMetrics();
+
+  try {
+    const ran: number[] = [];
+    const busyWait = (ms: number) => {
+      const end = performance.now() + ms;
+      while (performance.now() < end) { /* burn */ }
+    };
+
+    for (let i = 0; i < 4; i++) {
+      scheduler.enqueueEvaluate(() => {
+        busyWait(3);
+        ran.push(i);
+      }, 'heavy-domain', 'user-visible');
+    }
+
+    // After first microtask, only a subset should have run before yielding
+    await Promise.resolve();
+    const midCount = ran.length;
+
+    // Wait for cooperative continuations to finish
+    await new Promise((r) => setTimeout(r, 40));
+
+    const metrics = scheduler.getMetrics();
+    assert(ran.length === 4, `expected all 4 jobs to complete, got ${ran.length}`);
+    assert(midCount < 4, `expected cooperative yield before all 4 jobs ran (midCount=${midCount})`);
+    assert(metrics.totalYields >= 1, `expected >= 1 cooperative yield, got ${metrics.totalYields}`);
+    assert(metrics.longJobs.length >= 1, `expected long individual jobs to be recorded, got ${metrics.longJobs.length}`);
+  } finally {
+    scheduler.setSliceBudgetMs(prevBudget);
+  }
+});

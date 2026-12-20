@@ -1,12 +1,42 @@
 import { AttributeModule } from '../../engine/modules.ts';
 import { RuntimeContext } from '../../engine/composition.ts';
 import { addScopeToNode, getDataStack } from '../../engine/scope.ts';
-import { COMPONENT_CONTEXT_KEY, DATA_STACK_KEY } from '../../engine/consts.ts';
+import { COMPONENT_CONTEXT_KEY, DATA_STACK_KEY, HYDRATING_KEY } from '../../engine/consts.ts';
 import { teardownSubtree } from '../../engine/reconciler.ts';
 import { cacheEngine } from '../../engine/cache.ts';
 import type { NexusEnhancedElement } from '../../engine/reactivity.ts';
 import { initError, errMsg } from '../../engine/debug.ts';
 import { stylesheet } from './stylesheet.ts';
+import { scheduler } from '../../engine/scheduler.ts';
+
+/**
+ * Hydrates direct children of a mounted component root in strict document order,
+ * yielding cooperatively between top-level sections when the current frame slice
+ * exceeds the scheduler budget. Small components finish synchronously without yielding.
+ */
+async function hydrateChildrenCooperative(
+  root: Element | ShadowRoot,
+  runtime: RuntimeContext,
+  isCancelled: () => boolean
+): Promise<boolean> {
+  const children = Array.from(root.children);
+  const budgetMs = scheduler.getSliceBudgetMs();
+  let sliceStart = performance.now();
+
+  for (let i = 0; i < children.length; i++) {
+    if (isCancelled()) return false;
+    const child = children[i];
+    if (child instanceof HTMLElement || child instanceof SVGElement) {
+      runtime.processElement(child as unknown as HTMLElement);
+    }
+    if (i + 1 < children.length && (performance.now() - sliceStart) >= budgetMs) {
+      await scheduler.yieldToMain();
+      if (isCancelled()) return false;
+      sliceStart = performance.now();
+    }
+  }
+  return !isCancelled();
+}
 
 export interface ComponentConfig {
   path: string;
@@ -429,6 +459,9 @@ const componentModule: AttributeModule = {
               if (targetRoot) clearComponentRoot(targetRoot);
             }
 
+            const isCancelled = () => currentSeq !== __loadSeq || !el.isConnected || !(el as any).__component_init;
+            if (isCancelled()) return;
+
             if (config.shadowrootmode) {
               if (!el.shadowRoot) el.attachShadow({ mode: config.shadowrootmode });
               const shadow = el.shadowRoot!;
@@ -447,32 +480,36 @@ const componentModule: AttributeModule = {
               }
               (shadow as unknown as NexusEnhancedElement)[DATA_STACK_KEY] = [shadowScope];
 
-              if (isPathChange) {
-                shadow.innerHTML = html;
-              } else {
-                runtime.morphDOM(shadow as unknown as HTMLElement, html);
-              }
-              stylesheet.adoptElementSubtree(shadow);
-              Array.from(shadow.children).forEach((child) => {
-                if (child instanceof HTMLElement || child instanceof SVGElement) {
-                  runtime.processElement(child as unknown as HTMLElement);
+              (shadow as unknown as Record<symbol, unknown>)[HYDRATING_KEY] = true;
+              try {
+                if (isPathChange) {
+                  shadow.innerHTML = html;
+                } else {
+                  runtime.morphDOM(shadow as unknown as HTMLElement, html);
                 }
-              });
-              executeComponentScripts(shadow);
+                stylesheet.adoptElementSubtree(shadow);
+                const completed = await hydrateChildrenCooperative(shadow, runtime, isCancelled);
+                if (!completed) return;
+                executeComponentScripts(shadow);
+              } finally {
+                delete (shadow as unknown as Record<symbol, unknown>)[HYDRATING_KEY];
+              }
             } else {
-              if (isPathChange) {
-                el.innerHTML = html;
-              } else {
-                runtime.morphDOM(el, html);
-              }
-              stylesheet.adoptElementSubtree(el);
-              Array.from(el.children).forEach((child) => {
-                if (child instanceof HTMLElement || child instanceof SVGElement) {
-                  runtime.processElement(child as unknown as HTMLElement);
+              (el as unknown as Record<symbol, unknown>)[HYDRATING_KEY] = true;
+              try {
+                if (isPathChange) {
+                  el.innerHTML = html;
+                } else {
+                  runtime.morphDOM(el, html);
                 }
-              });
-              executeComponentScripts(el);
-              el.setAttribute('data-nx-cmp-done', 'true');
+                stylesheet.adoptElementSubtree(el);
+                const completed = await hydrateChildrenCooperative(el, runtime, isCancelled);
+                if (!completed) return;
+                executeComponentScripts(el);
+                el.setAttribute('data-nx-cmp-done', 'true');
+              } finally {
+                delete (el as unknown as Record<symbol, unknown>)[HYDRATING_KEY];
+              }
             }
 
             const focusable = (config.shadowrootmode ? el.shadowRoot : el)?.querySelector('[autofocus], [data-autofocus]');
@@ -509,9 +546,14 @@ const componentModule: AttributeModule = {
       });
 
       return () => {
+        __loadSeq++;
+        delete (el as unknown as Record<symbol, unknown>)[HYDRATING_KEY];
+        if (el.shadowRoot) {
+          delete (el.shadowRoot as unknown as Record<symbol, unknown>)[HYDRATING_KEY];
+          clearComponentRoot(el.shadowRoot);
+        }
         effectCleanup?.();
         scopeCleanup?.();
-        if (el.shadowRoot) clearComponentRoot(el.shadowRoot);
         teardownSubtree(el, false);
         delete (el as any).__component_init;
         if (el instanceof BaseComponent) {

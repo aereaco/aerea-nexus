@@ -2,6 +2,14 @@ import { AttributeModule } from '../../engine/modules.ts';
 import { RuntimeContext } from '../../engine/composition.ts';
 import { initError, errMsg } from '../../engine/debug.ts';
 import { ParsedAttribute } from '../../engine/attributeParser.ts';
+import { scheduler } from '../../engine/scheduler.ts';
+
+const INTERACTIVE_EVENTS = new Set([
+  'click', 'dblclick', 'input', 'change', 'submit',
+  'keydown', 'keyup', 'keypress',
+  'pointerdown', 'pointerup', 'mousedown', 'mouseup',
+  'touchstart', 'touchend',
+]);
 
 const onModule: AttributeModule = {
   name: 'on',
@@ -16,6 +24,7 @@ const onModule: AttributeModule = {
     const modifiers = parsed.modifiers;
 
     try {
+      const isInteractive = INTERACTIVE_EVENTS.has(eventName);
       let handler: EventListener = (e: Event) => {
         const detail = (e as CustomEvent).detail;
         const extras = {
@@ -23,6 +32,9 @@ const onModule: AttributeModule = {
           $detail: detail,
           $newValue: (e.target as HTMLInputElement)?.value ?? (e.target as HTMLInputElement)?.checked ?? detail
         };
+        if (isInteractive) {
+          return scheduler.runWithPriority('user-blocking', () => runtime.evaluate(el, value, extras));
+        }
         return runtime.evaluate(el, value, extras);
       };
 

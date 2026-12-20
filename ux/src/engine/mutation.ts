@@ -2,7 +2,7 @@ import { ObserverModule } from './modules.ts';
 import { RuntimeContext } from './composition.ts';
 import { NexusEnhancedElement, ownership } from './reactivity.ts';
 import { reportError, errMsg, handleDebugAttributeChange } from './debug.ts';
-import { CLEANUP_FUNCTIONS_KEY, RUN_EFFECT_RUNNERS_KEY, MARKER_KEY } from './consts.ts';
+import { CLEANUP_FUNCTIONS_KEY, RUN_EFFECT_RUNNERS_KEY, MARKER_KEY, HYDRATING_KEY } from './consts.ts';
 import { teardownSubtree } from './reconciler.ts';
 import { stylesheet, markExternalStylesSettled } from '../modules/attributes/stylesheet.ts';
 import { corePredictiveEngine } from './predictive.ts';
@@ -41,6 +41,9 @@ const mutationObserverModule: ObserverModule = {
         for (const mutation of mutationsList) {
           if (mutation.type === 'childList') {
             hasChildListMutations = true;
+            // Skip children of a component root currently undergoing cooperative
+            // hydration so MutationObserver cannot race or double-walk its subtree.
+            if ((mutation.target as unknown as Record<symbol, unknown>)?.[HYDRATING_KEY]) continue;
             const added = mutation.addedNodes;
             for (let i = 0; i < added.length; i++) {
               const node = added[i];
