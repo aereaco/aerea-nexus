@@ -46,9 +46,21 @@
       pointer-events: none !important;
     }
     .dashboard-sidebar .menu,
+    .dashboard-sidebar .menu ul,
     .dashboard-sidebar .menu li {
       min-width: 0;
       max-width: 100%;
+    }
+    .dashboard-sidebar .menu ul {
+      width: auto;
+      overflow: hidden;
+    }
+    .dashboard-sidebar .menu li > a {
+      display: flex !important;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      overflow: hidden;
     }
     .sidebar-label-clip {
       display: block;
