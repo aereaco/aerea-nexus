@@ -109,14 +109,6 @@ export function initError(moduleName: string, message: string, element?: HTMLEle
 }
 
 /**
- * Creates and reports a runtime error for a module or directive.
- */
-export function runtimeError(moduleName: string, message: string, element?: HTMLElement, expression?: string): void {
-  const error = new UXError(`Runtime error in ${moduleName}: ${message}`, element, expression);
-  reportError(error, element, expression);
-}
-
-/**
  * Creates and reports a syntax error related to a directive's attribute.
  */
 export function syntaxError(directiveName: string, attributeValue: string, message: string, element?: HTMLElement): void {
@@ -214,11 +206,4 @@ export function initSanitizingEngine(runtimeContext: RuntimeContext): void {
   } catch (e) {
     console.error('[UX Sanitizer] Failed to initialize:', e);
   }
-}
-
-/**
- * Disposes the Sanitizing Engine.
- */
-export function disposeSanitizingEngine(): void {
-  // Handled deterministically by the single MutationObserver teardown
 }

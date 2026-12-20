@@ -88,6 +88,18 @@ async function setIDBItem(key: string, entry: CacheEntry): Promise<void> {
   }
 }
 
+export function readResponseBody(res: Response, responseType?: string): Promise<unknown> {
+  switch (responseType) {
+    case 'json': return res.json();
+    case 'blob': return res.blob();
+    case 'arrayBuffer': return res.arrayBuffer();
+    case 'formData': return res.formData();
+    default: return res.text();
+  }
+}
+
+const isDebugMode = () => typeof document !== 'undefined' && document.documentElement.hasAttribute('data-debug');
+
 // ============================================================================
 // 2. UNIVERSAL ETAG CACHE ENGINE
 // ============================================================================
@@ -131,9 +143,7 @@ export class UniversalCacheEngine {
     // Step 2: Instant Return if Cached
     if (cachedEntry) {
       this.inMemoryCache.set(cacheKey, cachedEntry);
-      if (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-debug')) {
-        console.log(`[Cache Engine] INSTANT HIT (0ms): ${url}`);
-      }
+      if (isDebugMode()) console.log(`[Cache Engine] INSTANT HIT (0ms): ${url}`);
 
       // Non-blocking Background ETag Revalidation
       this.revalidateInBackground(url, cacheKey, cachedEntry, options);
@@ -141,9 +151,7 @@ export class UniversalCacheEngine {
     }
 
     // Step 3: Cache Miss -> Perform Initial Network Fetch
-    if (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-debug')) {
-      console.log(`[Cache Engine] MISS: Fetching ${url}`);
-    }
+    if (isDebugMode()) console.log(`[Cache Engine] MISS: Fetching ${url}`);
 
     const freshEntry = await this.performNetworkFetch(url, options, undefined);
     await this.saveCacheEntry(cacheKey, freshEntry, storage, responseType);
@@ -164,50 +172,21 @@ export class UniversalCacheEngine {
       try {
         const isSameOrigin = typeof location === 'undefined' || !url.startsWith('http') || url.startsWith(location.origin);
         const headers: Record<string, string> = {};
-        if (cachedEntry.etag && isSameOrigin) {
-          headers['If-None-Match'] = cachedEntry.etag;
-        }
+        if (cachedEntry.etag && isSameOrigin) headers['If-None-Match'] = cachedEntry.etag;
 
         const res = await fetch(url, { headers, cache: isSameOrigin ? 'no-cache' : 'default' });
-
         if (res.status === 304) {
-          if (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-debug')) {
-            console.log(`[Cache Engine] VERIFIED 304 (Not Modified): ${url}`);
-          }
+          if (isDebugMode()) console.log(`[Cache Engine] VERIFIED 304 (Not Modified): ${url}`);
           return;
         }
-
         if (res.status === 200) {
-          const etag = res.headers.get('ETag') || res.headers.get('etag') || undefined;
-          let content: unknown;
-
-          switch (options.responseType) {
-            case 'json':
-              content = await res.json();
-              break;
-            case 'blob':
-              content = await res.blob();
-              break;
-            case 'arrayBuffer':
-              content = await res.arrayBuffer();
-              break;
-            case 'text':
-            default:
-              content = await res.text();
-              break;
-          }
-
+          const etag = res.headers.get('ETag') || undefined;
+          const content = await readResponseBody(res, options.responseType);
           const newEntry: CacheEntry = { content, etag, timestamp: Date.now() };
           await this.saveCacheEntry(cacheKey, newEntry, options.storage || 'session', options.responseType || 'text');
           this.inMemoryCache.set(cacheKey, newEntry);
-
-          if (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-debug')) {
-            console.log(`[Cache Engine] UPDATE DETECTED (200 OK): ${url}`);
-          }
-
-          if (options.onUpdate) {
-            options.onUpdate(content);
-          }
+          if (isDebugMode()) console.log(`[Cache Engine] UPDATE DETECTED (200 OK): ${url}`);
+          options.onUpdate?.(content);
         }
       } catch {
         // Silent recovery on background fetch failure
@@ -238,29 +217,10 @@ export class UniversalCacheEngine {
       if (timer) clearTimeout(timer);
     }
 
-    if (!res.ok) {
-      throw new Error(`HTTP error! status: ${res.status}`);
-    }
+    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
 
-    const etag = res.headers.get('ETag') || res.headers.get('etag') || undefined;
-    let content: unknown;
-
-    switch (options.responseType) {
-      case 'json':
-        content = await res.json();
-        break;
-      case 'blob':
-        content = await res.blob();
-        break;
-      case 'arrayBuffer':
-        content = await res.arrayBuffer();
-        break;
-      case 'text':
-      default:
-        content = await res.text();
-        break;
-    }
-
+    const etag = res.headers.get('ETag') || undefined;
+    const content = await readResponseBody(res, options.responseType);
     return { content, etag, timestamp: Date.now() };
   }
 

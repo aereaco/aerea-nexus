@@ -231,26 +231,6 @@ class Scheduler {
     }
   }
 
-  // Compatibility aliases across the framework
-  enqueueEffect(job: Job, domain?: string | Element | object, priority?: TaskPriority): void {
-    this.enqueueEvaluate(job, domain, priority);
-  }
-  enqueueCapture(job: Job, domain?: string | Element | object, priority?: TaskPriority): void {
-    this.enqueueEvaluate(job, domain, priority);
-  }
-  enqueueResolve(job: Job, domain?: string | Element | object, priority?: TaskPriority): void {
-    this.enqueueEvaluate(job, domain, priority);
-  }
-  enqueuePaint(job: Job, domain?: string | Element | object, priority?: TaskPriority): void {
-    this.enqueueEvaluate(job, domain, priority);
-  }
-  enqueueMorph(job: Job, domain?: string | Element | object, priority?: TaskPriority): void {
-    this.enqueueEvaluate(job, domain, priority);
-  }
-  enqueueClean(job: Job, domain?: string | Element | object, priority?: TaskPriority): void {
-    this.enqueueEvaluate(job, domain, priority);
-  }
-
   nextTick(job: Job): void {
     this.nextTickQueue.push(job);
     if (!this.nextTickScheduled) {

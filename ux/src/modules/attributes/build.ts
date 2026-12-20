@@ -3,6 +3,7 @@ import { RuntimeContext } from '../../engine/composition.ts';
 import { reportError, errMsg } from '../../engine/debug.ts';
 import { getIndexedDBProxy } from '../../engine/scope.ts';
 import { stylesheet } from './stylesheet.ts';
+import { minifyCSS } from '../../engine/utils/styles.ts';
 
 /**
  * Lightweight IndexedDB write helper for build output.
@@ -34,18 +35,6 @@ interface BuildConfig {
   includeScripts?: boolean;    // Include ingested scripts (default: true)
   standalone?: boolean;        // Produce a full standalone HTML document (default: true)
   nexusSrc?: string;           // Custom nexus-ux.js source URL for the bundle
-}
-
-/**
- * Minifies CSS by stripping comments and collapsing whitespace.
- */
-function minifyCSS(css: string): string {
-  return css
-    .replace(/\/\*[\s\S]*?\*\//g, '')      // Remove comments
-    .replace(/\s+/g, ' ')                   // Collapse whitespace
-    .replace(/\s*([{}:;,])\s*/g, '$1')      // Remove space around punctuation
-    .replace(/;}/g, '}')                     // Remove trailing semicolons
-    .trim();
 }
 
 /**

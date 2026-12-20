@@ -2,7 +2,7 @@ import { UtilityModule } from './modules.ts';
 import { RuntimeContext } from './composition.ts';
 import { reportError, errMsg } from './debug.ts';
 import { CUSTOM_EVENT_PREFIX } from './consts.ts';
-import { cacheEngine } from './cache.ts';
+import { cacheEngine, readResponseBody } from './cache.ts';
 
 export interface FetchOptions extends RequestInit {
   responseType?: 'json' | 'text' | 'blob' | 'arrayBuffer' | 'formData';
@@ -58,25 +58,7 @@ export const fetchUtilities: FetchUtilities = {
           throw new Error(`HTTP error! status: ${response.status}`);
         }
 
-        let data: unknown;
-        switch (options.responseType) {
-          case 'json':
-            data = await response.json();
-            break;
-          case 'blob':
-            data = await response.blob();
-            break;
-          case 'arrayBuffer':
-            data = await response.arrayBuffer();
-            break;
-          case 'formData':
-            data = await response.formData();
-            break;
-          case 'text':
-          default:
-            data = await response.text();
-            break;
-        }
+        const data = await readResponseBody(response, options.responseType);
 
         el.dispatchEvent(new CustomEvent(`${CUSTOM_EVENT_PREFIX}fetch-success`, {
           bubbles: true,

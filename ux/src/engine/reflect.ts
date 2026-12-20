@@ -217,128 +217,62 @@ async function openAndEnsureStore(storeName: string): Promise<IDBDatabase> {
 export function createStoreOperations(storeName: string): IndexedDBStoreOperations {
   const ITERATE_KEY = Symbol.for('iterate');
 
+  const runRead = async <T>(op: (store: IDBObjectStore) => IDBRequest, map: (res: any) => T, fallback: T): Promise<T> => {
+    const db = await openAndEnsureStore(storeName);
+    return new Promise((resolve) => {
+      try {
+        const req = op(db.transaction(storeName, 'readonly').objectStore(storeName));
+        req.onsuccess = () => resolve(map(req.result));
+        req.onerror = () => resolve(fallback);
+      } catch {
+        resolve(fallback);
+      }
+    });
+  };
+
+  const runWrite = async (op: (store: IDBObjectStore) => void, onDone: () => void): Promise<void> => {
+    const db = await openAndEnsureStore(storeName);
+    return new Promise((resolve, reject) => {
+      try {
+        const tx = db.transaction(storeName, 'readwrite');
+        op(tx.objectStore(storeName));
+        tx.oncomplete = () => { onDone(); resolve(); };
+        tx.onerror = () => reject(tx.error);
+      } catch (e) {
+        reject(e);
+      }
+    });
+  };
+
   const baseOps: IndexedDBStoreOperations = {
-    async all(): Promise<any[]> {
+    all: () => { track(baseOps, ITERATE_KEY); return runRead((s) => s.getAll(), (r) => r || [], []); },
+    keys: (prefix?: string) => {
       track(baseOps, ITERATE_KEY);
-      const db = await openAndEnsureStore(storeName);
-      return new Promise((resolve) => {
-        try {
-          const tx = db.transaction(storeName, 'readonly');
-          const store = tx.objectStore(storeName);
-          const req = store.getAll();
-          req.onsuccess = () => resolve(req.result || []);
-          req.onerror = () => resolve([]);
-        } catch {
-          resolve([]);
-        }
-      });
+      return runRead((s) => s.getAllKeys(), (r) => {
+        const raw = (r || []).map(String);
+        return prefix ? raw.filter((k: string) => k.startsWith(prefix)) : raw;
+      }, []);
     },
-
-    async keys(prefix?: string): Promise<string[]> {
-      track(baseOps, ITERATE_KEY);
-      const db = await openAndEnsureStore(storeName);
-      return new Promise((resolve) => {
-        try {
-          const tx = db.transaction(storeName, 'readonly');
-          const store = tx.objectStore(storeName);
-          const req = store.getAllKeys();
-          req.onsuccess = () => {
-            const rawKeys = (req.result || []).map(String);
-            resolve(prefix ? rawKeys.filter(k => k.startsWith(prefix)) : rawKeys);
-          };
-          req.onerror = () => resolve([]);
-        } catch {
-          resolve([]);
+    list: (prefix?: string) => baseOps.keys(prefix),
+    get: (key: string | number) => { track(baseOps, String(key)); return runRead((s) => s.get(key), (r) => r ?? null, null); },
+    put: (item: any, key?: string | number) => runWrite((store) => {
+      if (store.keyPath) {
+        if (key !== undefined && typeof item === 'object' && item !== null && typeof store.keyPath === 'string' && !(store.keyPath in item)) {
+          item[store.keyPath] = key;
         }
-      });
-    },
-
-    async list(prefix?: string): Promise<string[]> {
-      return baseOps.keys(prefix);
-    },
-
-    async get(key: string | number): Promise<any> {
-      track(baseOps, String(key));
-      const db = await openAndEnsureStore(storeName);
-      return new Promise((resolve) => {
-        try {
-          const tx = db.transaction(storeName, 'readonly');
-          const store = tx.objectStore(storeName);
-          const req = store.get(key);
-          req.onsuccess = () => resolve(req.result ?? null);
-          req.onerror = () => resolve(null);
-        } catch {
-          resolve(null);
-        }
-      });
-    },
-
-    async put(item: any, key?: string | number): Promise<void> {
-      const db = await openAndEnsureStore(storeName);
-      return new Promise((resolve, reject) => {
-        try {
-          const tx = db.transaction(storeName, 'readwrite');
-          const store = tx.objectStore(storeName);
-          if (store.keyPath) {
-            if (key !== undefined && typeof item === 'object' && item !== null && typeof store.keyPath === 'string' && !(store.keyPath in item)) {
-              item[store.keyPath] = key;
-            }
-            store.put(item);
-          } else {
-            if (key !== undefined) {
-              store.put(item, key);
-            } else {
-              store.put(item);
-            }
-          }
-          tx.oncomplete = () => {
-            if (key !== undefined) trigger(baseOps, String(key));
-            trigger(baseOps, ITERATE_KEY);
-            resolve();
-          };
-          tx.onerror = () => reject(tx.error);
-        } catch (e) {
-          reject(e);
-        }
-      });
-    },
-
-    async delete(key: string | number): Promise<void> {
-      const db = await openAndEnsureStore(storeName);
-      return new Promise((resolve, reject) => {
-        try {
-          const tx = db.transaction(storeName, 'readwrite');
-          const store = tx.objectStore(storeName);
-          store.delete(key);
-          tx.oncomplete = () => {
-            trigger(baseOps, String(key));
-            trigger(baseOps, ITERATE_KEY);
-            resolve();
-          };
-          tx.onerror = () => reject(tx.error);
-        } catch (e) {
-          reject(e);
-        }
-      });
-    },
-
-    async clear(): Promise<void> {
-      const db = await openAndEnsureStore(storeName);
-      return new Promise((resolve, reject) => {
-        try {
-          const tx = db.transaction(storeName, 'readwrite');
-          const store = tx.objectStore(storeName);
-          store.clear();
-          tx.oncomplete = () => {
-            trigger(baseOps, ITERATE_KEY);
-            resolve();
-          };
-          tx.onerror = () => reject(tx.error);
-        } catch (e) {
-          reject(e);
-        }
-      });
-    }
+        store.put(item);
+      } else {
+        key !== undefined ? store.put(item, key) : store.put(item);
+      }
+    }, () => {
+      if (key !== undefined) trigger(baseOps, String(key));
+      trigger(baseOps, ITERATE_KEY);
+    }),
+    delete: (key: string | number) => runWrite((s) => s.delete(key), () => {
+      trigger(baseOps, String(key));
+      trigger(baseOps, ITERATE_KEY);
+    }),
+    clear: () => runWrite((s) => s.clear(), () => trigger(baseOps, ITERATE_KEY)),
   };
 
   return new Proxy(baseOps, {
@@ -412,54 +346,28 @@ export function wrapGlobalFunction(fn: Function, globalContext: any): Function {
 // Authoritative Reflect Proxy Factory
 // ---------------------------------------------------------------------------
 
-const elementReflectProxyCache = new WeakMap<Element, Record<string, unknown>>();
 let defaultReflectProxy: Record<string, unknown> | null = null;
 
-export function createReflectProxy(_runtime?: RuntimeContext, el?: Element): Record<string, unknown> {
-  if (el && elementReflectProxyCache.has(el)) {
-    return elementReflectProxyCache.get(el)!;
-  }
-  if (!el && defaultReflectProxy) {
-    return defaultReflectProxy;
-  }
+export function createReflectProxy(_runtime?: RuntimeContext, _el?: Element): Record<string, unknown> {
+  if (defaultReflectProxy) return defaultReflectProxy;
 
-  const proxy = new Proxy({}, {
+  defaultReflectProxy = new Proxy({}, {
     has(_, key) {
       if (typeof key !== 'string') return false;
-      return (
-        key === 'localStorage' ||
-        key === 'sessionStorage' ||
-        key === 'indexedDB' ||
-        key === 'fetch' ||
-        key in globalThis
-      );
+      return key === 'localStorage' || key === 'sessionStorage' || key === 'indexedDB' || key === 'fetch' || key in globalThis;
     },
-
     get(_, key) {
       if (typeof key !== 'string') return undefined;
-
-      if (key === 'localStorage') {
-        return reactiveLocalStorage || (typeof localStorage !== 'undefined' ? localStorage : undefined);
-      }
-      if (key === 'sessionStorage') {
-        return reactiveSessionStorage || (typeof sessionStorage !== 'undefined' ? sessionStorage : undefined);
-      }
-      if (key === 'indexedDB') {
-        return getIndexedDBProxy();
-      }
-      if (key === 'fetch') {
-        return typeof globalThis.fetch === 'function'
-          ? wrapGlobalFunction(globalThis.fetch, globalThis)
-          : undefined;
-      }
+      if (key === 'localStorage') return reactiveLocalStorage || (typeof localStorage !== 'undefined' ? localStorage : undefined);
+      if (key === 'sessionStorage') return reactiveSessionStorage || (typeof sessionStorage !== 'undefined' ? sessionStorage : undefined);
+      if (key === 'indexedDB') return getIndexedDBProxy();
+      if (key === 'fetch') return typeof globalThis.fetch === 'function' ? wrapGlobalFunction(globalThis.fetch, globalThis) : undefined;
       if (key in globalThis) {
         const val = (globalThis as any)[key];
         return typeof val === 'function' ? wrapGlobalFunction(val, globalThis) : val;
       }
-
       return undefined;
     },
-
     set(_, key, value) {
       if (typeof key === 'string' && key in globalThis) {
         (globalThis as any)[key] = value;
@@ -469,11 +377,5 @@ export function createReflectProxy(_runtime?: RuntimeContext, el?: Element): Rec
     }
   });
 
-  if (el) {
-    elementReflectProxyCache.set(el, proxy);
-  } else {
-    defaultReflectProxy = proxy;
-  }
-
-  return proxy;
+  return defaultReflectProxy;
 }

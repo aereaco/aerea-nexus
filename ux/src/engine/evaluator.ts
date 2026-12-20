@@ -80,91 +80,48 @@ export function evaluate(
  * are transformed once at initialization. Valid JS identifiers like _ and $
  * are handled directly by the Proxy scope.
  */
+function scanBalanced(expr: string, start: number, open: string, close: string): number {
+  let depth = 1, q: string | null = null, esc = false, i = start;
+  while (i < expr.length && depth > 0) {
+    const c = expr[i++];
+    if (esc) { esc = false; continue; }
+    if (q) { if (c === '\\') esc = true; else if (c === q) q = null; continue; }
+    if (c === "'" || c === '"' || c === '`') q = c;
+    else if (c === open) depth++;
+    else if (c === close) depth--;
+  }
+  return depth === 0 ? i : -1;
+}
+
 function replaceScopeRules(expr: string): string {
   if (!expr.includes('@')) return expr;
-  let out = '';
-  let i = 0;
-  let inQuote: string | null = null;
-  let escape = false;
+  let out = '', i = 0, inQuote: string | null = null, escape = false;
 
   while (i < expr.length) {
     const ch = expr[i];
-    if (escape) {
-      out += ch;
-      escape = false;
-      i++;
-      continue;
-    }
-    if (inQuote) {
-      out += ch;
-      if (ch === '\\') escape = true;
-      else if (ch === inQuote) inQuote = null;
-      i++;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === '`') {
-      inQuote = ch;
-      out += ch;
-      i++;
-      continue;
-    }
+    if (escape) { out += ch; escape = false; i++; continue; }
+    if (inQuote) { out += ch; if (ch === '\\') escape = true; else if (ch === inQuote) inQuote = null; i++; continue; }
+    if (ch === "'" || ch === '"' || ch === '`') { inQuote = ch; out += ch; i++; continue; }
 
     if (ch === '@') {
-      const rest = expr.slice(i);
-      const header = /^@(\w+)\s*\(/.exec(rest);
+      const header = /^@(\w+)\s*\(/.exec(expr.slice(i));
       if (header) {
-        const name = header[1];
-        let j = i + header[0].length;
-        let parenDepth = 1;
-        let q: string | null = null;
-        let esc = false;
-        while (j < expr.length && parenDepth > 0) {
-          const c = expr[j];
-          if (esc) { esc = false; j++; continue; }
-          if (q) {
-            if (c === '\\') esc = true;
-            else if (c === q) q = null;
-            j++;
-            continue;
-          }
-          if (c === "'" || c === '"' || c === '`') q = c;
-          else if (c === '(') parenDepth++;
-          else if (c === ')') parenDepth--;
-          j++;
-        }
-        if (parenDepth === 0) {
-          const rawArg = expr.slice(i + header[0].length, j - 1);
+        const argStart = i + header[0].length;
+        const j = scanBalanced(expr, argStart, '(', ')');
+        if (j !== -1) {
           let k = j;
           while (k < expr.length && /\s/.test(expr[k])) k++;
           if (expr[k] === '{') {
-            k++;
-            const bodyStart = k;
-            let braceDepth = 1;
-            let bq: string | null = null;
-            let besc = false;
-            while (k < expr.length && braceDepth > 0) {
-              const c = expr[k];
-              if (besc) { besc = false; k++; continue; }
-              if (bq) {
-                if (c === '\\') besc = true;
-                else if (c === bq) bq = null;
-                k++;
-                continue;
-              }
-              if (c === "'" || c === '"' || c === '`') bq = c;
-              else if (c === '{') braceDepth++;
-              else if (c === '}') braceDepth--;
-              k++;
-            }
-            if (braceDepth === 0) {
-              let safeArg = rawArg.trim();
+            const bodyEnd = scanBalanced(expr, k + 1, '{', '}');
+            if (bodyEnd !== -1) {
+              let safeArg = expr.slice(argStart, j - 1).trim();
               if ((safeArg.startsWith("'") && safeArg.endsWith("'")) || (safeArg.startsWith('"') && safeArg.endsWith('"'))) {
                 safeArg = safeArg.slice(1, -1);
               }
               safeArg = safeArg.replace(/`/g, '\\`');
-              const innerBody = replaceScopeRules(expr.slice(bodyStart, k - 1).trim());
-              out += `_scopes.${name}(\`${safeArg}\`, () => { return ${innerBody} })`;
-              i = k;
+              const innerBody = replaceScopeRules(expr.slice(k + 1, bodyEnd - 1).trim());
+              out += `_scopes.${header[1]}(\`${safeArg}\`, () => { return ${innerBody} })`;
+              i = bodyEnd;
               continue;
             }
           }

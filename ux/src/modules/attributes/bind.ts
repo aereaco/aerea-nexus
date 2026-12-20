@@ -42,7 +42,24 @@
 import { AttributeModule } from '../../engine/modules.ts';
 import { RuntimeContext } from '../../engine/composition.ts';
 import { toError } from '../../engine/debug.ts';
-import { matchAttributes, ParsedAttribute } from '../../engine/attributeParser.ts';
+import { ParsedAttribute } from '../../engine/attributeParser.ts';
+
+function readInputValue(el: HTMLElement, e?: Event): { skip?: boolean; value: unknown } {
+  if (el instanceof HTMLInputElement && el.type === 'checkbox') return { value: el.checked };
+  if (el instanceof HTMLInputElement && el.type === 'radio') return el.checked ? { value: el.value } : { skip: true, value: undefined };
+  if (el instanceof HTMLSelectElement && el.multiple) return { value: Array.from(el.selectedOptions).map(o => o.value) };
+  if (el instanceof HTMLInputElement && (el.type === 'range' || el.type === 'number')) {
+    const raw = (e?.target as HTMLInputElement)?.value ?? el.value;
+    return { value: raw === '' ? '' : Number(raw) };
+  }
+  return { value: (e?.target as HTMLInputElement)?.value ?? (el as any).value };
+}
+
+const getInputEventName = (el: HTMLElement, parsed?: ParsedAttribute): string => {
+  const isLazy = el.hasAttribute('data-bind_lazy') || parsed?.modifiers?.includes('lazy') === true;
+  if (isLazy) return 'change';
+  return (el instanceof HTMLSelectElement || (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio'))) ? 'change' : 'input';
+};
 
 
 
@@ -136,41 +153,17 @@ const bindModule: AttributeModule = {
         const isFormInput = el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement || (el as HTMLElement).isContentEditable;
 
         if (isFormInput) {
-          const isLazy = el.hasAttribute('data-bind_lazy') || parsed?.modifiers?.includes('lazy') === true;
-          const eventName = isLazy ? 'change' : (
-            el instanceof HTMLSelectElement || (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio'))
-              ? 'change' : 'input'
-          );
-
-          const inputHandler = (_e: Event) => {
-            let newValue: unknown;
-            if (el instanceof HTMLInputElement && el.type === 'checkbox') {
-              newValue = el.checked;
-            } else if (el instanceof HTMLInputElement && el.type === 'radio') {
-              newValue = el.checked ? el.value : undefined;
-              if (newValue === undefined) return;
-            } else if (el instanceof HTMLSelectElement && el.multiple) {
-              newValue = Array.from(el.selectedOptions).map(opt => opt.value);
-            } else if (el instanceof HTMLInputElement && (el.type === 'range' || el.type === 'number')) {
-              newValue = el.value === '' ? '' : Number(el.value);
-            } else if ('value' in el) {
-              newValue = (el as any).value;
-            }
-
+          const eventName = getInputEventName(el, parsed);
+          const inputHandler = (e: Event) => {
+            const read = readInputValue(el, e);
+            if (read.skip) return;
             const trimmedVal = value.trim();
-            const isValidLValue = /^#?[a-zA-Z_$][a-zA-Z0-9_$]*(\.[a-zA-Z_$][a-zA-Z0-9_$]*|\[[^\]]+\])*$/.test(trimmedVal);
-
-            if (isValidLValue) {
+            if (/^#?[a-zA-Z_$][a-zA-Z0-9_$]*(\.[a-zA-Z_$][a-zA-Z0-9_$]*|\[[^\]]+\])*$/.test(trimmedVal)) {
               try {
                 const current = runtime.evaluate(el, value);
-                if (current && typeof current === 'object' && 'value' in (current as Record<string, unknown>)) {
-                  runtime.evaluate(el, `${value}.value = $newValue`, { $newValue: newValue });
-                } else {
-                  runtime.evaluate(el, `${value} = $newValue`, { $newValue: newValue });
-                }
-              } catch {
-                // Ignore non-assignable expression errors
-              }
+                const lhs = (current && typeof current === 'object' && 'value' in (current as Record<string, unknown>)) ? `${value}.value` : value;
+                runtime.evaluate(el, `${lhs} = $newValue`, { $newValue: read.value });
+              } catch { /* ignore non-assignable */ }
             }
           };
 
@@ -234,24 +227,9 @@ const bindModule: AttributeModule = {
 
     // Two-Way Binding Setup (Input Listener)
     if (target === 'value' || target === 'checked') {
-      const isLazy = el.hasAttribute('data-bind_lazy') || parsed?.modifiers?.includes('lazy') === true;
-      const eventName = isLazy ? 'change' : (
-        el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')
-          || el instanceof HTMLSelectElement ? 'change' : 'input'
-      );
-
+      const eventName = getInputEventName(el, parsed);
       const inputHandler = (e: Event) => {
-        let newValue: unknown;
-        if (el instanceof HTMLInputElement && el.type === 'checkbox') {
-          newValue = el.checked;
-        } else if (el instanceof HTMLInputElement && el.type === 'radio') {
-          newValue = el.checked ? el.value : undefined;
-        } else if (el instanceof HTMLInputElement && (el.type === 'range' || el.type === 'number')) {
-          const raw = (e.target as HTMLInputElement).value;
-          newValue = raw === '' ? '' : Number(raw);
-        } else {
-          newValue = (e.target as HTMLInputElement).value;
-        }
+        const { value: newValue } = readInputValue(el, e);
         runtime.evaluate(el, `${value} = $newValue`, { $newValue: newValue });
       };
 

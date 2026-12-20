@@ -33,11 +33,9 @@
 // Two strictly separated pipelines (never blended):
 //   Pipeline A — Tailwind utility compilation (jitSheet). JIT-only, lazy, scoped.
 //   Pipeline B — External/standard CSS (NexusStyleSheet). CSSOM @import resolver, never JIT.
-import { effect as _effect } from '../../engine/reactivity.ts';
 import { RuntimeContext } from '../../engine/composition.ts';
 import { AttributeModule } from '../../engine/modules.ts';
 import { cacheEngine } from '../../engine/cache.ts';
-import { hashString } from '../../engine/utils/hash.ts';
 
 // ============================================================================
 // 1. AOT-INJECTED STYLE LAYER CONSTANTS
@@ -677,24 +675,8 @@ class StyleSheetManager {
     return () => this.removeSheet(sheetId, root);
   }
 
-  async adoptRawCSS(cssText: string, id?: string, root: Document | ShadowRoot = document): Promise<() => void> {
-    const sheetId = id || `_auto_${this._nextId++}`;
-    const existing = this._adoptedSheets.get(sheetId);
-    if (existing) {
-      await existing.replace(cssText);
-      return () => this.removeSheet(sheetId, root);
-    }
-
-    if (typeof CSSStyleSheet === 'undefined') return () => { };
-
-    const sheet = new NexusStyleSheet();
-    await sheet.replace(cssText);
-    this._adoptedSheets.set(sheetId, sheet as unknown as CSSStyleSheet);
-
-    if (root && 'adoptedStyleSheets' in root) {
-      root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet as unknown as CSSStyleSheet];
-    }
-    return () => this.removeSheet(sheetId, root);
+  adoptRawCSS(cssText: string, id?: string, root: Document | ShadowRoot = document): Promise<() => void> {
+    return this.adoptCSS(cssText, id, root);
   }
 
   processAtRules(css: string): string {

@@ -1,6 +1,5 @@
 import { getDataStack } from '../../engine/scope.ts';
 import { getSelfHealAgent } from '../../engine/agent.ts';
-import { registerScopeProvider } from '../../engine/scope.ts';
 
 /**
  * Unified Selector Sprite $(...)
@@ -18,42 +17,19 @@ export function resolveSelector(contextEl: HTMLElement, selector: string | HTMLE
   let current: HTMLElement | null = contextEl;
   let targetSelector = '';
 
-  // Handle Combinators
-  if (selector.startsWith('^')) {
-    const match = selector.match(/^\^([.#a-zA-Z0-9_-]+)(.*)/);
-    if (match) {
-      current = contextEl.closest(match[1]);
-      targetSelector = match[2].trim();
-    }
-  } else if (selector.startsWith('-')) {
-    const match = selector.match(/^-([.#a-zA-Z0-9_-]+)(.*)/);
-    if (match) {
-      const sel = match[1];
-      const rest = match[2];
-      current = contextEl.previousElementSibling as HTMLElement;
-      while (current && sel && !current.matches(sel)) {
-        current = current.previousElementSibling as HTMLElement;
-      }
-      targetSelector = rest.trim();
-    }
-  } else if (selector.startsWith('+')) {
-    const match = selector.match(/^\+([.#a-zA-Z0-9_-]+)(.*)/);
-    if (match) {
-      const sel = match[1];
-      const rest = match[2];
-      current = contextEl.nextElementSibling as HTMLElement;
-      while (current && sel && !current.matches(sel)) {
-        current = current.nextElementSibling as HTMLElement;
-      }
-      targetSelector = rest.trim();
-    }
-  } else if (selector.startsWith('~')) {
-    const match = selector.match(/^~([.#a-zA-Z0-9_-]+)(.*)/);
-    if (match) {
-      const sel = match[1];
-      const rest = match[2];
+  // Handle Combinators (^, -, +, ~)
+  const comb = /^([\^~+-])([.#a-zA-Z0-9_-]+)(.*)/.exec(selector);
+  if (comb) {
+    const [, op, sel, rest] = comb;
+    targetSelector = rest.trim();
+    if (op === '^') {
+      current = contextEl.closest(sel);
+    } else if (op === '~') {
       current = contextEl.parentElement?.querySelector(sel) as HTMLElement;
-      targetSelector = rest.trim();
+    } else {
+      const prop = op === '-' ? 'previousElementSibling' : 'nextElementSibling';
+      current = contextEl[prop] as HTMLElement;
+      while (current && sel && !current.matches(sel)) current = current[prop] as HTMLElement;
     }
   } else if (selector.startsWith('>')) {
     current = contextEl.querySelector(selector) as HTMLElement;

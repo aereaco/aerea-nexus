@@ -4,9 +4,17 @@ import { toError } from "../../engine/debug.ts";
 import { flip } from "../../engine/animation.ts";
 import { getDataStack } from "../../engine/scope.ts";
 import { CLEANUP_FUNCTIONS_KEY, MARKER_KEY, DATA_STACK_KEY, IS_TEMPLATE_KEY } from "../../engine/consts.ts";
-import { stylesheet } from "./stylesheet.ts";
 import { dragState } from "../sprites/drag.ts";
 import { ensureAdoptedStylesheet } from "../../engine/utils/styles.ts";
+
+const getListExpr = (c: HTMLElement): string =>
+  (c as any).__dragListExpr || c.getAttribute("data-drag-container") || c.getAttribute("data-teleport_drop") || c.getAttribute("data-drag") || "";
+
+const sortOldIndices = (arr: any[] | undefined, desc = false) =>
+  (arr || []).slice().sort((a: any, b: any) => desc ? b.index - a.index : a.index - b.index);
+
+const cloneDragItem = (item: any, isClone: boolean) =>
+  isClone ? { ...item, id: `${item.id}-clone-${Date.now()}-${Math.random().toString(36).slice(2, 7)}` } : item;
 
 const DRAG_CSS = `:is([data-drag-item],[data-drag]:not([data-drag*="{"]):not([data-drag*="="]):not([data-drag-container])){user-select:none;-webkit-user-select:none;touch-action:none;&:not([data-drag-handle]){cursor:grab;&:active{cursor:grabbing}}}:is([data-drag-handle],.handle){cursor:grab;touch-action:none;&:active{cursor:grabbing}}[data-drag-nodrag]{cursor:default!important;touch-action:auto!important;pointer-events:auto!important}.draggable-drag,.drag-active{opacity:1!important;box-shadow:0 25px 50px -12px rgba(0,0,0,.35)!important;transform:scale(1.03)!important;cursor:grabbing!important;z-index:9999!important;pointer-events:none!important}.draggable-ghost,.drag-ghost{opacity:.4!important;pointer-events:none!important;border:2px dashed color-mix(in srgb,currentColor 25%,transparent)!important;background:color-mix(in srgb,currentColor 10%,transparent)!important}.draggable-chosen,.drag-chosen{cursor:grabbing!important;opacity:.85}.draggable-selected,[data-drag-item].selected{outline:2px solid var(--color-primary,#3b82f6)!important;outline-offset:2px!important}.draggable-swap-highlight{outline:2px dashed var(--color-warning,#f59e0b)!important;outline-offset:2px!important;transition:outline .15s!important}`;
 
@@ -715,7 +723,6 @@ export class Draggable {
     this.dragEl = null;
     this.tapEvt = null;
     this.dragStarted = false;
-    this._clearDocked();
   }
 
   private _cleanupDragListeners() {
@@ -1122,16 +1129,8 @@ export class DragReorderEngine<T> {
 
         const fromContainer = evt.from;
         const toContainer = evt.to;
-        const fromExpr = (fromContainer as any).__dragListExpr
-          || fromContainer.getAttribute("data-drag-container")
-          || fromContainer.getAttribute("data-teleport_drop")
-          || fromContainer.getAttribute("data-drag")
-          || "";
-        const toExpr = (toContainer as any).__dragListExpr
-          || toContainer.getAttribute("data-drag-container")
-          || toContainer.getAttribute("data-teleport_drop")
-          || toContainer.getAttribute("data-drag")
-          || "";
+        const fromExpr = getListExpr(fromContainer);
+        const toExpr = getListExpr(toContainer);
 
         if (!fromExpr || !this.runtime) return;
 
@@ -1177,62 +1176,30 @@ export class DragReorderEngine<T> {
             let indicesToRemove: number[] = [];
 
             if (isMultiDrag) {
-              const sortedIndices = (evt.oldIndicies || []).slice().sort((a: any, b: any) => b.index - a.index);
-              const sortedOldAsc = (evt.oldIndicies || []).slice().sort((a: any, b: any) => a.index - b.index);
-              itemsToInsert = sortedOldAsc.map((x: any) => {
-                const item = sourceList[x.index];
-                return isClone ? { ...item, id: `${item.id}-clone-${Date.now()}-${Math.random().toString(36).substr(2, 5)}` } : item;
-              });
-              if (!isClone) {
-                indicesToRemove = sortedIndices.map((x: any) => x.index);
-              }
+              const sortedIndices = sortOldIndices(evt.oldIndicies, true);
+              itemsToInsert = sortOldIndices(evt.oldIndicies).map((x: any) => cloneDragItem(sourceList[x.index], isClone));
+              if (!isClone) indicesToRemove = sortedIndices.map((x: any) => x.index);
             } else {
-              const item = sourceList[oldIndex];
-              itemsToInsert = [isClone ? { ...item, id: `${item.id}-clone-${Date.now()}-${Math.random().toString(36).substr(2, 5)}` } : item];
-              if (!isClone) {
-                indicesToRemove = [oldIndex];
-              }
+              itemsToInsert = [cloneDragItem(sourceList[oldIndex], isClone)];
+              if (!isClone) indicesToRemove = [oldIndex];
             }
 
             // --- CLONE DOM RESTORATION START ---
             if (isClone) {
-              // 1. Remove the clone placeholder element created by Draggable inside fromContainer
-              if (Draggable.clone && Draggable.clone.parentNode) {
+              if (Draggable.clone?.parentNode) {
                 Draggable.clone.parentNode.removeChild(Draggable.clone);
                 Draggable.clone = null;
               }
-
-              // 2. Put the original dragged elements back into fromContainer at their original indices
-              if (isMultiDrag) {
-                const sortedOldAsc = (evt.oldIndicies || []).slice().sort((a: any, b: any) => a.index - b.index);
-                sortedOldAsc.forEach((x: any) => {
-                  const el = x.multiDragElement;
-                  const sib = fromContainer.children[x.index];
-                  if (sib) {
-                    fromContainer.insertBefore(el, sib);
-                  } else {
-                    fromContainer.appendChild(el);
-                  }
-                });
-              } else {
-                const sib = fromContainer.children[oldIndex];
-                if (sib) {
-                  fromContainer.insertBefore(evt.item, sib);
-                } else {
-                  fromContainer.appendChild(evt.item);
-                }
-              }
+              const restoreEl = (el: HTMLElement, idx: number) => {
+                const sib = fromContainer.children[idx];
+                if (sib) fromContainer.insertBefore(el, sib);
+                else fromContainer.appendChild(el);
+              };
+              if (isMultiDrag) sortOldIndices(evt.oldIndicies).forEach((x: any) => restoreEl(x.multiDragElement, x.index));
+              else restoreEl(evt.item, oldIndex);
             } else {
-              if (isMultiDrag) {
-                evt.items.forEach((item: HTMLElement) => {
-                  if (item.parentNode === fromContainer) {
-                    fromContainer.removeChild(item);
-                  }
-                });
-              } else {
-                if (evt.item.parentNode === fromContainer) {
-                  fromContainer.removeChild(evt.item);
-                }
+              for (const item of (isMultiDrag ? evt.items : [evt.item])) {
+                if (item.parentNode === fromContainer) fromContainer.removeChild(item);
               }
             }
             // --- CLONE DOM RESTORATION END ---
@@ -1283,12 +1250,8 @@ export class DragReorderEngine<T> {
                   }
                 } else {
                   if (isMultiDrag) {
-                    const sortedOldDesc = (evt.oldIndicies || []).slice().sort((a: any, b: any) => b.index - a.index);
-                    const sortedOldAsc = (evt.oldIndicies || []).slice().sort((a: any, b: any) => a.index - b.index);
-                    const itemsToInsert = sortedOldAsc.map((x: any) => sourceList[x.index]);
-                    for (const x of sortedOldDesc) {
-                      list.splice(x.index, 1);
-                    }
+                    const itemsToInsert = sortOldIndices(evt.oldIndicies).map((x: any) => sourceList[x.index]);
+                    for (const x of sortOldIndices(evt.oldIndicies, true)) list.splice(x.index, 1);
                     list.splice(newIndex, 0, ...itemsToInsert);
                   } else {
                     const draggedItem = getBoundItemFromElement(evt.item, this.runtime);
@@ -1350,9 +1313,6 @@ export class DragReorderEngine<T> {
     }
   }
 
-  public startDrag() { }
-  public updateDrag() { }
-  public endDrag() { }
   public getFinalToIndex(): number {
     return this.finalToIndex;
   }

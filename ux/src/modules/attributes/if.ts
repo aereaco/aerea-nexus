@@ -29,7 +29,7 @@
 import { AttributeModule } from '../../engine/modules.ts';
 import { RuntimeContext } from '../../engine/composition.ts';
 import { IS_TEMPLATE_KEY } from '../../engine/consts.ts';
-import { teardownSubtree } from '../../engine/reconciler.ts';
+import { disposeNodes } from '../../engine/reconciler.ts';
 
 const ifModule: AttributeModule = {
   name: 'if',
@@ -69,13 +69,6 @@ const ifModule: AttributeModule = {
 
     let currentNodes: Node[] = [];
     let isMounted = false;
-
-    const disposeNodes = (nodes: Node[]) => {
-      nodes.forEach(n => {
-        teardownSubtree(n, true);
-        n.parentNode?.removeChild(n);
-      });
-    };
 
     const mount = () => {
       const clone = blueprint.cloneNode(true);

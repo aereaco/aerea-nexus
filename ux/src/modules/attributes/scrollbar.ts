@@ -63,9 +63,9 @@ export function ensureScrollbarStyles(root?: Document | ShadowRoot | null, confi
 
 // Lazy-initialized on first [data-scrollbar] directive handle() call.
 
-const overlayInstances = new WeakMap<Element, OverlayScrollbarInstance>();
 const activeInstances = new Set<OverlayScrollbarInstance>();
 const elementTimers = new WeakMap<Element, number>();
+const getInst = (el: Element): OverlayScrollbarInstance | undefined => (el as any).__scrollbarInstance;
 
 export class OverlayScrollbarInstance {
   public el: HTMLElement;
@@ -164,59 +164,49 @@ export class OverlayScrollbarInstance {
     const s = window.getComputedStyle(this.el);
     const isRTL = s.direction === 'rtl';
 
-    // Vertical Update
-    const isScrollableY = s.overflowY === 'auto' || s.overflowY === 'scroll';
-    const canScrollY = isScrollableY && (scrollHeight - clientHeight > 1) && clientHeight > 0;
-    if (canScrollY && this.trackV && this.thumbV) {
-      if (this.trackV.style.display !== 'block') this.trackV.style.display = 'block';
-      if (this.host !== this.el) {
-        this.trackV.style.top = `${this.el.offsetTop}px`;
-        this.trackV.style.height = `${this.el.clientHeight}px`;
-        this.trackV.style.bottom = 'auto';
-        if (isRTL) {
-          this.trackV.style.left = `${this.el.offsetLeft}px`;
-          this.trackV.style.right = 'auto';
-        } else {
-          const offsetRight = this.host.clientWidth - (this.el.offsetLeft + this.el.clientWidth);
-          this.trackV.style.right = `${Math.max(0, offsetRight)}px`;
-          this.trackV.style.left = 'auto';
+    const updateAxis = (isV: boolean, track: HTMLElement | null, thumb: HTMLElement | null) => {
+      const ov = isV ? s.overflowY : s.overflowX;
+      const client = isV ? clientHeight : clientWidth;
+      const scroll = isV ? scrollHeight : scrollWidth;
+      if ((ov === 'auto' || ov === 'scroll') && scroll - client > 1 && client > 0 && track && thumb) {
+        if (track.style.display !== 'block') track.style.display = 'block';
+        if (this.host !== this.el) {
+          if (isV) {
+            track.style.top = `${this.el.offsetTop}px`;
+            track.style.height = `${this.el.clientHeight}px`;
+            track.style.bottom = 'auto';
+            if (isRTL) {
+              track.style.left = `${this.el.offsetLeft}px`;
+              track.style.right = 'auto';
+            } else {
+              track.style.right = `${Math.max(0, this.host.clientWidth - (this.el.offsetLeft + this.el.clientWidth))}px`;
+              track.style.left = 'auto';
+            }
+          } else {
+            track.style.left = `${this.el.offsetLeft}px`;
+            track.style.width = `${this.el.clientWidth}px`;
+            track.style.right = 'auto';
+            track.style.bottom = `${Math.max(0, this.host.clientHeight - (this.el.offsetTop + this.el.clientHeight))}px`;
+            track.style.top = 'auto';
+          }
         }
+        const thumbSize = Math.max(24, (client / scroll) * client);
+        const maxScroll = scroll - client;
+        const pos = maxScroll > 0 ? ((isV ? scrollTop : Math.abs(scrollLeft)) / maxScroll) * (client - thumbSize) : 0;
+        if (isV) {
+          thumb.style.height = `${thumbSize}px`;
+          thumb.style.transform = `translateY(${pos}px)`;
+        } else {
+          thumb.style.width = `${thumbSize}px`;
+          thumb.style.transform = `translateX(${isRTL ? -pos : pos}px)`;
+        }
+      } else if (track && track.style.display !== 'none') {
+        track.style.display = 'none';
       }
-      const thumbHeight = Math.max(24, (clientHeight / scrollHeight) * clientHeight);
-      const maxScroll = scrollHeight - clientHeight;
-      const maxThumb = clientHeight - thumbHeight;
-      const thumbTop = maxScroll > 0 ? (scrollTop / maxScroll) * maxThumb : 0;
+    };
 
-      this.thumbV.style.height = `${thumbHeight}px`;
-      this.thumbV.style.transform = `translateY(${thumbTop}px)`;
-    } else if (this.trackV && this.trackV.style.display !== 'none') {
-      this.trackV.style.display = 'none';
-    }
-
-    // Horizontal Update
-    const isScrollableX = s.overflowX === 'auto' || s.overflowX === 'scroll';
-    const canScrollX = isScrollableX && (scrollWidth - clientWidth > 1) && clientWidth > 0;
-    if (canScrollX && this.trackH && this.thumbH) {
-      if (this.trackH.style.display !== 'block') this.trackH.style.display = 'block';
-      if (this.host !== this.el) {
-        this.trackH.style.left = `${this.el.offsetLeft}px`;
-        this.trackH.style.width = `${this.el.clientWidth}px`;
-        this.trackH.style.right = 'auto';
-        const offsetBottom = this.host.clientHeight - (this.el.offsetTop + this.el.clientHeight);
-        this.trackH.style.bottom = `${Math.max(0, offsetBottom)}px`;
-        this.trackH.style.top = 'auto';
-      }
-      const thumbWidth = Math.max(24, (clientWidth / scrollWidth) * clientWidth);
-      const maxScroll = scrollWidth - clientWidth;
-      const maxThumb = clientWidth - thumbWidth;
-      const thumbLeft = maxScroll > 0 ? (Math.abs(scrollLeft) / maxScroll) * maxThumb : 0;
-      const thumbX = isRTL ? -thumbLeft : thumbLeft;
-
-      this.thumbH.style.width = `${thumbWidth}px`;
-      this.thumbH.style.transform = `translateX(${thumbX}px)`;
-    } else if (this.trackH && this.trackH.style.display !== 'none') {
-      this.trackH.style.display = 'none';
-    }
+    updateAxis(true, this.trackV, this.thumbV);
+    updateAxis(false, this.trackH, this.thumbH);
   }
 
   private bindEvents(): void {
@@ -300,18 +290,12 @@ export class OverlayScrollbarInstance {
     }
     this.el.classList.remove('scrollbar-overlay-active', 'scrollbar-no-autohide');
     activeInstances.delete(this);
-    overlayInstances.delete(this.el);
     delete (this.el as any).__scrollbarInstance;
   }
 }
 
 export function ensureOverlayInstance(el: HTMLElement): OverlayScrollbarInstance {
-  let inst = (el as any).__scrollbarInstance || overlayInstances.get(el);
-  if (!inst) {
-    inst = new OverlayScrollbarInstance(el);
-    overlayInstances.set(el, inst);
-  }
-  return inst;
+  return getInst(el) || new OverlayScrollbarInstance(el);
 }
 
 export function syncAllOverlayScrollbars(): void {
@@ -352,20 +336,14 @@ export function triggerContainerMotion(target: Element): void {
   if (globalConfig.autohide === false || autohideMs <= 0) return;
 
   target.classList.add('is-scrolling');
-  if (target instanceof HTMLElement) {
-    const inst = overlayInstances.get(target);
-    if (inst) inst.setScrolling(true);
-  }
+  getInst(target)?.setScrolling(true);
 
   const existingTimer = elementTimers.get(target);
   if (existingTimer !== undefined) clearTimeout(existingTimer);
 
   const timer = setTimeout(() => {
     target.classList.remove('is-scrolling');
-    if (target instanceof HTMLElement) {
-      const inst = overlayInstances.get(target);
-      if (inst) inst.setScrolling(false);
-    }
+    getInst(target)?.setScrolling(false);
     elementTimers.delete(target);
   }, autohideMs) as unknown as number;
 
@@ -386,7 +364,7 @@ export function scanScrollContainers(): void {
     if (!(el instanceof HTMLElement)) continue;
     // Fast-path skip containers that already have an overlay scrollbar or are explicitly hidden
     // without reading offsetParent (which forces a synchronous layout reflow inside rAF).
-    if ((el as any).__scrollbarInstance || overlayInstances.has(el)) continue;
+    if (getInst(el)) continue;
     if (el.hidden || el.style.display === 'none') continue;
     if (isScrollContainer(el)) {
       attachOverlayScrollbar(el, false);
@@ -418,11 +396,9 @@ function setupGlobalListeners(): void {
     let depth = 0;
     while (target && depth < 5 && target !== document.body && target !== document.documentElement) {
       if (isScrollContainer(target)) {
-        if (!overlayInstances.has(target)) {
-          attachOverlayScrollbar(target, false);
-        } else {
-          overlayInstances.get(target)?.scheduleUpdate();
-        }
+        const inst = getInst(target);
+        if (!inst) attachOverlayScrollbar(target, false);
+        else inst.scheduleUpdate();
         break;
       }
       target = target.parentElement;
@@ -462,10 +438,7 @@ const scrollbarModule: AttributeModule = {
 
     if (isIgnore) {
       el.setAttribute('data-scrollbar_ignore', 'true');
-      const inst = overlayInstances.get(el);
-      if (inst) {
-        inst.destroy();
-      }
+      getInst(el)?.destroy();
       return;
     }
 

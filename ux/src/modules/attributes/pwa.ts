@@ -111,36 +111,18 @@ const pwaModule: AttributeModule = {
     }
 
     // 4. Manifest / Meta Tags
-    if (config.themeColor) {
-      let meta = document.querySelector('meta[name="theme-color"]');
-      if (!meta) {
-        meta = document.createElement('meta');
-        meta.setAttribute('name', 'theme-color');
-        document.head.appendChild(meta);
+    const ensureHeadTag = (tag: string, key: string, keyVal: string, valAttr: string, val: string) => {
+      let node = document.querySelector(`${tag}[${key}="${keyVal}"]`);
+      if (!node) {
+        node = document.createElement(tag);
+        node.setAttribute(key, keyVal);
+        document.head.appendChild(node);
       }
-      meta.setAttribute('content', config.themeColor);
-    }
-    
-    if (config.manifest) {
-        let manifestLink = document.querySelector('link[rel="manifest"]');
-        if (!manifestLink) {
-            manifestLink = document.createElement('link');
-            manifestLink.setAttribute('rel', 'manifest');
-            document.head.appendChild(manifestLink);
-        }
-        manifestLink.setAttribute('href', config.manifest);
-    }
-    
-    if (config.icon) {
-        // Apple Touch Icon
-        let appleIcon = document.querySelector('link[rel="apple-touch-icon"]');
-        if (!appleIcon) {
-            appleIcon = document.createElement('link');
-            appleIcon.setAttribute('rel', 'apple-touch-icon');
-            document.head.appendChild(appleIcon);
-        }
-        appleIcon.setAttribute('href', config.icon);
-    }
+      node.setAttribute(valAttr, val);
+    };
+    if (config.themeColor) ensureHeadTag('meta', 'name', 'theme-color', 'content', config.themeColor);
+    if (config.manifest) ensureHeadTag('link', 'rel', 'manifest', 'href', config.manifest);
+    if (config.icon) ensureHeadTag('link', 'rel', 'apple-touch-icon', 'href', config.icon);
 
     // "Add to Home Screen" prompt interception
     const onBeforeInstall = (e: Event) => {

@@ -92,13 +92,7 @@ const computedModule: AttributeModule = {
       if (!isGlobal && !stateObj) {
         const scopeId = el.id || `computed_${Math.random().toString(36).slice(2)}`;
         const attrStateRef = unifiedRef<Record<string, unknown>>({}, `computed_${scopeId}`);
-        const scopeProxy = new Proxy({}, {
-          has(_, key) { return Reflect.has(attrStateRef.value, key); },
-          get(_, key) { return Reflect.get(attrStateRef.value, key); },
-          set(_, key, val) { return Reflect.set(attrStateRef.value, key, val); },
-          ownKeys() { return Reflect.ownKeys(attrStateRef.value); },
-          getOwnPropertyDescriptor(_, key) { return Reflect.getOwnPropertyDescriptor(attrStateRef.value, key); }
-        });
+        const scopeProxy = createScopeProxy(attrStateRef as any);
         stateObj = attrStateRef.value;
         attrComputedStateMap.set(el, stateObj);
         const addCleanup = addScopeToNode(el, scopeProxy);

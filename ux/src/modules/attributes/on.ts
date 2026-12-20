@@ -10,6 +10,8 @@ const INTERACTIVE_EVENTS = new Set([
   'pointerdown', 'pointerup', 'mousedown', 'mouseup',
   'touchstart', 'touchend',
 ]);
+const TARGET_MODIFIERS = new Set(['window', 'document', 'outside']);
+const OPTION_MODIFIERS = new Set(['passive', 'capture']);
 
 const onModule: AttributeModule = {
   name: 'on',
@@ -39,10 +41,7 @@ const onModule: AttributeModule = {
       };
 
       let target: EventTarget = el;
-      let options: AddEventListenerOptions = {};
-
-      const targetModifiers = new Set(['window', 'document', 'outside']);
-      const optionModifiers = new Set(['passive', 'capture']);
+      const options: AddEventListenerOptions = {};
 
       modifiers.forEach((mod: string) => {
         const dotIdx = mod.indexOf('.');
@@ -57,13 +56,13 @@ const onModule: AttributeModule = {
           fullArg = mod.slice(dashIdx + 1);
         }
 
-        if (targetModifiers.has(modName)) {
+        if (TARGET_MODIFIERS.has(modName)) {
           if (modName === 'window') target = window;
           if (modName === 'document' || modName === 'outside') target = document;
           if (modName !== 'outside') return;
         }
 
-        if (optionModifiers.has(modName)) {
+        if (OPTION_MODIFIERS.has(modName)) {
           if (modName === 'passive') options.passive = true;
           if (modName === 'capture') options.capture = true;
           return;

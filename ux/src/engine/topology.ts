@@ -270,53 +270,25 @@ class EngineTopology {
         }
 
         if (avgLag > this.LAG_THRESHOLD && this.currentTier < 3 && this.lagHistory.length >= this.MIN_SAMPLES_FOR_SCALE_UP) {
-          this.scaleUp();
+          this.scaleTier(1);
         } else if (avgLag < 0.1 && this.currentTier > 0 && this.lagHistory.length >= this.LAG_SAMPLE_SIZE) {
-          this.scaleDown();
+          this.scaleTier(-1);
         }
       });
     });
   }
 
-  /**
-   * Scale up to higher tier
-   */
-  private async scaleUp() {
-    const newTier = (this.currentTier + 1) as TierLevel;
-    console.log(`[UX Topology] Scaling UP from Tier ${this.currentTier} to Tier ${newTier}`);
-    
-    this.lagHistory = []; // Reset lag history to start fresh under the new tier
-    this.lastScaleTime = performance.now(); // start cooldown; transient worker lag ignored
-    this.currentTier = newTier;
-    await this.initializeTier();
-    
-    // Emit event for predictive engine promotion
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('ux:topology-scale', { 
-        detail: { tier: this.currentTier, direction: 'up' } 
-      }));
-    }
-  }
-
-  /**
-   * Scale down to lower tier
-   */
-  private async scaleDown() {
-    const newTier = (this.currentTier - 1) as TierLevel;
-    if (newTier < 0) return;
-    
-    console.log(`[UX Topology] Scaling DOWN from Tier ${this.currentTier} to Tier ${newTier}`);
-    
-    this.lagHistory = []; // Reset lag history to start fresh under the new tier
+  private async scaleTier(delta: 1 | -1) {
+    const newTier = (this.currentTier + delta) as TierLevel;
+    if (newTier < 0 || newTier > 3) return;
+    const direction = delta > 0 ? 'up' : 'down';
+    console.log(`[UX Topology] Scaling ${direction.toUpperCase()} from Tier ${this.currentTier} to Tier ${newTier}`);
+    this.lagHistory = [];
     this.lastScaleTime = performance.now();
     this.currentTier = newTier;
     await this.initializeTier();
-
-    // Emit event for predictive engine demotion  
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('ux:topology-scale', { 
-        detail: { tier: this.currentTier, direction: 'down' } 
-      }));
+      window.dispatchEvent(new CustomEvent('ux:topology-scale', { detail: { tier: this.currentTier, direction } }));
     }
   }
 
@@ -406,27 +378,8 @@ class EngineTopology {
    */
   public async executeTask<T = any>(taskName: string, payload: unknown): Promise<T> {
     await this.ensureWorkers();
-    if (this.workers.length === 0) {
-      throw new Error(`No workers available to execute task: ${taskName}`);
-    }
-    const id = ++taskIdCounter;
-    const worker = this.workers[workerRoundRobin % this.workers.length];
-    workerRoundRobin = (workerRoundRobin + 1) % this.workers.length;
-
-    return new Promise<T>((resolve, reject) => {
-      pendingWorkerTasks.set(id, { resolve, reject });
-      try {
-        worker.postMessage({
-          type: 'EXECUTE',
-          id,
-          taskName,
-          payload
-        });
-      } catch (err) {
-        pendingWorkerTasks.delete(id);
-        reject(err);
-      }
-    });
+    if (this.workers.length === 0) throw new Error(`No workers available to execute task: ${taskName}`);
+    return dispatchWorkerMessage<T>(this.workers, { type: 'EXECUTE', taskName, payload });
   }
 
   /**
@@ -456,6 +409,21 @@ const pendingWorkerTasks = new Map<number, {
 
 let workerRoundRobin = 0;
 
+function dispatchWorkerMessage<R>(workers: Worker[], msg: Record<string, unknown>, transferable?: Transferable[]): Promise<R> {
+  const id = ++taskIdCounter;
+  const worker = workers[workerRoundRobin % workers.length];
+  workerRoundRobin = (workerRoundRobin + 1) % workers.length;
+  return new Promise<R>((resolve, reject) => {
+    pendingWorkerTasks.set(id, { resolve, reject });
+    try {
+      worker.postMessage({ ...msg, id }, transferable || []);
+    } catch (err) {
+      pendingWorkerTasks.delete(id);
+      reject(err);
+    }
+  });
+}
+
 /**
  * Executes pure computation off the main thread in a worker from the topology pool.
  * Falls back to main thread execution if no workers are available (Tier 0).
@@ -468,26 +436,6 @@ export async function runInWorker<A extends readonly unknown[], R>(
   const callArgs = (args ? Array.from(args) : []) as unknown as A;
   await topology.ensureWorkers();
   const workers = topology.getWorkers();
-  if (workers.length === 0) {
-    return await fn(...callArgs);
-  }
-
-  const id = ++taskIdCounter;
-  const worker = workers[workerRoundRobin % workers.length];
-  workerRoundRobin = (workerRoundRobin + 1) % workers.length;
-
-  return new Promise<R>((resolve, reject) => {
-    pendingWorkerTasks.set(id, { resolve, reject });
-    try {
-      worker.postMessage({
-        type: 'EXECUTE_FN',
-        id,
-        fn: fn.toString(),
-        args: callArgs
-      }, transferable || []);
-    } catch (err) {
-      pendingWorkerTasks.delete(id);
-      reject(err);
-    }
-  });
+  if (workers.length === 0) return await fn(...callArgs);
+  return dispatchWorkerMessage<R>(workers, { type: 'EXECUTE_FN', fn: fn.toString(), args: callArgs }, transferable);
 }

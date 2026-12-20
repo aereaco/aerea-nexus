@@ -62,98 +62,57 @@ const signalModule: AttributeModule = {
                      el.hasAttribute('data-init') ||
                      el.hasAttribute('data-ux-init');
 
-    // 2.2 Support declarative external ES module state via `data-signal-src="/path/to/state.js"`
+    const mergeGlobal = (nextState: Record<string, unknown>, stateRef: Ref<Record<string, unknown>>) => {
+      const globals = runtime.globalSignals() as Record<string, unknown>;
+      for (const key of Object.keys(nextState)) {
+        const v = nextState[key];
+        if (!(key in globals) || (globals[key] === undefined && v !== undefined)) globals[key] = v;
+      }
+      stateRef.value = globals;
+    };
+
+    const scopeId = el.id || `el_${Math.random().toString(36).slice(2)}`;
+    const { ghostKeys, typeHints } = isSrcModule ? { ghostKeys: [], typeHints: undefined } : parseGhostKeys(expression);
+    const initialGhostState: Record<string, unknown> = {};
+    ghostKeys.forEach(key => { initialGhostState[key] = undefined; });
+
+    const stateRef = isGlobal
+      ? runtime.ref(runtime.globalSignals())
+      : unifiedRef<Record<string, unknown>>(initialGhostState, scopeId, typeHints);
+
+    const scopeProxy = createScopeProxy(
+      stateRef as Ref<Record<string, unknown>>,
+      (key, val) => { if (isGlobal) (runtime.globalSignals() as Record<string, unknown>)[key] = val; },
+      () => runtime.triggerRef(stateRef)
+    );
+
     if (isSrcModule) {
       const rawPath = expression.trim().replace(/^['"]|['"]$/g, '');
       if (!rawPath) return;
-      const scopeId = el.id || `el_${Math.random().toString(36).slice(2)}`;
-      const stateRef = isGlobal
-        ? runtime.ref(runtime.globalSignals())
-        : unifiedRef<Record<string, unknown>>({}, scopeId);
-      const scopeProxy = createScopeProxy(
-        stateRef as Ref<Record<string, unknown>>,
-        (key, val) => {
-          if (isGlobal) {
-            (runtime.globalSignals() as Record<string, unknown>)[key] = val;
-          }
-        },
-        () => runtime.triggerRef(stateRef)
-      );
-      let addCleanup: (() => void) | undefined;
-      if (!isGlobal) {
-        addCleanup = addScopeToNode(el, scopeProxy);
-      }
+      const addCleanup = !isGlobal ? addScopeToNode(el, scopeProxy) : undefined;
       const resolvedUrl = typeof window !== 'undefined' ? new URL(rawPath, window.location.href).href : rawPath;
       import(resolvedUrl)
         .then((mod) => {
           const exported = mod?.default ?? mod;
           const nextState = typeof exported === 'function' ? exported(scopeProxy, runtime, el) : exported;
           if (nextState && typeof nextState === 'object') {
-            if (isGlobal) {
-              const globals = runtime.globalSignals() as Record<string, unknown>;
-              Object.keys(nextState as object).forEach((key) => {
-                const v = (nextState as Record<string, unknown>)[key];
-                if (!(key in globals) || (globals[key] === undefined && v !== undefined)) {
-                  globals[key] = v;
-                }
-              });
-              stateRef.value = globals;
-            } else {
-              Object.assign(stateRef.value as Record<string, unknown>, nextState);
-            }
+            if (isGlobal) mergeGlobal(nextState as Record<string, unknown>, stateRef);
+            else Object.assign(stateRef.value as Record<string, unknown>, nextState);
             runtime.triggerRef(stateRef);
           }
         })
-        .catch((err) => {
-          runtime.reportError(toError(err), el, `data-signal-src="${rawPath}"`);
-        });
-      return () => {
-        if (addCleanup) addCleanup();
-      };
+        .catch((err) => runtime.reportError(toError(err), el, `data-signal-src="${rawPath}"`));
+      return () => { addCleanup?.(); };
     }
 
-    // 2.5 Parse Ghost Keys for pre-allocation
-    const { ghostKeys, typeHints } = parseGhostKeys(expression);
-
-    const initialGhostState: Record<string, unknown> = {};
-    ghostKeys.forEach(key => initialGhostState[key] = undefined);
-
-    const scopeId = el.id || `el_${Math.random().toString(36).slice(2)}`;
-
-    // 3. Use UNIFIED REF - ZCZS woven into Vue reactivity
-    const stateRef = isGlobal 
-      ? runtime.ref(runtime.globalSignals()) 
-      : unifiedRef<Record<string, unknown>>(initialGhostState, scopeId, typeHints);
-
-    const scopeProxy = createScopeProxy(
-      stateRef as Ref<Record<string, unknown>>,
-      (key, value) => {
-        if (isGlobal) {
-          const globals = runtime.globalSignals() as Record<string, unknown>;
-          globals[key] = value;
-        }
-      },
-      () => runtime.triggerRef(stateRef)
-    );
-    
     let addCleanup: (() => void) | undefined;
 
     // 4. Evaluate once to seed initial state (without wrapping in a reactive loop that clobbers live state)
     try {
       const newState = runtime.evaluate(el, expression);
       if (typeof newState === 'object' && newState !== null) {
-        if (isGlobal) {
-          const globals = runtime.globalSignals() as Record<string, unknown>;
-          Object.keys(newState as object).forEach(key => {
-            const nextVal = (newState as Record<string, unknown>)[key];
-            if (!(key in globals) || (globals[key] === undefined && nextVal !== undefined)) {
-              globals[key] = nextVal;
-            }
-          });
-          stateRef.value = globals;
-        } else {
-          stateRef.value = newState as Record<string, unknown>;
-        }
+        if (isGlobal) mergeGlobal(newState as Record<string, unknown>, stateRef);
+        else stateRef.value = newState as Record<string, unknown>;
       }
     } catch (e) {
       const err = toError(e);

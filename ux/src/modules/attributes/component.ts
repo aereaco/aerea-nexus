@@ -2,7 +2,7 @@ import { AttributeModule } from '../../engine/modules.ts';
 import { RuntimeContext } from '../../engine/composition.ts';
 import { addScopeToNode, getDataStack } from '../../engine/scope.ts';
 import { COMPONENT_CONTEXT_KEY, DATA_STACK_KEY, HYDRATING_KEY } from '../../engine/consts.ts';
-import { teardownSubtree } from '../../engine/reconciler.ts';
+import { disposeNodes, teardownSubtree } from '../../engine/reconciler.ts';
 import { cacheEngine } from '../../engine/cache.ts';
 import type { NexusEnhancedElement } from '../../engine/reactivity.ts';
 import { initError, errMsg } from '../../engine/debug.ts';
@@ -96,12 +96,7 @@ export class BaseComponent extends ElementBase {
 }
 
 function clearComponentRoot(root: Element | ShadowRoot): void {
-  Array.from(root.childNodes).forEach(child => teardownSubtree(child, true));
-  if (root instanceof Element) {
-    root.replaceChildren();
-  } else {
-    while (root.firstChild) root.removeChild(root.firstChild);
-  }
+  disposeNodes(Array.from(root.childNodes));
 }
 
 /**
@@ -390,10 +385,6 @@ const componentModule: AttributeModule = {
             }
             if (targetPath.startsWith('<')) {
               html = targetPath;
-            } else {
-              console.log('[Component load]:', targetPath, 'tag:', el.tagName);
-            }
-            if (targetPath.startsWith('<')) {
             } else if (targetPath.startsWith('#')) {
               const rootNode = el.getRootNode() as Document | ShadowRoot | HTMLElement;
               const template = (rootNode?.querySelector ? rootNode.querySelector(targetPath) : null) || document.querySelector(targetPath);
@@ -462,57 +453,34 @@ const componentModule: AttributeModule = {
             const isCancelled = () => currentSeq !== __loadSeq || !el.isConnected || !(el as any).__component_init;
             if (isCancelled()) return;
 
+            let root: Element | ShadowRoot = el;
             if (config.shadowrootmode) {
-              if (!el.shadowRoot) el.attachShadow({ mode: config.shadowrootmode });
-              const shadow = el.shadowRoot!;
-
+              root = el.shadowRoot || el.attachShadow({ mode: config.shadowrootmode });
               const scopeExpr = el.getAttribute('data-scope');
               let shadowScope: Record<string, unknown>;
               if (scopeExpr && scopeExpr.trim()) {
                 const declared = runtime.evaluate(el, scopeExpr);
-                const declaredObj =
-                  declared && typeof declared === 'object'
-                    ? (declared as Record<string, unknown>)
-                    : {};
-                shadowScope = Object.assign(Object.create(null), ctx, declaredObj);
+                shadowScope = Object.assign(Object.create(null), ctx, declared && typeof declared === 'object' ? declared : {});
               } else {
                 shadowScope = createInheritedShadowScope(el, ctx);
               }
-              (shadow as unknown as NexusEnhancedElement)[DATA_STACK_KEY] = [shadowScope];
-
-              (shadow as unknown as Record<symbol, unknown>)[HYDRATING_KEY] = true;
-              try {
-                if (isPathChange) {
-                  shadow.innerHTML = html;
-                } else {
-                  runtime.morphDOM(shadow as unknown as HTMLElement, html);
-                }
-                stylesheet.adoptElementSubtree(shadow);
-                const completed = await hydrateChildrenCooperative(shadow, runtime, isCancelled);
-                if (!completed) return;
-                executeComponentScripts(shadow);
-              } finally {
-                delete (shadow as unknown as Record<symbol, unknown>)[HYDRATING_KEY];
-              }
-            } else {
-              (el as unknown as Record<symbol, unknown>)[HYDRATING_KEY] = true;
-              try {
-                if (isPathChange) {
-                  el.innerHTML = html;
-                } else {
-                  runtime.morphDOM(el, html);
-                }
-                stylesheet.adoptElementSubtree(el);
-                const completed = await hydrateChildrenCooperative(el, runtime, isCancelled);
-                if (!completed) return;
-                executeComponentScripts(el);
-                el.setAttribute('data-nx-cmp-done', 'true');
-              } finally {
-                delete (el as unknown as Record<symbol, unknown>)[HYDRATING_KEY];
-              }
+              (root as unknown as NexusEnhancedElement)[DATA_STACK_KEY] = [shadowScope];
             }
 
-            const focusable = (config.shadowrootmode ? el.shadowRoot : el)?.querySelector('[autofocus], [data-autofocus]');
+            (root as unknown as Record<symbol, unknown>)[HYDRATING_KEY] = true;
+            try {
+              if (isPathChange) root.innerHTML = html;
+              else runtime.morphDOM(root as unknown as HTMLElement, html);
+              stylesheet.adoptElementSubtree(root);
+              const completed = await hydrateChildrenCooperative(root, runtime, isCancelled);
+              if (!completed) return;
+              executeComponentScripts(root);
+              if (!config.shadowrootmode) el.setAttribute('data-nx-cmp-done', 'true');
+            } finally {
+              delete (root as unknown as Record<symbol, unknown>)[HYDRATING_KEY];
+            }
+
+            const focusable = root.querySelector('[autofocus], [data-autofocus]');
             if (focusable instanceof HTMLElement) {
               focusable.focus();
             }

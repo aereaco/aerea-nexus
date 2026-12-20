@@ -47,6 +47,21 @@ function ensureFlowStyles(root?: Document | ShadowRoot | null) {
   ensureAdoptedStylesheet(FLOW_CSS, flowSheetRef, root);
 }
 
+function createSvgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs?: Record<string, string>): SVGElementTagNameMap[K] {
+  const el = document.createElementNS(SVG_NS, tag);
+  if (attrs) for (const k in attrs) el.setAttribute(k, attrs[k]);
+  return el;
+}
+
+const getNodeId = (nodeEl: HTMLElement | null): string =>
+  nodeEl?.id || nodeEl?.getAttribute('data-bind-id')?.replace(/^['"]|['"]$/g, '').replace(/^node-/, '') || '';
+
+function clearEdgeSelection(el: HTMLElement, runtime: RuntimeContext) {
+  try {
+    runtime.evaluate(el, `if(typeof activeEdge!=='undefined')activeEdge=null;if(typeof edges!=='undefined'&&Array.isArray(edges)){edges.forEach(ed=>{ed.selected=false});edges=[...edges]}`);
+  } catch {}
+}
+
 // ---------------------------------------------------------------------------
 // data-flow-viewport: Transformation Pane Directive
 // ---------------------------------------------------------------------------
@@ -66,22 +81,16 @@ export const flowAttribute: AttributeModule = {
   attribute: 'flow',
   handle: (element: FlowElement, value: string, runtime: RuntimeContext, parsedAttr?: any) => {
     const arg = parsedAttr?.argument;
-    if (arg === 'viewport') return flowViewportAttribute.handle(element, value, runtime, parsedAttr);
-    if (arg === 'node') return flowNodeAttribute.handle(element, value, runtime, parsedAttr);
-    if (arg === 'handle') return flowHandleAttribute.handle(element, value, runtime, parsedAttr);
-    if (arg === 'edges') return flowEdgesAttribute.handle(element, value, runtime, parsedAttr);
-    if (arg === 'minimap') return flowMinimapAttribute.handle(element, value, runtime, parsedAttr);
-    if (arg === 'resizer') return flowResizerAttribute.handle(element, value, runtime, parsedAttr);
-    if (arg === 'side') return flowSideAttribute.handle(element, value, runtime, parsedAttr);
-    if (arg === 'nodrag') return flowNoDragAttribute.handle(element, value, runtime, parsedAttr);
-    if (arg === 'grid') return flowGridAttribute.handle(element, value, runtime, parsedAttr);
-    if (arg === 'snap') return flowSnapAttribute.handle(element, value, runtime, parsedAttr);
-    if (arg === 'node-toolbar' || arg === 'toolbar') return flowNodeToolbarAttribute.handle(element, value, runtime, parsedAttr);
-    if (arg === 'edge-toolbar' || arg === 'edge-dock') return flowEdgeToolbarAttribute.handle(element, value, runtime, parsedAttr);
-    if (arg === 'reconnect' || arg === 'edge-reconnect') return flowEdgeReconnectAttribute.handle(element, value, runtime, parsedAttr);
-
-    // Guard: Unrecognized sub-directives or bookkeeping attributes must NEVER instantiate a canvas!
-    if (arg) return;
+    if (arg) {
+      const sub: Record<string, AttributeModule> = {
+        viewport: flowViewportAttribute, node: flowNodeAttribute, handle: flowHandleAttribute,
+        edges: flowEdgesAttribute, minimap: flowMinimapAttribute, resizer: flowResizerAttribute,
+        side: flowSideAttribute, 'node-toolbar': flowNodeToolbarAttribute, toolbar: flowNodeToolbarAttribute,
+        'edge-toolbar': flowEdgeToolbarAttribute, 'edge-dock': flowEdgeToolbarAttribute,
+        reconnect: flowEdgeReconnectAttribute, 'edge-reconnect': flowEdgeReconnectAttribute,
+      };
+      return sub[arg]?.handle(element, value, runtime, parsedAttr);
+    }
 
     // Guard: Only elements explicitly bearing the data-flow canvas attribute can be a canvas
     if (!element.hasAttribute('data-flow')) return;
@@ -214,15 +223,7 @@ export const flowAttribute: AttributeModule = {
           if (Array.isArray(nodes) && nodes.some(n => n.selected)) {
             nodes.forEach(n => { n.selected = false; });
           }
-          try {
-            runtime.evaluate(element, `
-              if (typeof activeEdge !== 'undefined') activeEdge = null;
-              if (typeof edges !== 'undefined' && Array.isArray(edges)) {
-                edges.forEach(ed => { ed.selected = false; });
-                edges = [...edges];
-              }
-            `);
-          } catch {}
+          clearEdgeSelection(element, runtime);
         }
       }
     });
@@ -310,15 +311,7 @@ export const flowAttribute: AttributeModule = {
         }
       } else if (e.key === 'Escape') {
         nodes.forEach(n => { n.selected = false; });
-        try {
-          runtime.evaluate(element, `
-            if (typeof activeEdge !== 'undefined') activeEdge = null;
-            if (typeof edges !== 'undefined' && Array.isArray(edges)) {
-              edges.forEach(ed => { ed.selected = false; });
-              edges = [...edges];
-            }
-          `);
-        } catch {}
+        clearEdgeSelection(element, runtime);
       }
     };
 
@@ -413,15 +406,7 @@ export const flowNodeAttribute: AttributeModule = {
         }
 
         // Deselect edges when focusing a node
-        try {
-          runtime.evaluate(flowEl || element, `
-            if (typeof activeEdge !== 'undefined') activeEdge = null;
-            if (typeof edges !== 'undefined' && Array.isArray(edges)) {
-              edges.forEach(ed => { ed.selected = false; });
-              edges = [...edges];
-            }
-          `);
-        } catch {}
+        clearEdgeSelection(flowEl || element, runtime);
 
         // Build drag group: all selected nodes + any nested children (sub-flows)
         const selectedNodes = allNodes.filter(n => n.selected);
@@ -547,18 +532,13 @@ export const flowHandleAttribute: AttributeModule = {
         if (!vp || !svg) return false;
 
         const srcNode = element.closest('[data-flow-node]') as HTMLElement | null;
-        srcId = srcNode?.id
-          || srcNode?.getAttribute('data-bind-id')?.replace(/^['"]|['"]$/g, '').replace(/^node-/, '')
-          || element.id
-          || '';
+        srcId = getNodeId(srcNode) || element.id || '';
         start = anchorFlow(element);
 
-        preview = document.createElementNS(SVG_NS, 'path');
-        preview.setAttribute('class', 'flow-edge flow-edge-preview');
-        preview.setAttribute('fill', 'none');
-        preview.setAttribute('stroke', 'currentColor');
-        preview.setAttribute('stroke-width', '2');
-        preview.setAttribute('stroke-dasharray', '4 4');
+        preview = createSvgEl('path', {
+          class: 'flow-edge flow-edge-preview', fill: 'none', stroke: 'currentColor',
+          'stroke-width': '2', 'stroke-dasharray': '4 4'
+        });
         preview.style.pointerEvents = 'none';
         svg.appendChild(preview);
       },
@@ -573,10 +553,7 @@ export const flowHandleAttribute: AttributeModule = {
           preview = null;
         }
         const target = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
-        const targetNode = target?.closest('[data-flow-node]') as HTMLElement | null;
-        const tgtId = targetNode?.id
-          || targetNode?.getAttribute('data-bind-id')?.replace(/^['"]|['"]$/g, '').replace(/^node-/, '')
-          || '';
+        const tgtId = getNodeId(target?.closest('[data-flow-node]') as HTMLElement | null);
         if (tgtId && tgtId !== srcId) {
           const edges = edgesArray();
           if (edges && !edges.some((ed: any) => String(ed.source) === String(srcId) && String(ed.target) === String(tgtId))) {
@@ -671,34 +648,23 @@ export const flowEdgesAttribute: AttributeModule = {
 
         let hitPathEl = existingHitPaths.get(key);
         if (!hitPathEl) {
-          hitPathEl = document.createElementNS(SVG_NS, 'path');
-          hitPathEl.setAttribute('class', 'flow-edge-interaction');
-          hitPathEl.setAttribute('data-edge-hit-key', key);
-          hitPathEl.setAttribute('data-flow-nodrag', '');
-          hitPathEl.setAttribute('fill', 'none');
-          hitPathEl.setAttribute('stroke', 'transparent');
-          hitPathEl.setAttribute('stroke-width', '20');
+          hitPathEl = createSvgEl('path', {
+            class: 'flow-edge-interaction', 'data-edge-hit-key': key, 'data-flow-nodrag': '',
+            fill: 'none', stroke: 'transparent', 'stroke-width': '20'
+          });
           element.appendChild(hitPathEl);
         }
 
         let pathEl = existingPaths.get(key);
         if (!pathEl) {
-          pathEl = document.createElementNS(SVG_NS, 'path');
-          pathEl.setAttribute('class', 'flow-edge');
-          pathEl.setAttribute('data-edge-key', key);
-          pathEl.setAttribute('data-flow-nodrag', '');
-          pathEl.setAttribute('fill', 'none');
-          pathEl.setAttribute('stroke', 'currentColor');
-          pathEl.setAttribute('stroke-width', '2');
+          pathEl = createSvgEl('path', {
+            class: 'flow-edge', 'data-edge-key': key, 'data-flow-nodrag': '',
+            fill: 'none', stroke: 'currentColor', 'stroke-width': '2'
+          });
           element.appendChild(pathEl);
         }
 
-        const isAnimated = !!edge.animated;
-        if (isAnimated && !pathEl.classList.contains('flow-edge-animated')) {
-          pathEl.classList.add('flow-edge-animated');
-        } else if (!isAnimated && pathEl.classList.contains('flow-edge-animated')) {
-          pathEl.classList.remove('flow-edge-animated');
-        }
+        pathEl.classList.toggle('flow-edge-animated', !!edge.animated);
 
         const edgeRes = (runtime as any).$flow?.edge?.(srcId, tgtId, {
           type: edge.type || 'bezier',
@@ -724,79 +690,25 @@ export const flowEdgesAttribute: AttributeModule = {
         }
 
         const isSelected = !!edge.selected;
-        if (isSelected && !pathEl.classList.contains('selected')) {
-          pathEl.classList.add('selected');
-        } else if (!isSelected && pathEl.classList.contains('selected')) {
-          pathEl.classList.remove('selected');
-        }
+        pathEl.classList.toggle('selected', isSelected);
 
         const handleEdgeClick = (ev: MouseEvent) => {
           ev.stopPropagation();
           ev.preventDefault();
-
-          // 1. Deselect any active nodes
-          if (Array.isArray(nodesList)) {
-            nodesList.forEach((n: any) => { n.selected = false; });
-          }
-
-          // 2. Select this edge across data stack & reactive scopes
-          try {
-            let found = false;
-            let curr: any = element;
-            while (curr) {
-              const sym = Object.getOwnPropertySymbols(curr).find(s => s.toString().includes('local_scopes'));
-              if (sym && Array.isArray(curr[sym])) {
-                for (const scope of curr[sym]) {
-                  if (scope && Array.isArray(scope.edges)) {
-                    scope.edges.forEach((item: any) => { item.selected = (item.id === edge.id); });
-                    scope.edges = [...scope.edges];
-                    if ('activeEdge' in scope) {
-                      const matched = scope.edges.find((e: any) => e.id === edge.id) || edge;
-                      scope.activeEdge = {
-                        ...matched,
-                        labelX: edge.labelX ?? matched.labelX,
-                        labelY: edge.labelY ?? matched.labelY,
-                        sourceX: edge.sourceX ?? matched.sourceX,
-                        sourceY: edge.sourceY ?? matched.sourceY,
-                        targetX: edge.targetX ?? matched.targetX,
-                        targetY: edge.targetY ?? matched.targetY,
-                        sourceSide: edge.sourceSide ?? matched.sourceSide,
-                        targetSide: edge.targetSide ?? matched.targetSide,
-                        selected: true
-                      };
-                    }
-                    if (Array.isArray(scope.nodes)) {
-                      scope.nodes.forEach((n: any) => { n.selected = false; });
-                    }
-                    found = true;
-                    break;
-                  }
-                }
-              }
-              if (found) break;
-              curr = curr.parentElement;
-            }
-          } catch {}
+          if (Array.isArray(nodesList)) nodesList.forEach((n: any) => { n.selected = false; });
 
           const edgePayload = {
             ...edge,
-            labelX: edge.labelX ?? 0,
-            labelY: edge.labelY ?? 0,
-            sourceX: edge.sourceX ?? 0,
-            sourceY: edge.sourceY ?? 0,
-            targetX: edge.targetX ?? 0,
-            targetY: edge.targetY ?? 0,
-            sourceSide: edge.sourceSide,
-            targetSide: edge.targetSide,
+            labelX: edge.labelX ?? 0, labelY: edge.labelY ?? 0,
+            sourceX: edge.sourceX ?? 0, sourceY: edge.sourceY ?? 0,
+            targetX: edge.targetX ?? 0, targetY: edge.targetY ?? 0,
             selected: true
           };
 
           try {
             const targetEl = element.closest('[data-signal]') || currentFlow || element;
             runtime.evaluate(targetEl, `
-              if (typeof activeEdge !== 'undefined') {
-                activeEdge = activeEdgePayload;
-              }
+              if (typeof activeEdge !== 'undefined') activeEdge = activeEdgePayload;
               if (typeof edges !== 'undefined' && Array.isArray(edges)) {
                 edges.forEach(e => { e.selected = (e.id === activeEdgePayload.id); });
                 edges = [...edges];
@@ -805,16 +717,12 @@ export const flowEdgesAttribute: AttributeModule = {
           } catch {}
         };
 
-        if (!(hitPathEl as any).__flowEdgeClickBound) {
-          (hitPathEl as any).__flowEdgeClickBound = true;
-          hitPathEl.addEventListener('click', handleEdgeClick);
-          hitPathEl.addEventListener('pointerdown', (e: PointerEvent) => e.stopPropagation());
-        }
-
-        if (!(pathEl as any).__flowEdgeClickBound) {
-          (pathEl as any).__flowEdgeClickBound = true;
-          pathEl.addEventListener('click', handleEdgeClick);
-          pathEl.addEventListener('pointerdown', (e: PointerEvent) => e.stopPropagation());
+        for (const el of [hitPathEl, pathEl]) {
+          if (!(el as any).__flowEdgeClickBound) {
+            (el as any).__flowEdgeClickBound = true;
+            el.addEventListener('click', handleEdgeClick);
+            el.addEventListener('pointerdown', (e: PointerEvent) => e.stopPropagation());
+          }
         }
 
         const d = edgeRes?.d || (typeof edgeRes === 'string' ? edgeRes : '');
@@ -837,32 +745,18 @@ export const flowEdgesAttribute: AttributeModule = {
         if (edge.label && edgeRes?.labelX !== undefined) {
           let labelG = existingLabels.get(key);
           if (!labelG) {
-            labelG = document.createElementNS(SVG_NS, 'g');
-            labelG.setAttribute('class', 'flow-edge-label-group');
-            labelG.setAttribute('data-edge-label-key', key);
-            labelG.setAttribute('data-flow-nodrag', '');
-            const labelBg = document.createElementNS(SVG_NS, 'rect');
-            labelBg.setAttribute('class', 'flow-edge-label-bg');
-            labelBg.setAttribute('x', '-32');
-            labelBg.setAttribute('y', '-10');
-            labelBg.setAttribute('width', '64');
-            labelBg.setAttribute('height', '20');
-            const labelText = document.createElementNS(SVG_NS, 'text');
-            labelText.setAttribute('class', 'flow-edge-label-text');
+            labelG = createSvgEl('g', { class: 'flow-edge-label-group', 'data-edge-label-key': key, 'data-flow-nodrag': '' });
+            const labelBg = createSvgEl('rect', { class: 'flow-edge-label-bg', x: '-32', y: '-10', width: '64', height: '20' });
+            const labelText = createSvgEl('text', { class: 'flow-edge-label-text' });
             labelText.textContent = String(edge.label);
-            labelG.appendChild(labelBg);
-            labelG.appendChild(labelText);
+            labelG.append(labelBg, labelText);
             element.appendChild(labelG);
           } else {
             const textEl = labelG.querySelector('text');
             if (textEl && textEl.textContent !== edge.label) textEl.textContent = edge.label;
           }
 
-          if (isSelected && !labelG.classList.contains('selected')) {
-            labelG.classList.add('selected');
-          } else if (!isSelected && labelG.classList.contains('selected')) {
-            labelG.classList.remove('selected');
-          }
+          labelG.classList.toggle('selected', isSelected);
 
           if (!(labelG as any).__flowLabelClickBound) {
             (labelG as any).__flowLabelClickBound = true;
@@ -1110,9 +1004,7 @@ export const flowMinimapAttribute: AttributeModule = {
 
         let rect = existingNodeRects.get(id);
         if (!rect) {
-          rect = document.createElementNS(SVG_NS, 'rect');
-          rect.setAttribute('class', 'flow-minimap-node');
-          rect.setAttribute('data-node-id', id);
+          rect = createSvgEl('rect', { class: 'flow-minimap-node', 'data-node-id': id });
           svg.insertBefore(rect, lens || null);
         }
         rect.setAttribute('x', String(nx));
@@ -1126,8 +1018,7 @@ export const flowMinimapAttribute: AttributeModule = {
       });
 
       if (!lens) {
-        lens = document.createElementNS(SVG_NS, 'rect');
-        lens.setAttribute('class', 'flow-minimap-lens');
+        lens = createSvgEl('rect', { class: 'flow-minimap-lens' });
         svg.appendChild(lens);
       }
       lens.setAttribute('x', String(viewBB.x));
@@ -1161,24 +1052,6 @@ export const flowSideAttribute: AttributeModule = {
       element.setAttribute('data-flow-handle-side', side);
     }
   }
-};
-
-export const flowNoDragAttribute: AttributeModule = {
-  name: 'flowNoDrag',
-  attribute: 'flow-nodrag',
-  handle: () => {}
-};
-
-export const flowGridAttribute: AttributeModule = {
-  name: 'flowGrid',
-  attribute: 'flow-grid',
-  handle: () => {}
-};
-
-export const flowSnapAttribute: AttributeModule = {
-  name: 'flowSnap',
-  attribute: 'flow-snap',
-  handle: () => {}
 };
 
 // ---------------------------------------------------------------------------
@@ -1263,12 +1136,10 @@ export const flowEdgeReconnectAttribute: AttributeModule = {
           ? { x: edge.sourceX || 0, y: edge.sourceY || 0 }
           : { x: edge.targetX || 0, y: edge.targetY || 0 };
 
-        preview = document.createElementNS(SVG_NS, 'path');
-        preview.setAttribute('class', 'flow-edge flow-edge-preview selected');
-        preview.setAttribute('fill', 'none');
-        preview.setAttribute('stroke', 'currentColor');
-        preview.setAttribute('stroke-width', '2.5');
-        preview.setAttribute('stroke-dasharray', '4 4');
+        preview = createSvgEl('path', {
+          class: 'flow-edge flow-edge-preview selected', fill: 'none', stroke: 'currentColor',
+          'stroke-width': '2.5', 'stroke-dasharray': '4 4'
+        });
         preview.style.pointerEvents = 'none';
         svg.appendChild(preview);
         return true;
@@ -1286,10 +1157,7 @@ export const flowEdgeReconnectAttribute: AttributeModule = {
           preview = null;
         }
         const target = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
-        const targetNode = target?.closest('[data-flow-node]') as HTMLElement | null;
-        const newId = targetNode?.id
-          || targetNode?.getAttribute('data-bind-id')?.replace(/^['"]|['"]$/g, '').replace(/^node-/, '')
-          || '';
+        const newId = getNodeId(target?.closest('[data-flow-node]') as HTMLElement | null);
         if (newId) {
           try {
             const edge = runtime.evaluate(element, 'activeEdge') as any;

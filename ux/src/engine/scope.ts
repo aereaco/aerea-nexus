@@ -144,14 +144,6 @@ export function addScopeToNode(element: Element, data: Record<string, unknown>, 
 }
 
 /**
- * Checks if a node has any associated local or explicit data scopes.
- */
-export function hasScope(element: HTMLElement): boolean {
-  const node = element as NexusEnhancedElement;
-  return !!(node[LOCAL_SCOPES_KEY]?.length || node[DATA_STACK_KEY]?.length);
-}
-
-/**
  * Disposes a list of cleanup functions (executing each safely and clearing the list)
  * or removes scope tracking keys from an element.
  */
@@ -385,18 +377,7 @@ export function getElementScope(
   }
 
   const reflectProxy = createReflectProxy(runtime, (typeof Element !== 'undefined' && el instanceof Element) ? el : undefined);
-
-  let cachedDataStack: Record<string, unknown>[] | null = null;
-  let lastFrame = -1;
-
-  const resolveStack = (): Record<string, unknown>[] => {
-    const frame = getEvalFrame();
-    if (frame !== lastFrame || !cachedDataStack) {
-      cachedDataStack = getDataStack(el);
-      lastFrame = frame;
-    }
-    return cachedDataStack;
-  };
+  const resolveStack = (): Record<string, unknown>[] => getDataStack(el);
 
   const proxy = new Proxy({}, {
     has(target, key): boolean {

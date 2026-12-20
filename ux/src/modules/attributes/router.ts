@@ -440,18 +440,6 @@ export const routerAttributeModule: AttributeModule = {
         return basePath + path;
       };
 
-      // Normalize a (possibly browser-resolved, doubled) URL against the stable
-      // app base so repeated SPA navigations don't accumulate path segments.
-      const normalizeHref = (href: string): string => {
-        let resolved: URL;
-        try {
-          resolved = new URL(href, appBase);
-        } catch {
-          return href;
-        }
-        return resolved.pathname + resolved.search + resolved.hash;
-      };
-
       // Glob → RegExp (supports `*` and `**`; `**` matches across slashes).
       const globToRegex = (glob: string): RegExp => {
         let pattern = glob
@@ -981,39 +969,28 @@ export const routerAttributeModule: AttributeModule = {
         },
         createPageTab(source?: string, route?: string) {
           if (!source && !route) return;
-          state.tabSeq++;
-          const id = 'tab-' + state.tabSeq;
-
           const rawSource = (source || '').trim();
           const rawRoute = (route !== undefined ? route : '').trim();
-
-          // Match canonical route definition if route or component source is provided
           const candidatePath = rawRoute || (!rawSource.endsWith('.html') && !rawSource.endsWith('.md') && !rawSource.startsWith('_components/') ? rawSource : '');
           const matched = candidatePath
             ? (routeList.find((r) => r.path === candidatePath || r.path === stripBase(candidatePath)) || null)
             : (rawSource ? (routeList.find((r) => r.path === rawSource || r.component === rawSource || r.path === stripBase(rawSource)) || null) : null);
 
-          let resolvedSource = rawSource;
-          let resolvedRoute = rawRoute;
-          let resolvedMeta: Record<string, any> = {};
-
+          let resolvedSource = rawSource, resolvedRoute = rawRoute, resolvedMeta: Record<string, any> = {};
           if (matched) {
             resolvedSource = matched.component || resolvedSource || resolveStaticComponent(matched.path);
             resolvedRoute = matched.path;
             resolvedMeta = (matched.meta as Record<string, any>) || {};
           } else if (rawSource.startsWith('_components/')) {
-            resolvedSource = rawSource;
-            resolvedRoute = rawRoute || '';
             resolvedMeta = rawRoute ? (routeList.find((r) => r.path === rawRoute)?.meta || {}) : { title: 'New Tab' };
           } else {
             resolvedSource = rawSource || state.config.newPageTab || '_components/tab-new.html';
             resolvedRoute = rawRoute || (resolvedSource.startsWith('_components/') ? '' : resolvedSource);
           }
 
+          const id = 'tab-' + (++state.tabSeq);
           state.tabPaths[id] = resolvedSource.startsWith('_components/') ? 'custom-component' : (resolvedRoute || resolvedSource);
-          if (resolvedMeta.title || resolvedMeta.icon) {
-            state.tabMeta[id] = { title: resolvedMeta.title, icon: resolvedMeta.icon };
-          }
+          if (resolvedMeta.title || resolvedMeta.icon) state.tabMeta[id] = { title: resolvedMeta.title, icon: resolvedMeta.icon };
           state.pageTabs = [...state.pageTabs, { id, source: resolvedSource, route: resolvedRoute, meta: resolvedMeta, isLoading: true }];
           state.activePageTabId = id;
           state.setActiveTab(id);
@@ -1037,10 +1014,8 @@ export const routerAttributeModule: AttributeModule = {
         duplicatePageTab(id: string) {
           const srcTab = state.pageTabs.find((t: PageTab) => t.id === id);
           if (!srcTab) return;
-          state.tabSeq++;
-          const newId = 'tab-' + state.tabSeq;
-          const source = srcTab.source;
-          const route = srcTab.route || '';
+          const newId = 'tab-' + (++state.tabSeq);
+          const { source, route = '' } = srcTab;
           state.tabPaths[newId] = source.startsWith('_components/') ? 'custom-component' : (state.tabPaths[id] || route);
           state.pageTabs = [...state.pageTabs, { id: newId, source, route, meta: { ...(srcTab.meta || {}) }, isLoading: true }];
           state.activePageTabId = newId;
@@ -1074,27 +1049,12 @@ export const routerAttributeModule: AttributeModule = {
             state.routes?.find((r) => r.path === cleanPathname || r.path === cleanPath);
           const isShadow = matched?.internal || shadowMatch(cleanPathname);
 
-          // Track this tab's current path + metadata so switching the active
-          // tab (or back/forward) re-renders the correct outlet.
+          // ZCZS: update active tab's path, source, route, and metadata in one pass
           if (tabId) {
             state.tabPaths[tabId] = cleanPathname;
-            if (opts?.title !== undefined || opts?.icon !== undefined) {
-              state.tabMeta[tabId] = {
-                ...(state.tabMeta[tabId] || {}),
-                ...(opts?.title !== undefined ? { title: opts.title } : {}),
-                ...(opts?.icon !== undefined ? { icon: opts.icon } : {}),
-              };
-            }
-          }
-
-          // ZCZS: update active tab's source/route directly via the reactive proxy
-          const _activeId = tabId || state.activePageTabId || getActiveTabId();
-          if (_activeId) {
-            state.tabPaths[_activeId] = cleanPathname;
             const resolvedSource = matched?.component || resolveStaticComponent(cleanPathname);
-            const routeMeta = matched?.meta as Record<string, any> | undefined;
-            syncTabState(_activeId, resolvedSource, cleanPathname, {
-              ...(routeMeta || {}),
+            syncTabState(tabId, resolvedSource, cleanPathname, {
+              ...((matched?.meta as Record<string, any>) || {}),
               ...(opts?.title !== undefined ? { title: opts.title } : {}),
               ...(opts?.icon !== undefined ? { icon: opts.icon } : {}),
             });
@@ -1250,10 +1210,6 @@ export const routerAttributeModule: AttributeModule = {
             state.route = null;
             state.layout = null;
             publishOutlet(null);
-            // The panel now derives its component from the active tab's own
-            // `content` field (same source as the tab header), so no parallel
-            // `outletContent` signal is needed here.
-            const _ct = (globals.tabs as any[])?.find((t: any) => t.id === id);
             // Keep browser URL, just sync the tabId in history.
             const url = globalThis.location.pathname + globalThis.location.search + globalThis.location.hash;
             suppressNavIntercept = true;
@@ -1457,21 +1413,12 @@ export const routerAttributeModule: AttributeModule = {
           // Only section-model routes (no data-component) render inline. Routes
           // that declare a component are outlet-driven and their declaration
           // element stays hidden.
-          const showable = r === matched && !r.component;
-          if (showable) {
-            // Capture the element's intended display once (before we ever hide it).
-            if (!shownDisplay.has(r.element)) {
-              const inline = r.element.style.display;
-              shownDisplay.set(r.element, inline === 'none' ? '' : inline);
-            }
-            runtime.reconcileStyle(r.element, { display: shownDisplay.get(r.element) || '' });
-          } else {
-            if (!shownDisplay.has(r.element)) {
-              const inline = r.element.style.display;
-              shownDisplay.set(r.element, inline === 'none' ? '' : inline);
-            }
-            runtime.reconcileStyle(r.element, { display: 'none' });
+          if (!shownDisplay.has(r.element)) {
+            const inline = r.element.style.display;
+            shownDisplay.set(r.element, inline === 'none' ? '' : inline);
           }
+          const showable = r === matched && !r.component;
+          runtime.reconcileStyle(r.element, { display: showable ? (shownDisplay.get(r.element) || '') : 'none' });
         });
       };
 
@@ -1603,30 +1550,16 @@ export const routerAttributeModule: AttributeModule = {
 
         state.loading = true;
 
-        // beforeLeave (current route).
-        if (fromRoute?.beforeLeave) {
-          const r = await runHook(fromRoute.beforeLeave, toInfo, fromInfo);
-          if (token !== navToken) { state.loading = false; return; }
-          if (r.abort) { state.loading = false; return; }
-          if (r.redirect) { state.loading = false; state.navigate(r.redirect, { replace: true }); return; }
-        }
+        const runGuard = async (hook?: RouteHook) => {
+          if (!hook) return true;
+          const r = await runHook(hook, toInfo, fromInfo);
+          if (token !== navToken || r.abort) { state.loading = false; return false; }
+          if (r.redirect) { state.loading = false; state.navigate(r.redirect, { replace: true }); return false; }
+          return true;
+        };
 
-        // beforeEnter & handler (matched route).
-        if (matched) {
-          if (matched.beforeEnter) {
-            const r = await runHook(matched.beforeEnter, toInfo, fromInfo);
-            if (token !== navToken) { state.loading = false; return; }
-            if (r.abort) { state.loading = false; return; }
-            if (r.redirect) { state.loading = false; state.navigate(r.redirect, { replace: true }); return; }
-          }
-
-          if (matched.handler) {
-            const h = await runHook(matched.handler, toInfo, fromInfo);
-            if (token !== navToken) { state.loading = false; return; }
-            if (h.abort) { state.loading = false; return; }
-            if (h.redirect) { state.loading = false; state.navigate(h.redirect, { replace: true }); return; }
-          }
-        }
+        if (!(await runGuard(fromRoute?.beforeLeave))) return;
+        if (matched && (!(await runGuard(matched.beforeEnter)) || !(await runGuard(matched.handler)))) return;
 
         // Final guard before committing any state.
         if (token !== navToken) { state.loading = false; return; }
@@ -1719,32 +1652,25 @@ export const routerAttributeModule: AttributeModule = {
         }
       };
 
+      const syncTabFromHistoryState = (st: any) => {
+        const tab = st && (typeof st.pageTabId === 'string' ? st.pageTabId : (typeof st.tabId === 'string' ? st.tabId : null));
+        if (tab && tab !== state.activePageTabId) state.switchPageTab(tab);
+        if (tab && st && (st.title !== undefined || st.icon !== undefined)) {
+          syncTabState(tab, null, null, { title: st.title, icon: st.icon });
+        }
+      };
+
       // 4. Native Navigation Interception
       const onNavigate = (e: any) => {
         if (suppressNavIntercept) return;
-        if (!e.canIntercept || e.hashChange || e.downloadRequest !== null) {
-          return;
-        }
+        if (!e.canIntercept || e.hashChange || e.downloadRequest !== null) return;
 
         const url = new URL(e.destination.url);
         if (url.origin !== globalThis.location.origin) return;
 
-        // Per-tab history: the destination entry carries its owning tabId. If it
-        // belongs to a different (non-active) tab, switch the active tab to it
-        // (real-browser interleaving of tab timelines in one history).
-        const destState = e.destination?.state;
-        const destTab = destState && (typeof destState.pageTabId === 'string' ? destState.pageTabId : (typeof destState.tabId === 'string' ? destState.tabId : null));
-        if (destTab && destTab !== state.activePageTabId) {
-          state.switchPageTab(destTab);
-        }
-        if (destTab && destState && (destState.title !== undefined || destState.icon !== undefined)) {
-          syncTabState(destTab, null, null, { title: destState.title, icon: destState.icon });
-        }
-
+        syncTabFromHistoryState(e.destination?.state);
         e.intercept({
-          async handler() {
-            await updateRoute(url.href);
-          },
+          async handler() { await updateRoute(url.href); },
         });
       };
 
@@ -1754,15 +1680,8 @@ export const routerAttributeModule: AttributeModule = {
 
       // React to back/forward bridged via custom ux-popstate event (from history listener / linkRewriter).
       const onPopState = (event?: any) => {
-        // Per-tab: resolve the owning tab from the history entry state.
         const st = (event?.detail && event.detail.state !== undefined) ? event.detail.state : (event && event.state);
-        const tab = st && (typeof st.pageTabId === 'string' ? st.pageTabId : (typeof st.tabId === 'string' ? st.tabId : null));
-        if (tab && tab !== state.activePageTabId) {
-          state.switchPageTab(tab);
-        }
-        if (tab && st && (st.title !== undefined || st.icon !== undefined)) {
-          syncTabState(tab, null, null, { title: st.title, icon: st.icon });
-        }
+        syncTabFromHistoryState(st);
         updateRoute(globalThis.location.href);
       };
       const popStateEvent = `${CUSTOM_EVENT_PREFIX}popstate`;

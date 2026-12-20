@@ -22,11 +22,6 @@ async function readFromIDB(key: string): Promise<string | null> {
 }
 
 /**
- * In-memory cache for imported assets (preserves backward compatibility).
- */
-const assetCache = new Map<string, string>();
-
-/**
  * Payload type definitions for data-import 2.0
  * 
  * Supported payload types:
@@ -66,48 +61,15 @@ function isVFSUri(str: string): boolean {
 }
 
 /**
- * Custom fetch wrapper with a timeout.
- * Prevents network requests from blocking page loading in sandboxed or offline contexts.
- */
-async function fetchWithTimeout(resource: string, options: RequestInit & { timeout?: number } = {}) {
-  const { timeout = 3000 } = options;
-  const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), timeout);
-  
-  try {
-    const response = await fetch(resource, {
-      ...options,
-      signal: controller.signal
-    });
-    clearTimeout(id);
-    return response;
-  } catch (error) {
-    clearTimeout(id);
-    throw error;
-  }
-}
-
-/**
  * Resolves content from either a VFS URI or a legacy inline attribute string.
  */
 async function resolveContent(uri: string): Promise<string | null> {
   if (isVFSUri(uri) && uri.startsWith('idb://')) {
-    const key = uri.replace(/^idb:\/\//, '');
-    return readFromIDB(key);
+    return readFromIDB(uri.replace(/^idb:\/\//, ''));
   }
   try {
-    const result = await cacheEngine.fetchWithCache(uri, {
-      storage: 'local',
-      responseType: 'text',
-      onUpdate: (fresh) => {
-        if (typeof fresh === 'string') {
-          assetCache.set(uri, fresh);
-        }
-      }
-    });
-    const text = typeof result === 'string' ? result : String(result);
-    assetCache.set(uri, text);
-    return text;
+    const result = await cacheEngine.fetchWithCache(uri, { storage: 'local', responseType: 'text' });
+    return typeof result === 'string' ? result : String(result);
   } catch {
     return null;
   }
@@ -135,6 +97,28 @@ function applyAttributes(el: HTMLElement | HTMLLinkElement | HTMLScriptElement |
     if (value === true) el.setAttribute(key, '');
     else if (value === false) el.removeAttribute(key);
     else el.setAttribute(key, String(value));
+  });
+}
+
+function injectExternalTag(
+  tag: 'link' | 'script',
+  urlAttr: 'href' | 'src',
+  url: string,
+  attrs: Record<string, string | boolean | number>,
+  el: HTMLElement,
+  label: string,
+  timeoutMs = 0
+): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (document.querySelector(`${tag}[${urlAttr}="${url}"]`)) { resolve(); return; }
+    const timer = timeoutMs ? setTimeout(resolve, timeoutMs) : 0;
+    const done = () => { if (timer) clearTimeout(timer); resolve(); };
+    const node = document.createElement(tag) as any;
+    applyAttributes(node, attrs);
+    node.onload = done;
+    node.onerror = () => { reportError(new Error(`Nexus Import: Failed to load ${label}`), el); done(); };
+    node[urlAttr] = url;
+    (document.head || document.documentElement).appendChild(node);
   });
 }
 
@@ -178,33 +162,8 @@ async function importLink(
       }
     }
 
-    // Direct link tag injection for standard URLs (native parallel browser load)
-    await new Promise<void>((resolve) => {
-      const existing = document.querySelector(`link[href="${href}"]`);
-      if (existing) {
-        resolve();
-        return;
-      }
-
-      const timer = setTimeout(() => {
-        resolve();
-      }, 2500);
-
-      const link = document.createElement('link');
-      applyAttributes(link, attrs);
-      link.href = href;
-      link.onload = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-      link.onerror = () => {
-        clearTimeout(timer);
-        reportError(new Error(`Nexus Import: Failed to load ${href}`), el);
-        resolve();
-      };
-      (document.head || document.documentElement).appendChild(link);
-      runtime.log(`Nexus Import [${id}]: Link tag injected: ${href}`);
-    });
+    await injectExternalTag('link', 'href', href, attrs, el, href, 2500);
+    runtime.log(`Nexus Import [${id}]: Link tag injected: ${href}`);
   });
   await Promise.all(tasks);
 }
@@ -288,24 +247,8 @@ async function importScript(
         }
     }
 
-    await new Promise<void>((resolve) => {
-        const existing = document.querySelector(`script[src="${finalSrc}"]`);
-        if (existing) {
-          resolve();
-          return;
-        }
-
-        const script = document.createElement('script');
-        applyAttributes(script, attrs);
-        script.onload = () => resolve();
-        script.onerror = () => {
-            reportError(new Error(`Nexus Import: Failed to load script ${src}`), el);
-            resolve();
-        };
-        script.src = finalSrc;
-        (document.head || document.documentElement).appendChild(script);
-        runtime.log(`Nexus Import [${id}]: Script injected: ${src}`);
-    });
+    await injectExternalTag('script', 'src', finalSrc, attrs, el, `script ${src}`);
+    runtime.log(`Nexus Import [${id}]: Script injected: ${src}`);
   });
   await Promise.all(tasks);
 }
@@ -326,40 +269,23 @@ async function importESModule(
   const globalWin = globalThis as any;
   const targetObj: Record<string, any> = {};
 
+  const safeImport = async (url: string) => {
+    try { return await import(/* @vite-ignore */ url); }
+    catch (err) { reportError(new Error(`Nexus Import [${id}]: Failed to import module ${url}: ${err}`), el); return null; }
+  };
+
   try {
     if (Array.isArray(payload)) {
-      const modules = await Promise.all(
-        payload.map(async (url) => {
-          try {
-            return await import(/* @vite-ignore */ url);
-          } catch (err) {
-            reportError(new Error(`Nexus Import [${id}]: Failed to import module ${url}: ${err}`), el);
-            return {};
-          }
-        })
-      );
-      modules.forEach((mod) => {
-        Object.assign(targetObj, mod);
-      });
+      const mods = await Promise.all(payload.map(safeImport));
+      mods.forEach((m) => { if (m) Object.assign(targetObj, m); });
     } else if (typeof payload === 'object' && payload !== null) {
-      const entries = Object.entries(payload);
-      await Promise.all(
-        entries.map(async ([key, url]) => {
-          try {
-            const mod = await import(/* @vite-ignore */ url);
-            targetObj[key] = mod[key] !== undefined ? mod[key] : (mod.default || mod);
-          } catch (err) {
-            reportError(new Error(`Nexus Import [${id}]: Failed to import module ${url}: ${err}`), el);
-          }
-        })
-      );
+      await Promise.all(Object.entries(payload).map(async ([key, url]) => {
+        const mod = await safeImport(url);
+        if (mod) targetObj[key] = mod[key] !== undefined ? mod[key] : (mod.default || mod);
+      }));
     } else if (typeof payload === 'string') {
-      try {
-        const mod = await import(/* @vite-ignore */ payload);
-        Object.assign(targetObj, mod);
-      } catch (err) {
-        reportError(new Error(`Nexus Import [${id}]: Failed to import module ${payload}: ${err}`), el);
-      }
+      const mod = await safeImport(payload);
+      if (mod) Object.assign(targetObj, mod);
     }
 
     // Assign to global window only once all imports have completed
@@ -516,40 +442,32 @@ const importModule: AttributeModule = {
       return v;
     };
 
+    const releaseGate = () => {
+      el.classList.remove('nexus-loading');
+      el.classList.add('nexus-ready');
+      el.removeAttribute('data-nexus-loading');
+      el.setAttribute('data-nexus-ready', '');
+    };
+
     const stopEffect = runtime.effect(() => {
-      // data-import
       const attrExpr = el.getAttribute('data-import') || expression;
       const config = runtime.evaluate(el, attrExpr) as Record<string, ImportPayload>;
       
-      // Optimization: Skip re-import if config hasn't changed, but ensure FOUC gate is released
       if (hasLastConfig && deepEqual(config, lastConfig)) {
-        el.classList.remove('nexus-loading');
-        el.classList.add('nexus-ready');
-        el.removeAttribute('data-nexus-loading');
-        el.setAttribute('data-nexus-ready', '');
+        releaseGate();
         return;
       }
       hasLastConfig = true;
       lastConfig = cloneSnapshot(config);
 
-      // Clean up previous iteration
       if (activeCleanup) {
         activeCleanup();
         activeCleanup = null;
       }
 
-      // Unhide the FOUC gate. The `nexus-ready` class is added here (and ONLY
-      // here), so the document stays hidden (via the [data-import]:not(.nexus-ready)
-      // FOUC rule) until external stylesheets are adopted. Always invoked — even
-      // for empty/invalid configs — so the gate never strands the page hidden.
       const finalize = () => {
-        el.classList.remove('nexus-loading');
-        el.classList.add('nexus-ready');
-        el.removeAttribute('data-nexus-loading');
-        el.setAttribute('data-nexus-ready', '');
+        releaseGate();
         runtime.log(`Nexus Import: Assets synchronized.`);
-        // External stylesheets are now adopted + applied — let the Tailwind JIT
-        // rebuild its theme bridge so utilities for their color tokens exist.
         markExternalStylesSettled();
       };
 

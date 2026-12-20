@@ -52,8 +52,7 @@ import { getDataStack, registerScopeProvider } from './scope.ts';
 import { evaluate } from './evaluator.ts'; 
 import { parseAttribute, ParsedAttribute } from './attributeParser.ts'; 
 import { scheduler } from './scheduler.ts';
-import { logger, toError, initError, errMsg } from './debug.ts';
-import { initSanitizingEngine, disposeSanitizingEngine } from './debug.ts';
+import { logger, toError, initError, errMsg, initSanitizingEngine } from './debug.ts';
 import { elUniqId, attrHash } from './utils/hash.ts';
 import { MARKER_KEY } from './consts.ts';
 import { NexusEnhancedElement } from './reactivity.ts';
@@ -329,7 +328,6 @@ export class ModuleCoordinator {
   }
 
   public dispose(): void {
-    disposeSanitizingEngine();
     this.attributeModules.clear();
     this.actionModules.clear();
     this.modifierModules.clear();

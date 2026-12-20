@@ -374,38 +374,34 @@ export function canObserve(value: unknown): boolean {
   return true;
 }
 
-export function reactive<T extends object>(target: T): T {
-  if (!canObserve(target)) return target;
+const shallowReactiveMap = new WeakMap<object, any>();
 
-  let proxy = reactiveMap.get(target);
+function createReactive<T extends object>(target: T, isShallow: boolean, map: WeakMap<object, any>): T {
+  if (!canObserve(target)) return target;
+  if (isShallow && (target as any).__v_isShallow && (target as any).__v_isReactive) return target;
+
+  let proxy = map.get(target);
   if (proxy) return proxy;
 
   proxy = new Proxy(target, {
     get(t, key, receiver) {
       if (key === '__v_raw') return t;
       if (key === '__v_isReactive') return true;
+      if (isShallow && key === '__v_isShallow') return true;
       track(t, key);
       const res = Reflect.get(t, key, receiver);
-      if (canObserve(res)) {
-        return reactive(res as object);
-      }
-      return res;
+      return !isShallow && canObserve(res) ? reactive(res as object) : res;
     },
     set(t, key, value, receiver) {
-      if (t !== toRaw(receiver)) {
-        return Reflect.set(t, key, value, receiver);
-      }
+      if (t !== toRaw(receiver)) return Reflect.set(t, key, value, receiver);
       const oldVal = Reflect.get(t, key, receiver);
       const oldLength = Array.isArray(t) ? t.length : 0;
       const isNewKey = !Object.prototype.hasOwnProperty.call(t, key);
-      const rawVal = toRaw(value);
-      const success = Reflect.set(t, key, rawVal);
-
-      if (success) {
-        if (oldVal !== rawVal || isNewKey || (Array.isArray(t) && t.length !== oldLength)) {
-          trigger(t, key);
-          if (isNewKey) trigger(t, ITERATE_KEY);
-        }
+      const nextVal = isShallow ? value : toRaw(value);
+      const success = Reflect.set(t, key, nextVal);
+      if (success && (oldVal !== nextVal || isNewKey || (Array.isArray(t) && t.length !== oldLength))) {
+        trigger(t, key);
+        if (isNewKey) trigger(t, ITERATE_KEY);
       }
       return success;
     },
@@ -428,68 +424,17 @@ export function reactive<T extends object>(target: T): T {
     }
   });
 
-  reactiveMap.set(target, proxy);
+  map.set(target, proxy);
   rawMap.set(proxy, target);
   return proxy;
 }
 
-const shallowReactiveMap = new WeakMap<object, any>();
+export function reactive<T extends object>(target: T): T {
+  return createReactive(target, false, reactiveMap);
+}
 
 export function shallowReactive<T extends object>(target: T): T {
-  if (!canObserve(target)) return target;
-  if ((target as any).__v_isShallow && (target as any).__v_isReactive) return target;
-
-  let proxy = shallowReactiveMap.get(target);
-  if (proxy) return proxy;
-
-  proxy = new Proxy(target, {
-    get(t, key, receiver) {
-      if (key === '__v_raw') return t;
-      if (key === '__v_isReactive') return true;
-      if (key === '__v_isShallow') return true;
-      track(t, key);
-      return Reflect.get(t, key, receiver);
-    },
-    set(t, key, value, receiver) {
-      if (t !== toRaw(receiver)) {
-        return Reflect.set(t, key, value, receiver);
-      }
-      const oldVal = Reflect.get(t, key, receiver);
-      const oldLength = Array.isArray(t) ? t.length : 0;
-      const isNewKey = !Object.prototype.hasOwnProperty.call(t, key);
-      // Preserve value reference (including reactive proxies) for ZCZS shallow scopes
-      const success = Reflect.set(t, key, value);
-
-      if (success) {
-        if (oldVal !== value || isNewKey || (Array.isArray(t) && t.length !== oldLength)) {
-          trigger(t, key);
-          if (isNewKey) trigger(t, ITERATE_KEY);
-        }
-      }
-      return success;
-    },
-    deleteProperty(t, key) {
-      const hasKey = Object.prototype.hasOwnProperty.call(t, key);
-      const success = Reflect.deleteProperty(t, key);
-      if (success && hasKey) {
-        trigger(t, key);
-        trigger(t, ITERATE_KEY);
-      }
-      return success;
-    },
-    has(t, key) {
-      track(t, key);
-      return Reflect.has(t, key);
-    },
-    ownKeys(t) {
-      track(t, Array.isArray(t) ? 'length' : ITERATE_KEY);
-      return Reflect.ownKeys(t);
-    }
-  });
-
-  shallowReactiveMap.set(target, proxy);
-  rawMap.set(proxy, target);
-  return proxy;
+  return createReactive(target, true, shallowReactiveMap);
 }
 export function readonly<T extends object>(target: T): T { return reactive(target); }
 export function shallowReadonly<T extends object>(target: T): T { return reactive(target); }

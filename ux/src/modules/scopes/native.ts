@@ -227,34 +227,10 @@ export const nativeScope = reactive({
       return caps;
     }
 
-    // 1. Direct binary NXHB v1 dispatch to native Rust runtime (Android/iOS/Desktop)
-    try {
-      const frame = await this.dispatchFrame(NXHB_OP.PLATFORM_CAPABILITIES, {});
-      if (frame && frame.status === 0) {
-        const parsed = JSON.parse(textDecoder.decode(frame.payload));
-        const data = (parsed?.data ?? parsed) as Record<string, unknown>;
-        this.cachedCapabilities = data;
-        return data;
-      }
-    } catch {
-      // Fall through to HTTP gateway fallback
-    }
-
-    // 2. Nexus-IO HTTP gateway fallback
-    try {
-      const resp = await fetch('/_nexus/hardware/call', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ op: 'platform.capabilities', payload: {} }),
-      });
-      if (resp.ok) {
-        const json = await resp.json();
-        const data = (json?.data ?? json) as Record<string, unknown>;
-        this.cachedCapabilities = data;
-        return data;
-      }
-    } catch {
-      // Standard web browser without local Nexus-IO gateway
+    const res = await this._callNativeOrGateway(NXHB_OP.PLATFORM_CAPABILITIES, 'platform.capabilities', {}, false);
+    if (res) {
+      this.cachedCapabilities = res;
+      return res;
     }
     return {
       adapter_id: 'browser-web-fallback',
@@ -263,6 +239,42 @@ export const nativeScope = reactive({
       native_ui: [],
       native_os_ops: [],
     };
+  },
+
+  async _callNativeOrGateway(
+    opcode: number,
+    httpOp: string,
+    payload: Record<string, unknown>,
+    requireDataObj: boolean
+  ): Promise<Record<string, unknown> | null> {
+    try {
+      const frame = await this.dispatchFrame(opcode, payload);
+      if (frame && frame.status === 0) {
+        const parsed = JSON.parse(textDecoder.decode(frame.payload));
+        if (requireDataObj) {
+          if (parsed?.data && typeof parsed.data === 'object') return parsed.data as Record<string, unknown>;
+        } else {
+          return (parsed?.data ?? parsed) as Record<string, unknown>;
+        }
+      }
+    } catch { /* fall through to HTTP gateway */ }
+
+    try {
+      const resp = await fetch('/_nexus/hardware/call', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ op: httpOp, payload }),
+      });
+      if (resp.ok) {
+        const json = await resp.json();
+        if (requireDataObj) {
+          if (json?.status === 'ok' && json?.data) return json.data as Record<string, unknown>;
+        } else {
+          return (json?.data ?? json) as Record<string, unknown>;
+        }
+      }
+    } catch { /* fallback */ }
+    return null;
   },
 
   async present(options: NativeUiPresentOptions): Promise<NativeUiPresentResult> {
@@ -290,35 +302,8 @@ export const nativeScope = reactive({
       fallback_allowed: options.fallbackAllowed ?? true,
     };
 
-    // 1. Direct binary NXHB v1 dispatch to native Rust runtime (require status === 0!)
-    try {
-      const frame = await this.dispatchFrame(NXHB_OP.PRESENT_NATIVE_UI, reqPayload);
-      if (frame && frame.status === 0) {
-        const parsed = JSON.parse(textDecoder.decode(frame.payload));
-        if (parsed?.data && typeof parsed.data === 'object') {
-          return parsed.data as NativeUiPresentResult;
-        }
-      }
-    } catch {
-      // Fall through to HTTP gateway / HTML fallback
-    }
-
-    // 2. Nexus-IO HTTP gateway fallback
-    try {
-      const resp = await fetch('/_nexus/hardware/call', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ op: 'ui.present', payload: reqPayload }),
-      });
-      if (resp.ok) {
-        const json = await resp.json();
-        if (json?.status === 'ok' && json?.data) {
-          return json.data as NativeUiPresentResult;
-        }
-      }
-    } catch {
-      // Fall through to HTML fallback when allowed
-    }
+    const res = await this._callNativeOrGateway(NXHB_OP.PRESENT_NATIVE_UI, 'ui.present', reqPayload, true);
+    if (res) return res as unknown as NativeUiPresentResult;
 
     const fallbackAllowed = options.fallbackAllowed ?? true;
     return {

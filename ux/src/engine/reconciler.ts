@@ -49,6 +49,13 @@ export function teardownSubtree(root: Node, includeRoot: boolean = true): void {
   advanceEvalFrame();
 }
 
+export function disposeNodes(nodes: Iterable<Node>): void {
+  for (const n of nodes) {
+    teardownSubtree(n, true);
+    n.parentNode?.removeChild(n);
+  }
+}
+
 // Default configuration options
 const noOp = () => true;
 const defaults = {

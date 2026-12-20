@@ -25,11 +25,54 @@ export interface AuthIdentityPayload {
 
 function dispatchAuthChanged(authenticated: boolean, actor: string | null): void {
   if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
-    window.dispatchEvent(
-      new CustomEvent('nexus:auth-changed', {
-        detail: { authenticated, actor }
-      })
-    );
+    window.dispatchEvent(new CustomEvent('nexus:auth-changed', { detail: { authenticated, actor } }));
+  }
+}
+
+function clearAuthState(): void {
+  authScope.user = null;
+  authScope.actor = null;
+  authScope.level = 'anonymous';
+  authScope.isAuthenticated = false;
+  authScope.roles = [];
+  authScope.capabilities = [];
+}
+
+async function submitAuth(
+  endpoint: string,
+  payload: Record<string, unknown>,
+  validate: (p: Record<string, unknown>) => string | null,
+  label: string,
+  markInitialized: boolean
+): Promise<boolean> {
+  if (typeof fetch !== 'function') return false;
+  authScope.loading = true;
+  authScope.error = null;
+  try {
+    const err = validate(payload);
+    if (err) { authScope.error = err; return false; }
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) { authScope.error = body?.details || `${label} failed (${res.status})`; return false; }
+    if (markInitialized) authScope.initialized = true;
+    const identity = await authScope.refresh();
+    const ok = Boolean(identity?.authenticated);
+    if (!ok) {
+      if (!markInitialized) authScope.error = 'Session could not be verified after sign-in';
+      return false;
+    }
+    dispatchAuthChanged(true, authScope.actor);
+    return true;
+  } catch (e) {
+    authScope.error = e instanceof Error ? e.message : `Network error during ${label.toLowerCase()}`;
+    return false;
+  } finally {
+    authScope.loading = false;
   }
 }
 
@@ -99,12 +142,7 @@ export const authScope = reactive({
         headers: { 'Accept': 'application/json' }
       });
       if (!res.ok) {
-        authScope.user = null;
-        authScope.actor = null;
-        authScope.level = 'anonymous';
-        authScope.isAuthenticated = false;
-        authScope.roles = [];
-        authScope.capabilities = [];
+        clearAuthState();
         authScope.hydrated = true;
         return null;
       }
@@ -156,12 +194,7 @@ export const authScope = reactive({
           authorized_orgs
         };
       }
-      authScope.user = null;
-      authScope.actor = null;
-      authScope.level = 'anonymous';
-      authScope.isAuthenticated = false;
-      authScope.roles = [];
-      authScope.capabilities = [];
+      clearAuthState();
       try {
         const setupRes = await fetch(authScope.setupStatusEndpoint, {
           method: 'GET',
@@ -186,12 +219,7 @@ export const authScope = reactive({
         capabilities: []
       };
     } catch {
-      authScope.user = null;
-      authScope.actor = null;
-      authScope.level = 'anonymous';
-      authScope.isAuthenticated = false;
-      authScope.roles = [];
-      authScope.capabilities = [];
+      clearAuthState();
       authScope.hydrated = true;
       return null;
     } finally {
@@ -199,111 +227,31 @@ export const authScope = reactive({
     }
   },
 
-  bootstrap: async (credentials: AuthCredentials): Promise<boolean> => {
-    if (typeof fetch !== 'function') return false;
-    authScope.loading = true;
-    authScope.error = null;
-    try {
-      const payload = {
-        user: (credentials?.user || '').trim(),
-        pass: credentials?.pass || ''
-      };
-      if (!payload.user || payload.pass.length < 4) {
-        authScope.error = 'Username and password (min 4 chars) are required';
-        return false;
-      }
-      const res = await fetch(authScope.bootstrapEndpoint, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json'
-        },
-        body: JSON.stringify(payload)
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        authScope.error = body?.details || `Setup failed (${res.status})`;
-        return false;
-      }
-      authScope.initialized = true;
-      const identity = await authScope.refresh();
-      const ok = Boolean(identity?.authenticated);
-      if (ok) {
-        dispatchAuthChanged(true, authScope.actor);
-      }
-      return ok;
-    } catch (err) {
-      authScope.error = err instanceof Error ? err.message : 'Network error during setup';
-      return false;
-    } finally {
-      authScope.loading = false;
-    }
-  },
+  bootstrap: (credentials: AuthCredentials): Promise<boolean> =>
+    submitAuth(
+      authScope.bootstrapEndpoint,
+      { user: (credentials?.user || '').trim(), pass: credentials?.pass || '' },
+      (p) => (!p.user || String(p.pass).length < 4) ? 'Username and password (min 4 chars) are required' : null,
+      'Setup',
+      true
+    ),
 
-  signin: async (credentials: AuthCredentials): Promise<boolean> => {
-    if (typeof fetch !== 'function') return false;
-    authScope.loading = true;
-    authScope.error = null;
-    try {
-      const payload = {
-        user: (credentials?.user || '').trim(),
-        pass: credentials?.pass || '',
-        ns: credentials?.ns || 'nexus',
-        db: credentials?.db || 'system'
-      };
-      if (!payload.user || !payload.pass) {
-        authScope.error = 'Username and password are required';
-        return false;
-      }
-      const res = await fetch(authScope.signinEndpoint, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json'
-        },
-        body: JSON.stringify(payload)
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        authScope.error = body?.details || `Sign-in failed (${res.status})`;
-        return false;
-      }
-      // Server sets HttpOnly nexus_session cookie; hydrate authoritative identity from /_nexus/auth/me
-      const identity = await authScope.refresh();
-      const ok = Boolean(identity?.authenticated);
-      if (!ok) {
-        authScope.error = 'Session could not be verified after sign-in';
-        return false;
-      }
-      dispatchAuthChanged(true, authScope.actor);
-      return true;
-    } catch (err) {
-      authScope.error = err instanceof Error ? err.message : 'Network error during sign-in';
-      return false;
-    } finally {
-      authScope.loading = false;
-    }
-  },
+  signin: (credentials: AuthCredentials): Promise<boolean> =>
+    submitAuth(
+      authScope.signinEndpoint,
+      { user: (credentials?.user || '').trim(), pass: credentials?.pass || '', ns: credentials?.ns || 'nexus', db: credentials?.db || 'system' },
+      (p) => (!p.user || !p.pass) ? 'Username and password are required' : null,
+      'Sign-in',
+      false
+    ),
 
   signout: async (): Promise<void> => {
     if (typeof fetch === 'function') {
       try {
-        await fetch(authScope.signoutEndpoint, {
-          method: 'POST',
-          credentials: 'same-origin'
-        });
-      } catch {
-        // Proceed with local state cleanup even if offline
-      }
+        await fetch(authScope.signoutEndpoint, { method: 'POST', credentials: 'same-origin' });
+      } catch { /* proceed offline */ }
     }
-    authScope.user = null;
-    authScope.actor = null;
-    authScope.level = 'anonymous';
-    authScope.isAuthenticated = false;
-    authScope.roles = [];
-    authScope.capabilities = [];
+    clearAuthState();
     authScope.token = null;
     authScope.error = null;
     dispatchAuthChanged(false, null);

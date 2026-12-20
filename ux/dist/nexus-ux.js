@@ -246,8 +246,6 @@ ${suggestion}`);
       console.error("[UX Sanitizer] Failed to initialize:", e);
     }
   }
-  function disposeSanitizingEngine() {
-  }
   var errMsg, toError, UXError, logger;
   var init_debug = __esm({
     "ux/src/engine/debug.ts"() {
@@ -476,25 +474,6 @@ ${suggestion}`);
         this.flushScheduled = true;
         queueMicrotask(() => this.flush());
       }
-    }
-    // Compatibility aliases across the framework
-    enqueueEffect(job, domain, priority) {
-      this.enqueueEvaluate(job, domain, priority);
-    }
-    enqueueCapture(job, domain, priority) {
-      this.enqueueEvaluate(job, domain, priority);
-    }
-    enqueueResolve(job, domain, priority) {
-      this.enqueueEvaluate(job, domain, priority);
-    }
-    enqueuePaint(job, domain, priority) {
-      this.enqueueEvaluate(job, domain, priority);
-    }
-    enqueueMorph(job, domain, priority) {
-      this.enqueueEvaluate(job, domain, priority);
-    }
-    enqueueClean(job, domain, priority) {
-      this.enqueueEvaluate(job, domain, priority);
     }
     nextTick(job) {
       this.nextTickQueue.push(job);
@@ -1004,10 +983,13 @@ ${suggestion}`);
       return false;
     return true;
   }
-  function reactive(target) {
+  var shallowReactiveMap = /* @__PURE__ */ new WeakMap();
+  function createReactive(target, isShallow, map) {
     if (!canObserve(target))
       return target;
-    let proxy = reactiveMap.get(target);
+    if (isShallow && target.__v_isShallow && target.__v_isReactive)
+      return target;
+    let proxy = map.get(target);
     if (proxy)
       return proxy;
     proxy = new Proxy(target, {
@@ -1015,29 +997,25 @@ ${suggestion}`);
         if (key === "__v_raw")
           return t;
         if (key === "__v_isReactive")
+          return true;
+        if (isShallow && key === "__v_isShallow")
           return true;
         track(t, key);
         const res = Reflect.get(t, key, receiver);
-        if (canObserve(res)) {
-          return reactive(res);
-        }
-        return res;
+        return !isShallow && canObserve(res) ? reactive(res) : res;
       },
       set(t, key, value, receiver) {
-        if (t !== toRaw(receiver)) {
+        if (t !== toRaw(receiver))
           return Reflect.set(t, key, value, receiver);
-        }
         const oldVal = Reflect.get(t, key, receiver);
         const oldLength = Array.isArray(t) ? t.length : 0;
         const isNewKey = !Object.prototype.hasOwnProperty.call(t, key);
-        const rawVal = toRaw(value);
-        const success = Reflect.set(t, key, rawVal);
-        if (success) {
-          if (oldVal !== rawVal || isNewKey || Array.isArray(t) && t.length !== oldLength) {
-            trigger(t, key);
-            if (isNewKey)
-              trigger(t, ITERATE_KEY);
-          }
+        const nextVal = isShallow ? value : toRaw(value);
+        const success = Reflect.set(t, key, nextVal);
+        if (success && (oldVal !== nextVal || isNewKey || Array.isArray(t) && t.length !== oldLength)) {
+          trigger(t, key);
+          if (isNewKey)
+            trigger(t, ITERATE_KEY);
         }
         return success;
       },
@@ -1059,68 +1037,15 @@ ${suggestion}`);
         return Reflect.ownKeys(t);
       }
     });
-    reactiveMap.set(target, proxy);
+    map.set(target, proxy);
     rawMap.set(proxy, target);
     return proxy;
   }
-  var shallowReactiveMap = /* @__PURE__ */ new WeakMap();
+  function reactive(target) {
+    return createReactive(target, false, reactiveMap);
+  }
   function shallowReactive(target) {
-    if (!canObserve(target))
-      return target;
-    if (target.__v_isShallow && target.__v_isReactive)
-      return target;
-    let proxy = shallowReactiveMap.get(target);
-    if (proxy)
-      return proxy;
-    proxy = new Proxy(target, {
-      get(t, key, receiver) {
-        if (key === "__v_raw")
-          return t;
-        if (key === "__v_isReactive")
-          return true;
-        if (key === "__v_isShallow")
-          return true;
-        track(t, key);
-        return Reflect.get(t, key, receiver);
-      },
-      set(t, key, value, receiver) {
-        if (t !== toRaw(receiver)) {
-          return Reflect.set(t, key, value, receiver);
-        }
-        const oldVal = Reflect.get(t, key, receiver);
-        const oldLength = Array.isArray(t) ? t.length : 0;
-        const isNewKey = !Object.prototype.hasOwnProperty.call(t, key);
-        const success = Reflect.set(t, key, value);
-        if (success) {
-          if (oldVal !== value || isNewKey || Array.isArray(t) && t.length !== oldLength) {
-            trigger(t, key);
-            if (isNewKey)
-              trigger(t, ITERATE_KEY);
-          }
-        }
-        return success;
-      },
-      deleteProperty(t, key) {
-        const hasKey = Object.prototype.hasOwnProperty.call(t, key);
-        const success = Reflect.deleteProperty(t, key);
-        if (success && hasKey) {
-          trigger(t, key);
-          trigger(t, ITERATE_KEY);
-        }
-        return success;
-      },
-      has(t, key) {
-        track(t, key);
-        return Reflect.has(t, key);
-      },
-      ownKeys(t) {
-        track(t, Array.isArray(t) ? "length" : ITERATE_KEY);
-        return Reflect.ownKeys(t);
-      }
-    });
-    shallowReactiveMap.set(target, proxy);
-    rawMap.set(proxy, target);
-    return proxy;
+    return createReactive(target, true, shallowReactiveMap);
   }
   function readonly(target) {
     return reactive(target);
@@ -1334,23 +1259,23 @@ ${suggestion}`);
   }
   function onEffectCleanup(fn) {
     if (activeEffect) {
-      let cleanupFns5 = activeEffect.cleanupFns;
-      if (!cleanupFns5) {
-        cleanupFns5 = [];
-        activeEffect.cleanupFns = cleanupFns5;
+      let cleanupFns4 = activeEffect.cleanupFns;
+      if (!cleanupFns4) {
+        cleanupFns4 = [];
+        activeEffect.cleanupFns = cleanupFns4;
         const originalRun = activeEffect.run;
         activeEffect.run = function() {
-          for (const cleanup of cleanupFns5) {
+          for (const cleanup of cleanupFns4) {
             try {
               cleanup();
             } catch {
             }
           }
-          cleanupFns5.length = 0;
+          cleanupFns4.length = 0;
           return originalRun.apply(this, arguments);
         };
       }
-      cleanupFns5.push(fn);
+      cleanupFns4.push(fn);
     }
   }
   var effectIdCounter = 0;
@@ -1603,6 +1528,21 @@ ${suggestion}`);
     } catch {
     }
   }
+  function readResponseBody(res, responseType) {
+    switch (responseType) {
+      case "json":
+        return res.json();
+      case "blob":
+        return res.blob();
+      case "arrayBuffer":
+        return res.arrayBuffer();
+      case "formData":
+        return res.formData();
+      default:
+        return res.text();
+    }
+  }
+  var isDebugMode = () => typeof document !== "undefined" && document.documentElement.hasAttribute("data-debug");
   var UniversalCacheEngine = class {
     inMemoryCache = /* @__PURE__ */ new Map();
     /**
@@ -1634,15 +1574,13 @@ ${suggestion}`);
       }
       if (cachedEntry) {
         this.inMemoryCache.set(cacheKey, cachedEntry);
-        if (typeof document !== "undefined" && document.documentElement.hasAttribute("data-debug")) {
+        if (isDebugMode())
           /* @__PURE__ */ console.log(`[Cache Engine] INSTANT HIT (0ms): ${url}`);
-        }
         this.revalidateInBackground(url, cacheKey, cachedEntry, options);
         return cachedEntry.content;
       }
-      if (typeof document !== "undefined" && document.documentElement.hasAttribute("data-debug")) {
+      if (isDebugMode())
         /* @__PURE__ */ console.log(`[Cache Engine] MISS: Fetching ${url}`);
-      }
       const freshEntry = await this.performNetworkFetch(url, options, void 0);
       await this.saveCacheEntry(cacheKey, freshEntry, storage, responseType);
       this.inMemoryCache.set(cacheKey, freshEntry);
@@ -1656,43 +1594,23 @@ ${suggestion}`);
         try {
           const isSameOrigin = typeof location === "undefined" || !url.startsWith("http") || url.startsWith(location.origin);
           const headers = {};
-          if (cachedEntry.etag && isSameOrigin) {
+          if (cachedEntry.etag && isSameOrigin)
             headers["If-None-Match"] = cachedEntry.etag;
-          }
           const res = await fetch(url, { headers, cache: isSameOrigin ? "no-cache" : "default" });
           if (res.status === 304) {
-            if (typeof document !== "undefined" && document.documentElement.hasAttribute("data-debug")) {
+            if (isDebugMode())
               /* @__PURE__ */ console.log(`[Cache Engine] VERIFIED 304 (Not Modified): ${url}`);
-            }
             return;
           }
           if (res.status === 200) {
-            const etag = res.headers.get("ETag") || res.headers.get("etag") || void 0;
-            let content;
-            switch (options.responseType) {
-              case "json":
-                content = await res.json();
-                break;
-              case "blob":
-                content = await res.blob();
-                break;
-              case "arrayBuffer":
-                content = await res.arrayBuffer();
-                break;
-              case "text":
-              default:
-                content = await res.text();
-                break;
-            }
+            const etag = res.headers.get("ETag") || void 0;
+            const content = await readResponseBody(res, options.responseType);
             const newEntry = { content, etag, timestamp: Date.now() };
             await this.saveCacheEntry(cacheKey, newEntry, options.storage || "session", options.responseType || "text");
             this.inMemoryCache.set(cacheKey, newEntry);
-            if (typeof document !== "undefined" && document.documentElement.hasAttribute("data-debug")) {
+            if (isDebugMode())
               /* @__PURE__ */ console.log(`[Cache Engine] UPDATE DETECTED (200 OK): ${url}`);
-            }
-            if (options.onUpdate) {
-              options.onUpdate(content);
-            }
+            options.onUpdate?.(content);
           }
         } catch {
         }
@@ -1716,26 +1634,10 @@ ${suggestion}`);
         if (timer)
           clearTimeout(timer);
       }
-      if (!res.ok) {
+      if (!res.ok)
         throw new Error(`HTTP error! status: ${res.status}`);
-      }
-      const etag = res.headers.get("ETag") || res.headers.get("etag") || void 0;
-      let content;
-      switch (options.responseType) {
-        case "json":
-          content = await res.json();
-          break;
-        case "blob":
-          content = await res.blob();
-          break;
-        case "arrayBuffer":
-          content = await res.arrayBuffer();
-          break;
-        case "text":
-        default:
-          content = await res.text();
-          break;
-      }
+      const etag = res.headers.get("ETag") || void 0;
+      const content = await readResponseBody(res, options.responseType);
       return { content, etag, timestamp: Date.now() };
     }
     async saveCacheEntry(key, entry, storage, responseType) {
@@ -1785,6 +1687,25 @@ ${suggestion}`);
     default: () => bind_default
   });
   init_debug();
+  function readInputValue(el, e) {
+    if (el instanceof HTMLInputElement && el.type === "checkbox")
+      return { value: el.checked };
+    if (el instanceof HTMLInputElement && el.type === "radio")
+      return el.checked ? { value: el.value } : { skip: true, value: void 0 };
+    if (el instanceof HTMLSelectElement && el.multiple)
+      return { value: Array.from(el.selectedOptions).map((o) => o.value) };
+    if (el instanceof HTMLInputElement && (el.type === "range" || el.type === "number")) {
+      const raw = e?.target?.value ?? el.value;
+      return { value: raw === "" ? "" : Number(raw) };
+    }
+    return { value: e?.target?.value ?? el.value };
+  }
+  var getInputEventName = (el, parsed) => {
+    const isLazy = el.hasAttribute("data-bind_lazy") || parsed?.modifiers?.includes("lazy") === true;
+    if (isLazy)
+      return "change";
+    return el instanceof HTMLSelectElement || el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? "change" : "input";
+  };
   function setValuePreservingCursor(el, value) {
     if (el.value === value)
       return;
@@ -1854,68 +1775,52 @@ ${suggestion}`);
       const parsed = parsedAttr || runtime.parseAttribute("data-bind", runtime, el);
       const target = parsed?.argument;
       if (!target) {
-        const cleanupFns6 = [];
+        const cleanupFns5 = [];
         try {
           const [runner, cleanup2] = runtime.elementBoundEffect(el, () => {
             const result = runtime.evaluate(el, value);
             applyBindingResult(result, el);
           });
-          cleanupFns6.push(cleanup2);
+          cleanupFns5.push(cleanup2);
           if (value.includes("innerWidth") || value.includes("innerHeight")) {
             const onResize = () => {
               runner();
             };
             globalThis.addEventListener("resize", onResize);
-            cleanupFns6.push(() => globalThis.removeEventListener("resize", onResize));
+            cleanupFns5.push(() => globalThis.removeEventListener("resize", onResize));
           } else if (value.includes("scrollX") || value.includes("scrollY")) {
             const onScroll = () => {
               runner();
             };
             globalThis.addEventListener("scroll", onScroll);
-            cleanupFns6.push(() => globalThis.removeEventListener("scroll", onScroll));
+            cleanupFns5.push(() => globalThis.removeEventListener("scroll", onScroll));
           }
           const isFormInput = el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement || el.isContentEditable;
           if (isFormInput) {
-            const isLazy = el.hasAttribute("data-bind_lazy") || parsed?.modifiers?.includes("lazy") === true;
-            const eventName = isLazy ? "change" : el instanceof HTMLSelectElement || el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? "change" : "input";
-            const inputHandler = (_e) => {
-              let newValue;
-              if (el instanceof HTMLInputElement && el.type === "checkbox") {
-                newValue = el.checked;
-              } else if (el instanceof HTMLInputElement && el.type === "radio") {
-                newValue = el.checked ? el.value : void 0;
-                if (newValue === void 0)
-                  return;
-              } else if (el instanceof HTMLSelectElement && el.multiple) {
-                newValue = Array.from(el.selectedOptions).map((opt) => opt.value);
-              } else if (el instanceof HTMLInputElement && (el.type === "range" || el.type === "number")) {
-                newValue = el.value === "" ? "" : Number(el.value);
-              } else if ("value" in el) {
-                newValue = el.value;
-              }
+            const eventName = getInputEventName(el, parsed);
+            const inputHandler = (e) => {
+              const read = readInputValue(el, e);
+              if (read.skip)
+                return;
               const trimmedVal = value.trim();
-              const isValidLValue = /^#?[a-zA-Z_$][a-zA-Z0-9_$]*(\.[a-zA-Z_$][a-zA-Z0-9_$]*|\[[^\]]+\])*$/.test(trimmedVal);
-              if (isValidLValue) {
+              if (/^#?[a-zA-Z_$][a-zA-Z0-9_$]*(\.[a-zA-Z_$][a-zA-Z0-9_$]*|\[[^\]]+\])*$/.test(trimmedVal)) {
                 try {
                   const current = runtime.evaluate(el, value);
-                  if (current && typeof current === "object" && "value" in current) {
-                    runtime.evaluate(el, `${value}.value = $newValue`, { $newValue: newValue });
-                  } else {
-                    runtime.evaluate(el, `${value} = $newValue`, { $newValue: newValue });
-                  }
+                  const lhs = current && typeof current === "object" && "value" in current ? `${value}.value` : value;
+                  runtime.evaluate(el, `${lhs} = $newValue`, { $newValue: read.value });
                 } catch {
                 }
               }
             };
             el.addEventListener(eventName, inputHandler);
-            cleanupFns6.push(() => el.removeEventListener(eventName, inputHandler));
+            cleanupFns5.push(() => el.removeEventListener(eventName, inputHandler));
           }
         } catch (e) {
           runtime.reportError(toError(e), el, `Auto-bind failed: ${value}`);
         }
-        return () => cleanupFns6.forEach((fn) => fn());
+        return () => cleanupFns5.forEach((fn) => fn());
       }
-      const cleanupFns5 = [];
+      const cleanupFns4 = [];
       const cleanup = runtime.bind(el, value, (result) => {
         const attrValue = result !== void 0 && result !== null ? String(result) : "";
         if (target === "value" || target === "checked") {
@@ -1964,28 +1869,17 @@ ${suggestion}`);
         }
       });
       if (cleanup)
-        cleanupFns5.push(cleanup);
+        cleanupFns4.push(cleanup);
       if (target === "value" || target === "checked") {
-        const isLazy = el.hasAttribute("data-bind_lazy") || parsed?.modifiers?.includes("lazy") === true;
-        const eventName = isLazy ? "change" : el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") || el instanceof HTMLSelectElement ? "change" : "input";
+        const eventName = getInputEventName(el, parsed);
         const inputHandler = (e) => {
-          let newValue;
-          if (el instanceof HTMLInputElement && el.type === "checkbox") {
-            newValue = el.checked;
-          } else if (el instanceof HTMLInputElement && el.type === "radio") {
-            newValue = el.checked ? el.value : void 0;
-          } else if (el instanceof HTMLInputElement && (el.type === "range" || el.type === "number")) {
-            const raw = e.target.value;
-            newValue = raw === "" ? "" : Number(raw);
-          } else {
-            newValue = e.target.value;
-          }
+          const { value: newValue } = readInputValue(el, e);
           runtime.evaluate(el, `${value} = $newValue`, { $newValue: newValue });
         };
         el.addEventListener(eventName, inputHandler);
-        cleanupFns5.push(() => el.removeEventListener(eventName, inputHandler));
+        cleanupFns4.push(() => el.removeEventListener(eventName, inputHandler));
       }
-      return () => cleanupFns5.forEach((fn) => fn());
+      return () => cleanupFns4.forEach((fn) => fn());
     }
   };
   var bind_default = bindModule;
@@ -2161,123 +2055,70 @@ ${suggestion}`);
   }
   function createStoreOperations(storeName) {
     const ITERATE_KEY2 = Symbol.for("iterate");
+    const runRead = async (op, map, fallback) => {
+      const db = await openAndEnsureStore(storeName);
+      return new Promise((resolve) => {
+        try {
+          const req = op(db.transaction(storeName, "readonly").objectStore(storeName));
+          req.onsuccess = () => resolve(map(req.result));
+          req.onerror = () => resolve(fallback);
+        } catch {
+          resolve(fallback);
+        }
+      });
+    };
+    const runWrite = async (op, onDone) => {
+      const db = await openAndEnsureStore(storeName);
+      return new Promise((resolve, reject) => {
+        try {
+          const tx = db.transaction(storeName, "readwrite");
+          op(tx.objectStore(storeName));
+          tx.oncomplete = () => {
+            onDone();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        } catch (e) {
+          reject(e);
+        }
+      });
+    };
     const baseOps = {
-      async all() {
+      all: () => {
         track(baseOps, ITERATE_KEY2);
-        const db = await openAndEnsureStore(storeName);
-        return new Promise((resolve) => {
-          try {
-            const tx = db.transaction(storeName, "readonly");
-            const store = tx.objectStore(storeName);
-            const req = store.getAll();
-            req.onsuccess = () => resolve(req.result || []);
-            req.onerror = () => resolve([]);
-          } catch {
-            resolve([]);
-          }
-        });
+        return runRead((s) => s.getAll(), (r) => r || [], []);
       },
-      async keys(prefix) {
+      keys: (prefix) => {
         track(baseOps, ITERATE_KEY2);
-        const db = await openAndEnsureStore(storeName);
-        return new Promise((resolve) => {
-          try {
-            const tx = db.transaction(storeName, "readonly");
-            const store = tx.objectStore(storeName);
-            const req = store.getAllKeys();
-            req.onsuccess = () => {
-              const rawKeys = (req.result || []).map(String);
-              resolve(prefix ? rawKeys.filter((k) => k.startsWith(prefix)) : rawKeys);
-            };
-            req.onerror = () => resolve([]);
-          } catch {
-            resolve([]);
-          }
-        });
+        return runRead((s) => s.getAllKeys(), (r) => {
+          const raw = (r || []).map(String);
+          return prefix ? raw.filter((k) => k.startsWith(prefix)) : raw;
+        }, []);
       },
-      async list(prefix) {
-        return baseOps.keys(prefix);
-      },
-      async get(key) {
+      list: (prefix) => baseOps.keys(prefix),
+      get: (key) => {
         track(baseOps, String(key));
-        const db = await openAndEnsureStore(storeName);
-        return new Promise((resolve) => {
-          try {
-            const tx = db.transaction(storeName, "readonly");
-            const store = tx.objectStore(storeName);
-            const req = store.get(key);
-            req.onsuccess = () => resolve(req.result ?? null);
-            req.onerror = () => resolve(null);
-          } catch {
-            resolve(null);
-          }
-        });
+        return runRead((s) => s.get(key), (r) => r ?? null, null);
       },
-      async put(item, key) {
-        const db = await openAndEnsureStore(storeName);
-        return new Promise((resolve, reject) => {
-          try {
-            const tx = db.transaction(storeName, "readwrite");
-            const store = tx.objectStore(storeName);
-            if (store.keyPath) {
-              if (key !== void 0 && typeof item === "object" && item !== null && typeof store.keyPath === "string" && !(store.keyPath in item)) {
-                item[store.keyPath] = key;
-              }
-              store.put(item);
-            } else {
-              if (key !== void 0) {
-                store.put(item, key);
-              } else {
-                store.put(item);
-              }
-            }
-            tx.oncomplete = () => {
-              if (key !== void 0)
-                trigger(baseOps, String(key));
-              trigger(baseOps, ITERATE_KEY2);
-              resolve();
-            };
-            tx.onerror = () => reject(tx.error);
-          } catch (e) {
-            reject(e);
+      put: (item, key) => runWrite((store) => {
+        if (store.keyPath) {
+          if (key !== void 0 && typeof item === "object" && item !== null && typeof store.keyPath === "string" && !(store.keyPath in item)) {
+            item[store.keyPath] = key;
           }
-        });
-      },
-      async delete(key) {
-        const db = await openAndEnsureStore(storeName);
-        return new Promise((resolve, reject) => {
-          try {
-            const tx = db.transaction(storeName, "readwrite");
-            const store = tx.objectStore(storeName);
-            store.delete(key);
-            tx.oncomplete = () => {
-              trigger(baseOps, String(key));
-              trigger(baseOps, ITERATE_KEY2);
-              resolve();
-            };
-            tx.onerror = () => reject(tx.error);
-          } catch (e) {
-            reject(e);
-          }
-        });
-      },
-      async clear() {
-        const db = await openAndEnsureStore(storeName);
-        return new Promise((resolve, reject) => {
-          try {
-            const tx = db.transaction(storeName, "readwrite");
-            const store = tx.objectStore(storeName);
-            store.clear();
-            tx.oncomplete = () => {
-              trigger(baseOps, ITERATE_KEY2);
-              resolve();
-            };
-            tx.onerror = () => reject(tx.error);
-          } catch (e) {
-            reject(e);
-          }
-        });
-      }
+          store.put(item);
+        } else {
+          key !== void 0 ? store.put(item, key) : store.put(item);
+        }
+      }, () => {
+        if (key !== void 0)
+          trigger(baseOps, String(key));
+        trigger(baseOps, ITERATE_KEY2);
+      }),
+      delete: (key) => runWrite((s) => s.delete(key), () => {
+        trigger(baseOps, String(key));
+        trigger(baseOps, ITERATE_KEY2);
+      }),
+      clear: () => runWrite((s) => s.clear(), () => trigger(baseOps, ITERATE_KEY2))
     };
     return new Proxy(baseOps, {
       set(target, prop, value) {
@@ -2338,16 +2179,11 @@ ${suggestion}`);
     }
     return proxy;
   }
-  var elementReflectProxyCache = /* @__PURE__ */ new WeakMap();
   var defaultReflectProxy = null;
-  function createReflectProxy(_runtime, el) {
-    if (el && elementReflectProxyCache.has(el)) {
-      return elementReflectProxyCache.get(el);
-    }
-    if (!el && defaultReflectProxy) {
+  function createReflectProxy(_runtime, _el) {
+    if (defaultReflectProxy)
       return defaultReflectProxy;
-    }
-    const proxy = new Proxy({}, {
+    defaultReflectProxy = new Proxy({}, {
       has(_, key) {
         if (typeof key !== "string")
           return false;
@@ -2356,18 +2192,14 @@ ${suggestion}`);
       get(_, key) {
         if (typeof key !== "string")
           return void 0;
-        if (key === "localStorage") {
+        if (key === "localStorage")
           return reactiveLocalStorage || (typeof localStorage !== "undefined" ? localStorage : void 0);
-        }
-        if (key === "sessionStorage") {
+        if (key === "sessionStorage")
           return reactiveSessionStorage || (typeof sessionStorage !== "undefined" ? sessionStorage : void 0);
-        }
-        if (key === "indexedDB") {
+        if (key === "indexedDB")
           return getIndexedDBProxy();
-        }
-        if (key === "fetch") {
+        if (key === "fetch")
           return typeof globalThis.fetch === "function" ? wrapGlobalFunction(globalThis.fetch, globalThis) : void 0;
-        }
         if (key in globalThis) {
           const val = globalThis[key];
           return typeof val === "function" ? wrapGlobalFunction(val, globalThis) : val;
@@ -2382,12 +2214,7 @@ ${suggestion}`);
         return false;
       }
     });
-    if (el) {
-      elementReflectProxyCache.set(el, proxy);
-    } else {
-      defaultReflectProxy = proxy;
-    }
-    return proxy;
+    return defaultReflectProxy;
   }
 
   // ux/src/engine/scope.ts
@@ -2661,16 +2488,7 @@ ${suggestion}`);
         return cached;
     }
     const reflectProxy = createReflectProxy(runtime, typeof Element !== "undefined" && el instanceof Element ? el : void 0);
-    let cachedDataStack = null;
-    let lastFrame = -1;
-    const resolveStack = () => {
-      const frame = getEvalFrame();
-      if (frame !== lastFrame || !cachedDataStack) {
-        cachedDataStack = getDataStack(el);
-        lastFrame = frame;
-      }
-      return cachedDataStack;
-    };
+    const resolveStack = () => getDataStack(el);
     const proxy = new Proxy({}, {
       has(target, key) {
         if (key === Symbol.unscopables)
@@ -2755,13 +2573,36 @@ ${suggestion}`);
     return proxy;
   }
 
+  // ux/src/engine/utils/styles.ts
+  function minifyCSS(css) {
+    return css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ").replace(/\s*([{:;,>+~])\s*/g, "$1").replace(/;}/g, "}").trim();
+  }
+  function ensureAdoptedStylesheet(css, ref2, root) {
+    if (typeof CSSStyleSheet === "undefined")
+      return void 0;
+    if (!ref2.sheet) {
+      ref2.sheet = new CSSStyleSheet();
+      ref2.sheet.replaceSync(minifyCSS(css));
+    }
+    const sheet = ref2.sheet;
+    const targetRoot = root && "adoptedStyleSheets" in root ? root : null;
+    if (targetRoot) {
+      if (!targetRoot.adoptedStyleSheets.includes(sheet)) {
+        targetRoot.adoptedStyleSheets = [...targetRoot.adoptedStyleSheets, sheet];
+      }
+    }
+    if (typeof document !== "undefined" && "adoptedStyleSheets" in document) {
+      if (!document.adoptedStyleSheets.includes(sheet)) {
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+      }
+    }
+    return sheet;
+  }
+
   // ux/src/modules/attributes/build.ts
   var BUILD_STORE = "builds";
   async function writeToIDB(key, data, meta) {
     await getIndexedDBProxy()[BUILD_STORE].put({ id: key, data, meta, updatedAt: Date.now() }, key);
-  }
-  function minifyCSS(css) {
-    return css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ").replace(/\s*([{}:;,])\s*/g, "$1").replace(/;}/g, "}").trim();
   }
   function minifyJS(js) {
     return js.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ").trim();
@@ -2982,13 +2823,7 @@ ${scripts}
     }
   };
   function clearComponentRoot(root) {
-    Array.from(root.childNodes).forEach((child) => teardownSubtree(child, true));
-    if (root instanceof Element) {
-      root.replaceChildren();
-    } else {
-      while (root.firstChild)
-        root.removeChild(root.firstChild);
-    }
+    disposeNodes(Array.from(root.childNodes));
   }
   function executeComponentScripts(container) {
     try {
@@ -3228,10 +3063,6 @@ ${scripts}
               }
               if (targetPath.startsWith("<")) {
                 html = targetPath;
-              } else {
-                /* @__PURE__ */ console.log("[Component load]:", targetPath, "tag:", el.tagName);
-              }
-              if (targetPath.startsWith("<")) {
               } else if (targetPath.startsWith("#")) {
                 const rootNode = el.getRootNode();
                 const template = (rootNode?.querySelector ? rootNode.querySelector(targetPath) : null) || document.querySelector(targetPath);
@@ -3292,54 +3123,36 @@ ${scripts}
               const isCancelled = () => currentSeq !== __loadSeq || !el.isConnected || !el.__component_init;
               if (isCancelled())
                 return;
+              let root = el;
               if (config.shadowrootmode) {
-                if (!el.shadowRoot)
-                  el.attachShadow({ mode: config.shadowrootmode });
-                const shadow = el.shadowRoot;
+                root = el.shadowRoot || el.attachShadow({ mode: config.shadowrootmode });
                 const scopeExpr = el.getAttribute("data-scope");
                 let shadowScope;
                 if (scopeExpr && scopeExpr.trim()) {
                   const declared = runtime.evaluate(el, scopeExpr);
-                  const declaredObj = declared && typeof declared === "object" ? declared : {};
-                  shadowScope = Object.assign(/* @__PURE__ */ Object.create(null), ctx, declaredObj);
+                  shadowScope = Object.assign(/* @__PURE__ */ Object.create(null), ctx, declared && typeof declared === "object" ? declared : {});
                 } else {
                   shadowScope = createInheritedShadowScope(el, ctx);
                 }
-                shadow[DATA_STACK_KEY] = [shadowScope];
-                shadow[HYDRATING_KEY] = true;
-                try {
-                  if (isPathChange) {
-                    shadow.innerHTML = html;
-                  } else {
-                    runtime.morphDOM(shadow, html);
-                  }
-                  stylesheet.adoptElementSubtree(shadow);
-                  const completed = await hydrateChildrenCooperative(shadow, runtime, isCancelled);
-                  if (!completed)
-                    return;
-                  executeComponentScripts(shadow);
-                } finally {
-                  delete shadow[HYDRATING_KEY];
-                }
-              } else {
-                el[HYDRATING_KEY] = true;
-                try {
-                  if (isPathChange) {
-                    el.innerHTML = html;
-                  } else {
-                    runtime.morphDOM(el, html);
-                  }
-                  stylesheet.adoptElementSubtree(el);
-                  const completed = await hydrateChildrenCooperative(el, runtime, isCancelled);
-                  if (!completed)
-                    return;
-                  executeComponentScripts(el);
-                  el.setAttribute("data-nx-cmp-done", "true");
-                } finally {
-                  delete el[HYDRATING_KEY];
-                }
+                root[DATA_STACK_KEY] = [shadowScope];
               }
-              const focusable = (config.shadowrootmode ? el.shadowRoot : el)?.querySelector("[autofocus], [data-autofocus]");
+              root[HYDRATING_KEY] = true;
+              try {
+                if (isPathChange)
+                  root.innerHTML = html;
+                else
+                  runtime.morphDOM(root, html);
+                stylesheet.adoptElementSubtree(root);
+                const completed = await hydrateChildrenCooperative(root, runtime, isCancelled);
+                if (!completed)
+                  return;
+                executeComponentScripts(root);
+                if (!config.shadowrootmode)
+                  el.setAttribute("data-nx-cmp-done", "true");
+              } finally {
+                delete root[HYDRATING_KEY];
+              }
+              const focusable = root.querySelector("[autofocus], [data-autofocus]");
               if (focusable instanceof HTMLElement) {
                 focusable.focus();
               }
@@ -3455,23 +3268,7 @@ ${scripts}
         if (!isGlobal && !stateObj) {
           const scopeId = el.id || `computed_${Math.random().toString(36).slice(2)}`;
           const attrStateRef = unifiedRef({}, `computed_${scopeId}`);
-          const scopeProxy = new Proxy({}, {
-            has(_, key) {
-              return Reflect.has(attrStateRef.value, key);
-            },
-            get(_, key) {
-              return Reflect.get(attrStateRef.value, key);
-            },
-            set(_, key, val) {
-              return Reflect.set(attrStateRef.value, key, val);
-            },
-            ownKeys() {
-              return Reflect.ownKeys(attrStateRef.value);
-            },
-            getOwnPropertyDescriptor(_, key) {
-              return Reflect.getOwnPropertyDescriptor(attrStateRef.value, key);
-            }
-          });
+          const scopeProxy = createScopeProxy(attrStateRef);
           stateObj = attrStateRef.value;
           attrComputedStateMap.set(el, stateObj);
           const addCleanup = addScopeToNode(el, scopeProxy);
@@ -3681,33 +3478,10 @@ ${scripts}
   };
   var drag_default = dragSprite;
 
-  // ux/src/engine/utils/styles.ts
-  function minifyCSS2(css) {
-    return css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ").replace(/\s*([{:;,>+~])\s*/g, "$1").replace(/;}/g, "}").trim();
-  }
-  function ensureAdoptedStylesheet(css, ref2, root) {
-    if (typeof CSSStyleSheet === "undefined")
-      return void 0;
-    if (!ref2.sheet) {
-      ref2.sheet = new CSSStyleSheet();
-      ref2.sheet.replaceSync(minifyCSS2(css));
-    }
-    const sheet = ref2.sheet;
-    const targetRoot = root && "adoptedStyleSheets" in root ? root : null;
-    if (targetRoot) {
-      if (!targetRoot.adoptedStyleSheets.includes(sheet)) {
-        targetRoot.adoptedStyleSheets = [...targetRoot.adoptedStyleSheets, sheet];
-      }
-    }
-    if (typeof document !== "undefined" && "adoptedStyleSheets" in document) {
-      if (!document.adoptedStyleSheets.includes(sheet)) {
-        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-      }
-    }
-    return sheet;
-  }
-
   // ux/src/modules/attributes/drag.ts
+  var getListExpr = (c) => c.__dragListExpr || c.getAttribute("data-drag-container") || c.getAttribute("data-teleport_drop") || c.getAttribute("data-drag") || "";
+  var sortOldIndices = (arr, desc = false) => (arr || []).slice().sort((a, b) => desc ? b.index - a.index : a.index - b.index);
+  var cloneDragItem = (item, isClone) => isClone ? { ...item, id: `${item.id}-clone-${Date.now()}-${Math.random().toString(36).slice(2, 7)}` } : item;
   var DRAG_CSS = `:is([data-drag-item],[data-drag]:not([data-drag*="{"]):not([data-drag*="="]):not([data-drag-container])){user-select:none;-webkit-user-select:none;touch-action:none;&:not([data-drag-handle]){cursor:grab;&:active{cursor:grabbing}}}:is([data-drag-handle],.handle){cursor:grab;touch-action:none;&:active{cursor:grabbing}}[data-drag-nodrag]{cursor:default!important;touch-action:auto!important;pointer-events:auto!important}.draggable-drag,.drag-active{opacity:1!important;box-shadow:0 25px 50px -12px rgba(0,0,0,.35)!important;transform:scale(1.03)!important;cursor:grabbing!important;z-index:9999!important;pointer-events:none!important}.draggable-ghost,.drag-ghost{opacity:.4!important;pointer-events:none!important;border:2px dashed color-mix(in srgb,currentColor 25%,transparent)!important;background:color-mix(in srgb,currentColor 10%,transparent)!important}.draggable-chosen,.drag-chosen{cursor:grabbing!important;opacity:.85}.draggable-selected,[data-drag-item].selected{outline:2px solid var(--color-primary,#3b82f6)!important;outline-offset:2px!important}.draggable-swap-highlight{outline:2px dashed var(--color-warning,#f59e0b)!important;outline-offset:2px!important;transition:outline .15s!important}`;
   var dragSheetRef = { sheet: null };
   function ensureDragStyles(root) {
@@ -4238,7 +4012,6 @@ ${scripts}
       this.dragEl = null;
       this.tapEvt = null;
       this.dragStarted = false;
-      this._clearDocked();
     }
     _cleanupDragListeners() {
       document.removeEventListener("pointermove", this._pointerMoveBound);
@@ -4567,8 +4340,8 @@ ${scripts}
           }
           const fromContainer = evt.from;
           const toContainer = evt.to;
-          const fromExpr = fromContainer.__dragListExpr || fromContainer.getAttribute("data-drag-container") || fromContainer.getAttribute("data-teleport_drop") || fromContainer.getAttribute("data-drag") || "";
-          const toExpr = toContainer.__dragListExpr || toContainer.getAttribute("data-drag-container") || toContainer.getAttribute("data-teleport_drop") || toContainer.getAttribute("data-drag") || "";
+          const fromExpr = getListExpr(fromContainer);
+          const toExpr = getListExpr(toContainer);
           if (!fromExpr || !this.runtime)
             return;
           const oldIndex = evt.oldIndex;
@@ -4596,57 +4369,35 @@ ${scripts}
               let itemsToInsert = [];
               let indicesToRemove = [];
               if (isMultiDrag) {
-                const sortedIndices = (evt.oldIndicies || []).slice().sort((a, b) => b.index - a.index);
-                const sortedOldAsc = (evt.oldIndicies || []).slice().sort((a, b) => a.index - b.index);
-                itemsToInsert = sortedOldAsc.map((x) => {
-                  const item = sourceList[x.index];
-                  return isClone ? { ...item, id: `${item.id}-clone-${Date.now()}-${Math.random().toString(36).substr(2, 5)}` } : item;
-                });
-                if (!isClone) {
+                const sortedIndices = sortOldIndices(evt.oldIndicies, true);
+                itemsToInsert = sortOldIndices(evt.oldIndicies).map((x) => cloneDragItem(sourceList[x.index], isClone));
+                if (!isClone)
                   indicesToRemove = sortedIndices.map((x) => x.index);
-                }
               } else {
-                const item = sourceList[oldIndex];
-                itemsToInsert = [isClone ? { ...item, id: `${item.id}-clone-${Date.now()}-${Math.random().toString(36).substr(2, 5)}` } : item];
-                if (!isClone) {
+                itemsToInsert = [cloneDragItem(sourceList[oldIndex], isClone)];
+                if (!isClone)
                   indicesToRemove = [oldIndex];
-                }
               }
               if (isClone) {
-                if (Draggable.clone && Draggable.clone.parentNode) {
+                if (Draggable.clone?.parentNode) {
                   Draggable.clone.parentNode.removeChild(Draggable.clone);
                   Draggable.clone = null;
                 }
-                if (isMultiDrag) {
-                  const sortedOldAsc = (evt.oldIndicies || []).slice().sort((a, b) => a.index - b.index);
-                  sortedOldAsc.forEach((x) => {
-                    const el = x.multiDragElement;
-                    const sib = fromContainer.children[x.index];
-                    if (sib) {
-                      fromContainer.insertBefore(el, sib);
-                    } else {
-                      fromContainer.appendChild(el);
-                    }
-                  });
-                } else {
-                  const sib = fromContainer.children[oldIndex];
-                  if (sib) {
-                    fromContainer.insertBefore(evt.item, sib);
-                  } else {
-                    fromContainer.appendChild(evt.item);
-                  }
-                }
+                const restoreEl = (el, idx) => {
+                  const sib = fromContainer.children[idx];
+                  if (sib)
+                    fromContainer.insertBefore(el, sib);
+                  else
+                    fromContainer.appendChild(el);
+                };
+                if (isMultiDrag)
+                  sortOldIndices(evt.oldIndicies).forEach((x) => restoreEl(x.multiDragElement, x.index));
+                else
+                  restoreEl(evt.item, oldIndex);
               } else {
-                if (isMultiDrag) {
-                  evt.items.forEach((item) => {
-                    if (item.parentNode === fromContainer) {
-                      fromContainer.removeChild(item);
-                    }
-                  });
-                } else {
-                  if (evt.item.parentNode === fromContainer) {
-                    fromContainer.removeChild(evt.item);
-                  }
+                for (const item of isMultiDrag ? evt.items : [evt.item]) {
+                  if (item.parentNode === fromContainer)
+                    fromContainer.removeChild(item);
                 }
               }
               if (isClone) {
@@ -4693,12 +4444,9 @@ ${scripts}
                     }
                   } else {
                     if (isMultiDrag) {
-                      const sortedOldDesc = (evt.oldIndicies || []).slice().sort((a, b) => b.index - a.index);
-                      const sortedOldAsc = (evt.oldIndicies || []).slice().sort((a, b) => a.index - b.index);
-                      const itemsToInsert = sortedOldAsc.map((x) => sourceList[x.index]);
-                      for (const x of sortedOldDesc) {
+                      const itemsToInsert = sortOldIndices(evt.oldIndicies).map((x) => sourceList[x.index]);
+                      for (const x of sortOldIndices(evt.oldIndicies, true))
                         list.splice(x.index, 1);
-                      }
                       list.splice(newIndex, 0, ...itemsToInsert);
                     } else {
                       const draggedItem = getBoundItemFromElement(evt.item, this.runtime);
@@ -4750,12 +4498,6 @@ ${scripts}
         const hasChildren = container.querySelector(":scope > [data-drag-item], :scope > [data-drag]:not([data-for])") != null;
         scope.dragEmpty = !hasChildren;
       }
-    }
-    startDrag() {
-    }
-    updateDrag() {
-    }
-    endDrag() {
     }
     getFinalToIndex() {
       return this.finalToIndex;
@@ -4971,15 +4713,12 @@ ${scripts}
     flowEdgeReconnectAttribute: () => flowEdgeReconnectAttribute,
     flowEdgeToolbarAttribute: () => flowEdgeToolbarAttribute,
     flowEdgesAttribute: () => flowEdgesAttribute,
-    flowGridAttribute: () => flowGridAttribute,
     flowHandleAttribute: () => flowHandleAttribute,
     flowMinimapAttribute: () => flowMinimapAttribute,
-    flowNoDragAttribute: () => flowNoDragAttribute,
     flowNodeAttribute: () => flowNodeAttribute,
     flowNodeToolbarAttribute: () => flowNodeToolbarAttribute,
     flowResizerAttribute: () => flowResizerAttribute,
     flowSideAttribute: () => flowSideAttribute,
-    flowSnapAttribute: () => flowSnapAttribute,
     flowViewportAttribute: () => flowViewportAttribute,
     sharedViewport: () => sharedViewport,
     simpleBezier: () => simpleBezier,
@@ -5082,6 +4821,20 @@ ${scripts}
   function ensureFlowStyles(root) {
     ensureAdoptedStylesheet(FLOW_CSS, flowSheetRef, root);
   }
+  function createSvgEl(tag, attrs) {
+    const el = document.createElementNS(SVG_NS, tag);
+    if (attrs)
+      for (const k in attrs)
+        el.setAttribute(k, attrs[k]);
+    return el;
+  }
+  var getNodeId = (nodeEl) => nodeEl?.id || nodeEl?.getAttribute("data-bind-id")?.replace(/^['"]|['"]$/g, "").replace(/^node-/, "") || "";
+  function clearEdgeSelection(el, runtime) {
+    try {
+      runtime.evaluate(el, `if(typeof activeEdge!=='undefined')activeEdge=null;if(typeof edges!=='undefined'&&Array.isArray(edges)){edges.forEach(ed=>{ed.selected=false});edges=[...edges]}`);
+    } catch {
+    }
+  }
   var flowViewportAttribute = {
     name: "flowViewport",
     attribute: "flow-viewport",
@@ -5094,34 +4847,24 @@ ${scripts}
     attribute: "flow",
     handle: (element, value, runtime, parsedAttr) => {
       const arg = parsedAttr?.argument;
-      if (arg === "viewport")
-        return flowViewportAttribute.handle(element, value, runtime, parsedAttr);
-      if (arg === "node")
-        return flowNodeAttribute.handle(element, value, runtime, parsedAttr);
-      if (arg === "handle")
-        return flowHandleAttribute.handle(element, value, runtime, parsedAttr);
-      if (arg === "edges")
-        return flowEdgesAttribute.handle(element, value, runtime, parsedAttr);
-      if (arg === "minimap")
-        return flowMinimapAttribute.handle(element, value, runtime, parsedAttr);
-      if (arg === "resizer")
-        return flowResizerAttribute.handle(element, value, runtime, parsedAttr);
-      if (arg === "side")
-        return flowSideAttribute.handle(element, value, runtime, parsedAttr);
-      if (arg === "nodrag")
-        return flowNoDragAttribute.handle(element, value, runtime, parsedAttr);
-      if (arg === "grid")
-        return flowGridAttribute.handle(element, value, runtime, parsedAttr);
-      if (arg === "snap")
-        return flowSnapAttribute.handle(element, value, runtime, parsedAttr);
-      if (arg === "node-toolbar" || arg === "toolbar")
-        return flowNodeToolbarAttribute.handle(element, value, runtime, parsedAttr);
-      if (arg === "edge-toolbar" || arg === "edge-dock")
-        return flowEdgeToolbarAttribute.handle(element, value, runtime, parsedAttr);
-      if (arg === "reconnect" || arg === "edge-reconnect")
-        return flowEdgeReconnectAttribute.handle(element, value, runtime, parsedAttr);
-      if (arg)
-        return;
+      if (arg) {
+        const sub = {
+          viewport: flowViewportAttribute,
+          node: flowNodeAttribute,
+          handle: flowHandleAttribute,
+          edges: flowEdgesAttribute,
+          minimap: flowMinimapAttribute,
+          resizer: flowResizerAttribute,
+          side: flowSideAttribute,
+          "node-toolbar": flowNodeToolbarAttribute,
+          toolbar: flowNodeToolbarAttribute,
+          "edge-toolbar": flowEdgeToolbarAttribute,
+          "edge-dock": flowEdgeToolbarAttribute,
+          reconnect: flowEdgeReconnectAttribute,
+          "edge-reconnect": flowEdgeReconnectAttribute
+        };
+        return sub[arg]?.handle(element, value, runtime, parsedAttr);
+      }
       if (!element.hasAttribute("data-flow"))
         return;
       ensureFlowStyles(element.getRootNode());
@@ -5248,16 +4991,7 @@ ${scripts}
                 n.selected = false;
               });
             }
-            try {
-              runtime.evaluate(element, `
-              if (typeof activeEdge !== 'undefined') activeEdge = null;
-              if (typeof edges !== 'undefined' && Array.isArray(edges)) {
-                edges.forEach(ed => { ed.selected = false; });
-                edges = [...edges];
-              }
-            `);
-            } catch {
-            }
+            clearEdgeSelection(element, runtime);
           }
         }
       });
@@ -5351,16 +5085,7 @@ ${scripts}
           nodes.forEach((n) => {
             n.selected = false;
           });
-          try {
-            runtime.evaluate(element, `
-            if (typeof activeEdge !== 'undefined') activeEdge = null;
-            if (typeof edges !== 'undefined' && Array.isArray(edges)) {
-              edges.forEach(ed => { ed.selected = false; });
-              edges = [...edges];
-            }
-          `);
-          } catch {
-          }
+          clearEdgeSelection(element, runtime);
         }
       };
       element.addEventListener("wheel", onWheel, { passive: false });
@@ -5453,16 +5178,7 @@ ${scripts}
               nodeState.selected = true;
             }
           }
-          try {
-            runtime.evaluate(flowEl || element, `
-            if (typeof activeEdge !== 'undefined') activeEdge = null;
-            if (typeof edges !== 'undefined' && Array.isArray(edges)) {
-              edges.forEach(ed => { ed.selected = false; });
-              edges = [...edges];
-            }
-          `);
-          } catch {
-          }
+          clearEdgeSelection(flowEl || element, runtime);
           const selectedNodes = allNodes.filter((n) => n.selected);
           const movingNodes = selectedNodes.length > 0 && nodeState.selected ? selectedNodes : [nodeState];
           const groupSet = new Set(movingNodes);
@@ -5574,14 +5290,15 @@ ${scripts}
           if (!vp || !svg)
             return false;
           const srcNode = element.closest("[data-flow-node]");
-          srcId = srcNode?.id || srcNode?.getAttribute("data-bind-id")?.replace(/^['"]|['"]$/g, "").replace(/^node-/, "") || element.id || "";
+          srcId = getNodeId(srcNode) || element.id || "";
           start = anchorFlow(element);
-          preview = document.createElementNS(SVG_NS, "path");
-          preview.setAttribute("class", "flow-edge flow-edge-preview");
-          preview.setAttribute("fill", "none");
-          preview.setAttribute("stroke", "currentColor");
-          preview.setAttribute("stroke-width", "2");
-          preview.setAttribute("stroke-dasharray", "4 4");
+          preview = createSvgEl("path", {
+            class: "flow-edge flow-edge-preview",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "2",
+            "stroke-dasharray": "4 4"
+          });
           preview.style.pointerEvents = "none";
           svg.appendChild(preview);
         },
@@ -5597,8 +5314,7 @@ ${scripts}
             preview = null;
           }
           const target = document.elementFromPoint(ev.clientX, ev.clientY);
-          const targetNode = target?.closest("[data-flow-node]");
-          const tgtId = targetNode?.id || targetNode?.getAttribute("data-bind-id")?.replace(/^['"]|['"]$/g, "").replace(/^node-/, "") || "";
+          const tgtId = getNodeId(target?.closest("[data-flow-node]"));
           if (tgtId && tgtId !== srcId) {
             const edges = edgesArray();
             if (edges && !edges.some((ed) => String(ed.source) === String(srcId) && String(ed.target) === String(tgtId))) {
@@ -5683,32 +5399,29 @@ ${scripts}
           activeKeys.add(key);
           let hitPathEl = existingHitPaths.get(key);
           if (!hitPathEl) {
-            hitPathEl = document.createElementNS(SVG_NS, "path");
-            hitPathEl.setAttribute("class", "flow-edge-interaction");
-            hitPathEl.setAttribute("data-edge-hit-key", key);
-            hitPathEl.setAttribute("data-flow-nodrag", "");
-            hitPathEl.setAttribute("fill", "none");
-            hitPathEl.setAttribute("stroke", "transparent");
-            hitPathEl.setAttribute("stroke-width", "20");
+            hitPathEl = createSvgEl("path", {
+              class: "flow-edge-interaction",
+              "data-edge-hit-key": key,
+              "data-flow-nodrag": "",
+              fill: "none",
+              stroke: "transparent",
+              "stroke-width": "20"
+            });
             element.appendChild(hitPathEl);
           }
           let pathEl = existingPaths.get(key);
           if (!pathEl) {
-            pathEl = document.createElementNS(SVG_NS, "path");
-            pathEl.setAttribute("class", "flow-edge");
-            pathEl.setAttribute("data-edge-key", key);
-            pathEl.setAttribute("data-flow-nodrag", "");
-            pathEl.setAttribute("fill", "none");
-            pathEl.setAttribute("stroke", "currentColor");
-            pathEl.setAttribute("stroke-width", "2");
+            pathEl = createSvgEl("path", {
+              class: "flow-edge",
+              "data-edge-key": key,
+              "data-flow-nodrag": "",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "2"
+            });
             element.appendChild(pathEl);
           }
-          const isAnimated = !!edge.animated;
-          if (isAnimated && !pathEl.classList.contains("flow-edge-animated")) {
-            pathEl.classList.add("flow-edge-animated");
-          } else if (!isAnimated && pathEl.classList.contains("flow-edge-animated")) {
-            pathEl.classList.remove("flow-edge-animated");
-          }
+          pathEl.classList.toggle("flow-edge-animated", !!edge.animated);
           const edgeRes = runtime.$flow?.edge?.(srcId, tgtId, {
             type: edge.type || "bezier",
             curvature: edge.curvature,
@@ -5731,62 +5444,14 @@ ${scripts}
             edge.targetSide = edgeRes.targetSide;
           }
           const isSelected = !!edge.selected;
-          if (isSelected && !pathEl.classList.contains("selected")) {
-            pathEl.classList.add("selected");
-          } else if (!isSelected && pathEl.classList.contains("selected")) {
-            pathEl.classList.remove("selected");
-          }
+          pathEl.classList.toggle("selected", isSelected);
           const handleEdgeClick = (ev) => {
             ev.stopPropagation();
             ev.preventDefault();
-            if (Array.isArray(nodesList)) {
+            if (Array.isArray(nodesList))
               nodesList.forEach((n) => {
                 n.selected = false;
               });
-            }
-            try {
-              let found = false;
-              let curr = element;
-              while (curr) {
-                const sym = Object.getOwnPropertySymbols(curr).find((s) => s.toString().includes("local_scopes"));
-                if (sym && Array.isArray(curr[sym])) {
-                  for (const scope of curr[sym]) {
-                    if (scope && Array.isArray(scope.edges)) {
-                      scope.edges.forEach((item) => {
-                        item.selected = item.id === edge.id;
-                      });
-                      scope.edges = [...scope.edges];
-                      if ("activeEdge" in scope) {
-                        const matched = scope.edges.find((e) => e.id === edge.id) || edge;
-                        scope.activeEdge = {
-                          ...matched,
-                          labelX: edge.labelX ?? matched.labelX,
-                          labelY: edge.labelY ?? matched.labelY,
-                          sourceX: edge.sourceX ?? matched.sourceX,
-                          sourceY: edge.sourceY ?? matched.sourceY,
-                          targetX: edge.targetX ?? matched.targetX,
-                          targetY: edge.targetY ?? matched.targetY,
-                          sourceSide: edge.sourceSide ?? matched.sourceSide,
-                          targetSide: edge.targetSide ?? matched.targetSide,
-                          selected: true
-                        };
-                      }
-                      if (Array.isArray(scope.nodes)) {
-                        scope.nodes.forEach((n) => {
-                          n.selected = false;
-                        });
-                      }
-                      found = true;
-                      break;
-                    }
-                  }
-                }
-                if (found)
-                  break;
-                curr = curr.parentElement;
-              }
-            } catch {
-            }
             const edgePayload = {
               ...edge,
               labelX: edge.labelX ?? 0,
@@ -5795,16 +5460,12 @@ ${scripts}
               sourceY: edge.sourceY ?? 0,
               targetX: edge.targetX ?? 0,
               targetY: edge.targetY ?? 0,
-              sourceSide: edge.sourceSide,
-              targetSide: edge.targetSide,
               selected: true
             };
             try {
               const targetEl = element.closest("[data-signal]") || currentFlow || element;
               runtime.evaluate(targetEl, `
-              if (typeof activeEdge !== 'undefined') {
-                activeEdge = activeEdgePayload;
-              }
+              if (typeof activeEdge !== 'undefined') activeEdge = activeEdgePayload;
               if (typeof edges !== 'undefined' && Array.isArray(edges)) {
                 edges.forEach(e => { e.selected = (e.id === activeEdgePayload.id); });
                 edges = [...edges];
@@ -5813,15 +5474,12 @@ ${scripts}
             } catch {
             }
           };
-          if (!hitPathEl.__flowEdgeClickBound) {
-            hitPathEl.__flowEdgeClickBound = true;
-            hitPathEl.addEventListener("click", handleEdgeClick);
-            hitPathEl.addEventListener("pointerdown", (e) => e.stopPropagation());
-          }
-          if (!pathEl.__flowEdgeClickBound) {
-            pathEl.__flowEdgeClickBound = true;
-            pathEl.addEventListener("click", handleEdgeClick);
-            pathEl.addEventListener("pointerdown", (e) => e.stopPropagation());
+          for (const el of [hitPathEl, pathEl]) {
+            if (!el.__flowEdgeClickBound) {
+              el.__flowEdgeClickBound = true;
+              el.addEventListener("click", handleEdgeClick);
+              el.addEventListener("pointerdown", (e) => e.stopPropagation());
+            }
           }
           const d = edgeRes?.d || (typeof edgeRes === "string" ? edgeRes : "");
           if (d && hitPathEl.getAttribute("d") !== d) {
@@ -5841,32 +5499,18 @@ ${scripts}
           if (edge.label && edgeRes?.labelX !== void 0) {
             let labelG = existingLabels.get(key);
             if (!labelG) {
-              labelG = document.createElementNS(SVG_NS, "g");
-              labelG.setAttribute("class", "flow-edge-label-group");
-              labelG.setAttribute("data-edge-label-key", key);
-              labelG.setAttribute("data-flow-nodrag", "");
-              const labelBg = document.createElementNS(SVG_NS, "rect");
-              labelBg.setAttribute("class", "flow-edge-label-bg");
-              labelBg.setAttribute("x", "-32");
-              labelBg.setAttribute("y", "-10");
-              labelBg.setAttribute("width", "64");
-              labelBg.setAttribute("height", "20");
-              const labelText = document.createElementNS(SVG_NS, "text");
-              labelText.setAttribute("class", "flow-edge-label-text");
+              labelG = createSvgEl("g", { class: "flow-edge-label-group", "data-edge-label-key": key, "data-flow-nodrag": "" });
+              const labelBg = createSvgEl("rect", { class: "flow-edge-label-bg", x: "-32", y: "-10", width: "64", height: "20" });
+              const labelText = createSvgEl("text", { class: "flow-edge-label-text" });
               labelText.textContent = String(edge.label);
-              labelG.appendChild(labelBg);
-              labelG.appendChild(labelText);
+              labelG.append(labelBg, labelText);
               element.appendChild(labelG);
             } else {
               const textEl = labelG.querySelector("text");
               if (textEl && textEl.textContent !== edge.label)
                 textEl.textContent = edge.label;
             }
-            if (isSelected && !labelG.classList.contains("selected")) {
-              labelG.classList.add("selected");
-            } else if (!isSelected && labelG.classList.contains("selected")) {
-              labelG.classList.remove("selected");
-            }
+            labelG.classList.toggle("selected", isSelected);
             if (!labelG.__flowLabelClickBound) {
               labelG.__flowLabelClickBound = true;
               labelG.addEventListener("click", handleEdgeClick);
@@ -6107,9 +5751,7 @@ ${scripts}
           const nh = n.h || n.height || 90;
           let rect = existingNodeRects.get(id);
           if (!rect) {
-            rect = document.createElementNS(SVG_NS, "rect");
-            rect.setAttribute("class", "flow-minimap-node");
-            rect.setAttribute("data-node-id", id);
+            rect = createSvgEl("rect", { class: "flow-minimap-node", "data-node-id": id });
             svg.insertBefore(rect, lens || null);
           }
           rect.setAttribute("x", String(nx));
@@ -6122,8 +5764,7 @@ ${scripts}
             r.remove();
         });
         if (!lens) {
-          lens = document.createElementNS(SVG_NS, "rect");
-          lens.setAttribute("class", "flow-minimap-lens");
+          lens = createSvgEl("rect", { class: "flow-minimap-lens" });
           svg.appendChild(lens);
         }
         lens.setAttribute("x", String(viewBB.x));
@@ -6153,24 +5794,6 @@ ${scripts}
       if (side) {
         element.setAttribute("data-flow-handle-side", side);
       }
-    }
-  };
-  var flowNoDragAttribute = {
-    name: "flowNoDrag",
-    attribute: "flow-nodrag",
-    handle: () => {
-    }
-  };
-  var flowGridAttribute = {
-    name: "flowGrid",
-    attribute: "flow-grid",
-    handle: () => {
-    }
-  };
-  var flowSnapAttribute = {
-    name: "flowSnap",
-    attribute: "flow-snap",
-    handle: () => {
     }
   };
   var flowNodeToolbarAttribute = {
@@ -6238,12 +5861,13 @@ ${scripts}
           if (!edge)
             return false;
           staticPt = terminal === "target" ? { x: edge.sourceX || 0, y: edge.sourceY || 0 } : { x: edge.targetX || 0, y: edge.targetY || 0 };
-          preview = document.createElementNS(SVG_NS, "path");
-          preview.setAttribute("class", "flow-edge flow-edge-preview selected");
-          preview.setAttribute("fill", "none");
-          preview.setAttribute("stroke", "currentColor");
-          preview.setAttribute("stroke-width", "2.5");
-          preview.setAttribute("stroke-dasharray", "4 4");
+          preview = createSvgEl("path", {
+            class: "flow-edge flow-edge-preview selected",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "2.5",
+            "stroke-dasharray": "4 4"
+          });
           preview.style.pointerEvents = "none";
           svg.appendChild(preview);
           return true;
@@ -6262,8 +5886,7 @@ ${scripts}
             preview = null;
           }
           const target = document.elementFromPoint(ev.clientX, ev.clientY);
-          const targetNode = target?.closest("[data-flow-node]");
-          const newId = targetNode?.id || targetNode?.getAttribute("data-bind-id")?.replace(/^['"]|['"]$/g, "").replace(/^node-/, "") || "";
+          const newId = getNodeId(target?.closest("[data-flow-node]"));
           if (newId) {
             try {
               const edge = runtime.evaluate(element, "activeEdge");
@@ -6376,12 +5999,6 @@ ${scripts}
           }
         }
       }
-      const disposeNodes = (nodes) => {
-        nodes.forEach((n) => {
-          teardownSubtree(n, true);
-          n.parentNode?.removeChild(n);
-        });
-      };
       const mountedMap = /* @__PURE__ */ new Map();
       const cleanup = runtime.bind(el, itemsExpr, (evaluated) => {
         const items = evaluated;
@@ -6769,12 +6386,6 @@ ${scripts}
       }
       let currentNodes = [];
       let isMounted = false;
-      const disposeNodes = (nodes) => {
-        nodes.forEach((n) => {
-          teardownSubtree(n, true);
-          n.parentNode?.removeChild(n);
-        });
-      };
       const mount = () => {
         const clone = blueprint.cloneNode(true);
         if (clone instanceof Element) {
@@ -6838,28 +6449,16 @@ ${scripts}
       return new TextDecoder().decode(result.data);
     return null;
   }
-  var assetCache = /* @__PURE__ */ new Map();
   function isVFSUri(str) {
     return /^(idb|fs|https?|wss?):\/\//.test(str);
   }
   async function resolveContent(uri) {
     if (isVFSUri(uri) && uri.startsWith("idb://")) {
-      const key = uri.replace(/^idb:\/\//, "");
-      return readFromIDB(key);
+      return readFromIDB(uri.replace(/^idb:\/\//, ""));
     }
     try {
-      const result = await cacheEngine.fetchWithCache(uri, {
-        storage: "local",
-        responseType: "text",
-        onUpdate: (fresh) => {
-          if (typeof fresh === "string") {
-            assetCache.set(uri, fresh);
-          }
-        }
-      });
-      const text = typeof result === "string" ? result : String(result);
-      assetCache.set(uri, text);
-      return text;
+      const result = await cacheEngine.fetchWithCache(uri, { storage: "local", responseType: "text" });
+      return typeof result === "string" ? result : String(result);
     } catch {
       return null;
     }
@@ -6885,7 +6484,30 @@ ${scripts}
         el.setAttribute(key, String(value));
     });
   }
-  async function importLink(id, payload, cleanupFns5, runtime, el) {
+  function injectExternalTag(tag, urlAttr, url, attrs, el, label, timeoutMs = 0) {
+    return new Promise((resolve) => {
+      if (document.querySelector(`${tag}[${urlAttr}="${url}"]`)) {
+        resolve();
+        return;
+      }
+      const timer = timeoutMs ? setTimeout(resolve, timeoutMs) : 0;
+      const done = () => {
+        if (timer)
+          clearTimeout(timer);
+        resolve();
+      };
+      const node = document.createElement(tag);
+      applyAttributes(node, attrs);
+      node.onload = done;
+      node.onerror = () => {
+        reportError(new Error(`Nexus Import: Failed to load ${label}`), el);
+        done();
+      };
+      node[urlAttr] = url;
+      (document.head || document.documentElement).appendChild(node);
+    });
+  }
+  async function importLink(id, payload, cleanupFns4, runtime, el) {
     const items = Array.isArray(payload) ? payload : [payload];
     const tasks = items.map(async (item) => {
       let attrs;
@@ -6902,39 +6524,17 @@ ${scripts}
         const cssText = await resolveContent(href);
         if (cssText) {
           const cleanup = await stylesheet.adoptRawCSS(cssText, `import-${id}-${href}`);
-          cleanupFns5.push(cleanup);
+          cleanupFns4.push(cleanup);
           runtime.log(`Nexus Import [${id}]: CSS adopted (idb): ${href}`);
           return;
         }
       }
-      await new Promise((resolve) => {
-        const existing = document.querySelector(`link[href="${href}"]`);
-        if (existing) {
-          resolve();
-          return;
-        }
-        const timer = setTimeout(() => {
-          resolve();
-        }, 2500);
-        const link = document.createElement("link");
-        applyAttributes(link, attrs);
-        link.href = href;
-        link.onload = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        link.onerror = () => {
-          clearTimeout(timer);
-          reportError(new Error(`Nexus Import: Failed to load ${href}`), el);
-          resolve();
-        };
-        (document.head || document.documentElement).appendChild(link);
-        runtime.log(`Nexus Import [${id}]: Link tag injected: ${href}`);
-      });
+      await injectExternalTag("link", "href", href, attrs, el, href, 2500);
+      runtime.log(`Nexus Import [${id}]: Link tag injected: ${href}`);
     });
     await Promise.all(tasks);
   }
-  async function importAdopt(id, payload, cleanupFns5, runtime, _el) {
+  async function importAdopt(id, payload, cleanupFns4, runtime, _el) {
     const items = Array.isArray(payload) ? payload : [payload];
     const tasks = items.map(async (item) => {
       let href;
@@ -6949,12 +6549,12 @@ ${scripts}
       if (!cssText)
         return;
       const cleanup = await stylesheet.adoptRawCSS(cssText, `import-adopt-${id}-${href}`);
-      cleanupFns5.push(cleanup);
+      cleanupFns4.push(cleanup);
       runtime.log(`Nexus Import [${id}]: CSS adopted (constructable): ${href}`);
     });
     await Promise.all(tasks);
   }
-  async function importScript(id, payload, cleanupFns5, runtime, el) {
+  async function importScript(id, payload, cleanupFns4, runtime, el) {
     const items = Array.isArray(payload) ? payload : [payload];
     const tasks = items.map(async (item) => {
       let attrs = typeof item === "string" ? { src: item } : item;
@@ -6973,7 +6573,7 @@ ${scripts}
           const blob = new Blob([content], { type: attrs.type || "text/javascript" });
           const url = URL.createObjectURL(blob);
           finalSrc = url;
-          cleanupFns5.push(() => URL.revokeObjectURL(url));
+          cleanupFns4.push(() => URL.revokeObjectURL(url));
         }
       }
       if (src.includes("tailwindcss/browser") && !document.querySelector("style[data-nexus-tailwind-bridge]")) {
@@ -6985,79 +6585,49 @@ ${scripts}
           bridgeStyle.setAttribute("data-nexus-tailwind-bridge", "");
           bridgeStyle.textContent = bridge;
           document.head.appendChild(bridgeStyle);
-          cleanupFns5.push(() => bridgeStyle.remove());
+          cleanupFns4.push(() => bridgeStyle.remove());
           runtime.log(`Nexus Import [${id}]: Tailwind theme bridge injected (${tokens.size} color tokens discovered)`);
         }
       }
-      await new Promise((resolve) => {
-        const existing = document.querySelector(`script[src="${finalSrc}"]`);
-        if (existing) {
-          resolve();
-          return;
-        }
-        const script = document.createElement("script");
-        applyAttributes(script, attrs);
-        script.onload = () => resolve();
-        script.onerror = () => {
-          reportError(new Error(`Nexus Import: Failed to load script ${src}`), el);
-          resolve();
-        };
-        script.src = finalSrc;
-        (document.head || document.documentElement).appendChild(script);
-        runtime.log(`Nexus Import [${id}]: Script injected: ${src}`);
-      });
+      await injectExternalTag("script", "src", finalSrc, attrs, el, `script ${src}`);
+      runtime.log(`Nexus Import [${id}]: Script injected: ${src}`);
     });
     await Promise.all(tasks);
   }
-  async function importESModule(id, payload, cleanupFns5, runtime, el) {
+  async function importESModule(id, payload, cleanupFns4, runtime, el) {
     const globalWin = globalThis;
     const targetObj = {};
+    const safeImport = async (url) => {
+      try {
+        return await import(
+          /* @vite-ignore */
+          url
+        );
+      } catch (err) {
+        reportError(new Error(`Nexus Import [${id}]: Failed to import module ${url}: ${err}`), el);
+        return null;
+      }
+    };
     try {
       if (Array.isArray(payload)) {
-        const modules = await Promise.all(
-          payload.map(async (url) => {
-            try {
-              return await import(
-                /* @vite-ignore */
-                url
-              );
-            } catch (err) {
-              reportError(new Error(`Nexus Import [${id}]: Failed to import module ${url}: ${err}`), el);
-              return {};
-            }
-          })
-        );
-        modules.forEach((mod) => {
-          Object.assign(targetObj, mod);
+        const mods = await Promise.all(payload.map(safeImport));
+        mods.forEach((m) => {
+          if (m)
+            Object.assign(targetObj, m);
         });
       } else if (typeof payload === "object" && payload !== null) {
-        const entries = Object.entries(payload);
-        await Promise.all(
-          entries.map(async ([key, url]) => {
-            try {
-              const mod = await import(
-                /* @vite-ignore */
-                url
-              );
-              targetObj[key] = mod[key] !== void 0 ? mod[key] : mod.default || mod;
-            } catch (err) {
-              reportError(new Error(`Nexus Import [${id}]: Failed to import module ${url}: ${err}`), el);
-            }
-          })
-        );
+        await Promise.all(Object.entries(payload).map(async ([key, url]) => {
+          const mod = await safeImport(url);
+          if (mod)
+            targetObj[key] = mod[key] !== void 0 ? mod[key] : mod.default || mod;
+        }));
       } else if (typeof payload === "string") {
-        try {
-          const mod = await import(
-            /* @vite-ignore */
-            payload
-          );
+        const mod = await safeImport(payload);
+        if (mod)
           Object.assign(targetObj, mod);
-        } catch (err) {
-          reportError(new Error(`Nexus Import [${id}]: Failed to import module ${payload}: ${err}`), el);
-        }
       }
       globalWin[id] = Object.assign(globalWin[id] || {}, targetObj);
-      cleanupFns5.push(() => {
+      cleanupFns4.push(() => {
       });
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent(`nexus:${id.toLowerCase()}-ready`, { detail: globalWin[id] }));
@@ -7070,7 +6640,7 @@ ${scripts}
       reportError(new Error(`Nexus Import [${id}]: Module import error: ${err}`), el);
     }
   }
-  async function importStyle(id, payload, cleanupFns5, runtime, el) {
+  async function importStyle(id, payload, cleanupFns4, runtime, el) {
     const items = Array.isArray(payload) ? payload : [payload];
     const tasks = items.map(async (item) => {
       const attrs = typeof item === "string" ? { content: item } : item;
@@ -7078,19 +6648,19 @@ ${scripts}
       if (!content && !attrs.href)
         return;
       if (attrs.href) {
-        await importLink(id, attrs, cleanupFns5, runtime, el);
+        await importLink(id, attrs, cleanupFns4, runtime, el);
         return;
       }
       const cssText = isVFSUri(content) ? await resolveContent(content) : content;
       if (!cssText)
         return;
       const cleanup = await stylesheet.adoptCSS(cssText, `import-style-${id}`);
-      cleanupFns5.push(cleanup);
+      cleanupFns4.push(cleanup);
       runtime.log(`Nexus Import [${id}]: Style adopted (ZCZS)`);
     });
     await Promise.all(tasks);
   }
-  async function importPattern(id, uri, el, item, cleanupFns5, runtime) {
+  async function importPattern(id, uri, el, item, cleanupFns4, runtime) {
     const content = await resolveContent(uri);
     if (!content)
       throw new Error(`Pattern not found: ${uri}`);
@@ -7117,10 +6687,10 @@ ${scripts}
         target.parentElement?.insertBefore(wrapper, target.nextSibling);
         break;
     }
-    cleanupFns5.push(() => wrapper.remove());
+    cleanupFns4.push(() => wrapper.remove());
     runtime.log(`Nexus Import [${id}]: Pattern loaded from ${uri}`);
   }
-  async function importComponent(id, uri, cleanupFns5, runtime) {
+  async function importComponent(id, uri, cleanupFns4, runtime) {
     const content = await resolveContent(uri);
     if (!content)
       throw new Error(`Component template not found: ${uri}`);
@@ -7134,7 +6704,7 @@ ${scripts}
         templateEl.id = `component-${name}`;
         templateEl.innerHTML = template.innerHTML;
         document.body.appendChild(templateEl);
-        cleanupFns5.push(() => templateEl.remove());
+        cleanupFns4.push(() => templateEl.remove());
         runtime.log(`Nexus Import [${id}]: Component "${name}" registered from ${uri}`);
       });
     } else {
@@ -7142,7 +6712,7 @@ ${scripts}
       templateEl.id = `component-${id}`;
       templateEl.innerHTML = content;
       document.body.appendChild(templateEl);
-      cleanupFns5.push(() => templateEl.remove());
+      cleanupFns4.push(() => templateEl.remove());
       runtime.log(`Nexus Import [${id}]: Component registered from ${uri}`);
     }
   }
@@ -7164,14 +6734,17 @@ ${scripts}
         }
         return v;
       };
+      const releaseGate = () => {
+        el.classList.remove("nexus-loading");
+        el.classList.add("nexus-ready");
+        el.removeAttribute("data-nexus-loading");
+        el.setAttribute("data-nexus-ready", "");
+      };
       const stopEffect = runtime.effect(() => {
         const attrExpr = el.getAttribute("data-import") || expression;
         const config = runtime.evaluate(el, attrExpr);
         if (hasLastConfig && deepEqual(config, lastConfig)) {
-          el.classList.remove("nexus-loading");
-          el.classList.add("nexus-ready");
-          el.removeAttribute("data-nexus-loading");
-          el.setAttribute("data-nexus-ready", "");
+          releaseGate();
           return;
         }
         hasLastConfig = true;
@@ -7181,10 +6754,7 @@ ${scripts}
           activeCleanup = null;
         }
         const finalize = () => {
-          el.classList.remove("nexus-loading");
-          el.classList.add("nexus-ready");
-          el.removeAttribute("data-nexus-loading");
-          el.setAttribute("data-nexus-ready", "");
+          releaseGate();
           runtime.log(`Nexus Import: Assets synchronized.`);
           markExternalStylesSettled();
         };
@@ -7564,6 +7134,8 @@ ${match}</ul>
     "touchstart",
     "touchend"
   ]);
+  var TARGET_MODIFIERS = /* @__PURE__ */ new Set(["window", "document", "outside"]);
+  var OPTION_MODIFIERS = /* @__PURE__ */ new Set(["passive", "capture"]);
   var onModule = {
     name: "on",
     attribute: "on",
@@ -7588,9 +7160,7 @@ ${match}</ul>
           return runtime.evaluate(el, value, extras);
         };
         let target = el;
-        let options = {};
-        const targetModifiers = /* @__PURE__ */ new Set(["window", "document", "outside"]);
-        const optionModifiers = /* @__PURE__ */ new Set(["passive", "capture"]);
+        const options = {};
         modifiers.forEach((mod) => {
           const dotIdx = mod.indexOf(".");
           const dashIdx = mod.indexOf("-");
@@ -7603,7 +7173,7 @@ ${match}</ul>
             modName = mod.slice(0, dashIdx);
             fullArg = mod.slice(dashIdx + 1);
           }
-          if (targetModifiers.has(modName)) {
+          if (TARGET_MODIFIERS.has(modName)) {
             if (modName === "window")
               target = window;
             if (modName === "document" || modName === "outside")
@@ -7611,7 +7181,7 @@ ${match}</ul>
             if (modName !== "outside")
               return;
           }
-          if (optionModifiers.has(modName)) {
+          if (OPTION_MODIFIERS.has(modName)) {
             if (modName === "passive")
               options.passive = true;
             if (modName === "capture")
@@ -7706,13 +7276,13 @@ ${match}</ul>
         }
       });
       runtime.setGlobalSignal("$pwa", pwaState);
-      const cleanupFns5 = [];
+      const cleanupFns4 = [];
       const updateOnlineStatus = () => {
         pwaState.isOnline = navigator.onLine;
       };
       globalThis.addEventListener("online", updateOnlineStatus);
       globalThis.addEventListener("offline", updateOnlineStatus);
-      cleanupFns5.push(
+      cleanupFns4.push(
         () => globalThis.removeEventListener("online", updateOnlineStatus),
         () => globalThis.removeEventListener("offline", updateOnlineStatus)
       );
@@ -7743,48 +7313,36 @@ ${match}</ul>
           }
         };
         navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
-        cleanupFns5.push(() => navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange));
+        cleanupFns4.push(() => navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange));
       }
-      if (config.themeColor) {
-        let meta = document.querySelector('meta[name="theme-color"]');
-        if (!meta) {
-          meta = document.createElement("meta");
-          meta.setAttribute("name", "theme-color");
-          document.head.appendChild(meta);
+      const ensureHeadTag = (tag, key, keyVal, valAttr, val) => {
+        let node = document.querySelector(`${tag}[${key}="${keyVal}"]`);
+        if (!node) {
+          node = document.createElement(tag);
+          node.setAttribute(key, keyVal);
+          document.head.appendChild(node);
         }
-        meta.setAttribute("content", config.themeColor);
-      }
-      if (config.manifest) {
-        let manifestLink = document.querySelector('link[rel="manifest"]');
-        if (!manifestLink) {
-          manifestLink = document.createElement("link");
-          manifestLink.setAttribute("rel", "manifest");
-          document.head.appendChild(manifestLink);
-        }
-        manifestLink.setAttribute("href", config.manifest);
-      }
-      if (config.icon) {
-        let appleIcon = document.querySelector('link[rel="apple-touch-icon"]');
-        if (!appleIcon) {
-          appleIcon = document.createElement("link");
-          appleIcon.setAttribute("rel", "apple-touch-icon");
-          document.head.appendChild(appleIcon);
-        }
-        appleIcon.setAttribute("href", config.icon);
-      }
+        node.setAttribute(valAttr, val);
+      };
+      if (config.themeColor)
+        ensureHeadTag("meta", "name", "theme-color", "content", config.themeColor);
+      if (config.manifest)
+        ensureHeadTag("link", "rel", "manifest", "href", config.manifest);
+      if (config.icon)
+        ensureHeadTag("link", "rel", "apple-touch-icon", "href", config.icon);
       const onBeforeInstall = (e) => {
         e.preventDefault();
         pwaState.deferredPrompt = e;
       };
       globalThis.addEventListener("beforeinstallprompt", onBeforeInstall);
-      cleanupFns5.push(() => globalThis.removeEventListener("beforeinstallprompt", onBeforeInstall));
+      cleanupFns4.push(() => globalThis.removeEventListener("beforeinstallprompt", onBeforeInstall));
       const onAppInstalled = () => {
         pwaState.isInstalled = true;
         pwaState.deferredPrompt = null;
       };
       globalThis.addEventListener("appinstalled", onAppInstalled);
-      cleanupFns5.push(() => globalThis.removeEventListener("appinstalled", onAppInstalled));
-      return () => cleanupFns5.forEach((fn) => fn());
+      cleanupFns4.push(() => globalThis.removeEventListener("appinstalled", onAppInstalled));
+      return () => cleanupFns4.forEach((fn) => fn());
     }
   };
   var pwa_default = pwaModule;
@@ -8078,15 +7636,6 @@ ${match}</ul>
           if (path.startsWith("/"))
             return basePath + path.substring(1);
           return basePath + path;
-        };
-        const normalizeHref = (href) => {
-          let resolved;
-          try {
-            resolved = new URL(href, appBase);
-          } catch {
-            return href;
-          }
-          return resolved.pathname + resolved.search + resolved.hash;
         };
         const globToRegex = (glob) => {
           let pattern = glob.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/?/g, "::globstar::").replace(/\*/g, "[^/]*").replace(/::globstar::/g, ".*");
@@ -8562,31 +8111,25 @@ ${match}</ul>
           createPageTab(source, route) {
             if (!source && !route)
               return;
-            state.tabSeq++;
-            const id = "tab-" + state.tabSeq;
             const rawSource = (source || "").trim();
             const rawRoute = (route !== void 0 ? route : "").trim();
             const candidatePath = rawRoute || (!rawSource.endsWith(".html") && !rawSource.endsWith(".md") && !rawSource.startsWith("_components/") ? rawSource : "");
             const matched = candidatePath ? routeList.find((r) => r.path === candidatePath || r.path === stripBase(candidatePath)) || null : rawSource ? routeList.find((r) => r.path === rawSource || r.component === rawSource || r.path === stripBase(rawSource)) || null : null;
-            let resolvedSource = rawSource;
-            let resolvedRoute = rawRoute;
-            let resolvedMeta = {};
+            let resolvedSource = rawSource, resolvedRoute = rawRoute, resolvedMeta = {};
             if (matched) {
               resolvedSource = matched.component || resolvedSource || resolveStaticComponent(matched.path);
               resolvedRoute = matched.path;
               resolvedMeta = matched.meta || {};
             } else if (rawSource.startsWith("_components/")) {
-              resolvedSource = rawSource;
-              resolvedRoute = rawRoute || "";
               resolvedMeta = rawRoute ? routeList.find((r) => r.path === rawRoute)?.meta || {} : { title: "New Tab" };
             } else {
               resolvedSource = rawSource || state.config.newPageTab || "_components/tab-new.html";
               resolvedRoute = rawRoute || (resolvedSource.startsWith("_components/") ? "" : resolvedSource);
             }
+            const id = "tab-" + ++state.tabSeq;
             state.tabPaths[id] = resolvedSource.startsWith("_components/") ? "custom-component" : resolvedRoute || resolvedSource;
-            if (resolvedMeta.title || resolvedMeta.icon) {
+            if (resolvedMeta.title || resolvedMeta.icon)
               state.tabMeta[id] = { title: resolvedMeta.title, icon: resolvedMeta.icon };
-            }
             state.pageTabs = [...state.pageTabs, { id, source: resolvedSource, route: resolvedRoute, meta: resolvedMeta, isLoading: true }];
             state.activePageTabId = id;
             state.setActiveTab(id);
@@ -8611,10 +8154,8 @@ ${match}</ul>
             const srcTab = state.pageTabs.find((t) => t.id === id);
             if (!srcTab)
               return;
-            state.tabSeq++;
-            const newId = "tab-" + state.tabSeq;
-            const source = srcTab.source;
-            const route = srcTab.route || "";
+            const newId = "tab-" + ++state.tabSeq;
+            const { source, route = "" } = srcTab;
             state.tabPaths[newId] = source.startsWith("_components/") ? "custom-component" : state.tabPaths[id] || route;
             state.pageTabs = [...state.pageTabs, { id: newId, source, route, meta: { ...srcTab.meta || {} }, isLoading: true }];
             state.activePageTabId = newId;
@@ -8644,21 +8185,9 @@ ${match}</ul>
             const isShadow = matched?.internal || shadowMatch(cleanPathname);
             if (tabId) {
               state.tabPaths[tabId] = cleanPathname;
-              if (opts?.title !== void 0 || opts?.icon !== void 0) {
-                state.tabMeta[tabId] = {
-                  ...state.tabMeta[tabId] || {},
-                  ...opts?.title !== void 0 ? { title: opts.title } : {},
-                  ...opts?.icon !== void 0 ? { icon: opts.icon } : {}
-                };
-              }
-            }
-            const _activeId = tabId || state.activePageTabId || getActiveTabId();
-            if (_activeId) {
-              state.tabPaths[_activeId] = cleanPathname;
               const resolvedSource = matched?.component || resolveStaticComponent(cleanPathname);
-              const routeMeta = matched?.meta;
-              syncTabState(_activeId, resolvedSource, cleanPathname, {
-                ...routeMeta || {},
+              syncTabState(tabId, resolvedSource, cleanPathname, {
+                ...matched?.meta || {},
                 ...opts?.title !== void 0 ? { title: opts.title } : {},
                 ...opts?.icon !== void 0 ? { icon: opts.icon } : {}
               });
@@ -8810,7 +8339,6 @@ ${match}</ul>
               state.route = null;
               state.layout = null;
               publishOutlet(null);
-              const _ct = globals.tabs?.find((t) => t.id === id);
               const url = globalThis.location.pathname + globalThis.location.search + globalThis.location.hash;
               suppressNavIntercept = true;
               globalThis.history.replaceState({ tabId: id, scrollY: globalThis.scrollY }, "", url);
@@ -8957,20 +8485,12 @@ ${match}</ul>
             if (!r.element || r.element === document.documentElement || r.element === document.body) {
               return;
             }
-            const showable = r === matched && !r.component;
-            if (showable) {
-              if (!shownDisplay.has(r.element)) {
-                const inline = r.element.style.display;
-                shownDisplay.set(r.element, inline === "none" ? "" : inline);
-              }
-              runtime.reconcileStyle(r.element, { display: shownDisplay.get(r.element) || "" });
-            } else {
-              if (!shownDisplay.has(r.element)) {
-                const inline = r.element.style.display;
-                shownDisplay.set(r.element, inline === "none" ? "" : inline);
-              }
-              runtime.reconcileStyle(r.element, { display: "none" });
+            if (!shownDisplay.has(r.element)) {
+              const inline = r.element.style.display;
+              shownDisplay.set(r.element, inline === "none" ? "" : inline);
             }
+            const showable = r === matched && !r.component;
+            runtime.reconcileStyle(r.element, { display: showable ? shownDisplay.get(r.element) || "" : "none" });
           });
         };
         const restoreScroll = (hash) => {
@@ -9072,56 +8592,25 @@ ${match}</ul>
             state.errorCode = null;
           }
           state.loading = true;
-          if (fromRoute?.beforeLeave) {
-            const r = await runHook(fromRoute.beforeLeave, toInfo, fromInfo);
-            if (token !== navToken) {
+          const runGuard = async (hook) => {
+            if (!hook)
+              return true;
+            const r = await runHook(hook, toInfo, fromInfo);
+            if (token !== navToken || r.abort) {
               state.loading = false;
-              return;
-            }
-            if (r.abort) {
-              state.loading = false;
-              return;
+              return false;
             }
             if (r.redirect) {
               state.loading = false;
               state.navigate(r.redirect, { replace: true });
-              return;
+              return false;
             }
-          }
-          if (matched) {
-            if (matched.beforeEnter) {
-              const r = await runHook(matched.beforeEnter, toInfo, fromInfo);
-              if (token !== navToken) {
-                state.loading = false;
-                return;
-              }
-              if (r.abort) {
-                state.loading = false;
-                return;
-              }
-              if (r.redirect) {
-                state.loading = false;
-                state.navigate(r.redirect, { replace: true });
-                return;
-              }
-            }
-            if (matched.handler) {
-              const h = await runHook(matched.handler, toInfo, fromInfo);
-              if (token !== navToken) {
-                state.loading = false;
-                return;
-              }
-              if (h.abort) {
-                state.loading = false;
-                return;
-              }
-              if (h.redirect) {
-                state.loading = false;
-                state.navigate(h.redirect, { replace: true });
-                return;
-              }
-            }
-          }
+            return true;
+          };
+          if (!await runGuard(fromRoute?.beforeLeave))
+            return;
+          if (matched && (!await runGuard(matched.beforeEnter) || !await runGuard(matched.handler)))
+            return;
           if (token !== navToken) {
             state.loading = false;
             return;
@@ -9185,23 +8674,23 @@ ${match}</ul>
             }
           }
         };
+        const syncTabFromHistoryState = (st) => {
+          const tab = st && (typeof st.pageTabId === "string" ? st.pageTabId : typeof st.tabId === "string" ? st.tabId : null);
+          if (tab && tab !== state.activePageTabId)
+            state.switchPageTab(tab);
+          if (tab && st && (st.title !== void 0 || st.icon !== void 0)) {
+            syncTabState(tab, null, null, { title: st.title, icon: st.icon });
+          }
+        };
         const onNavigate = (e) => {
           if (suppressNavIntercept)
             return;
-          if (!e.canIntercept || e.hashChange || e.downloadRequest !== null) {
+          if (!e.canIntercept || e.hashChange || e.downloadRequest !== null)
             return;
-          }
           const url = new URL(e.destination.url);
           if (url.origin !== globalThis.location.origin)
             return;
-          const destState = e.destination?.state;
-          const destTab = destState && (typeof destState.pageTabId === "string" ? destState.pageTabId : typeof destState.tabId === "string" ? destState.tabId : null);
-          if (destTab && destTab !== state.activePageTabId) {
-            state.switchPageTab(destTab);
-          }
-          if (destTab && destState && (destState.title !== void 0 || destState.icon !== void 0)) {
-            syncTabState(destTab, null, null, { title: destState.title, icon: destState.icon });
-          }
+          syncTabFromHistoryState(e.destination?.state);
           e.intercept({
             async handler() {
               await updateRoute(url.href);
@@ -9213,13 +8702,7 @@ ${match}</ul>
         }
         const onPopState = (event) => {
           const st = event?.detail && event.detail.state !== void 0 ? event.detail.state : event && event.state;
-          const tab = st && (typeof st.pageTabId === "string" ? st.pageTabId : typeof st.tabId === "string" ? st.tabId : null);
-          if (tab && tab !== state.activePageTabId) {
-            state.switchPageTab(tab);
-          }
-          if (tab && st && (st.title !== void 0 || st.icon !== void 0)) {
-            syncTabState(tab, null, null, { title: st.title, icon: st.icon });
-          }
+          syncTabFromHistoryState(st);
           updateRoute(globalThis.location.href);
         };
         const popStateEvent = `${CUSTOM_EVENT_PREFIX}popstate`;
@@ -9318,9 +8801,9 @@ ${match}</ul>
     }
     ensureAdoptedStylesheet(css, scrollbarSheetRef, root);
   }
-  var overlayInstances = /* @__PURE__ */ new WeakMap();
   var activeInstances = /* @__PURE__ */ new Set();
   var elementTimers = /* @__PURE__ */ new WeakMap();
+  var getInst = (el) => el.__scrollbarInstance;
   var OverlayScrollbarInstance = class {
     el;
     host;
@@ -9399,56 +8882,49 @@ ${match}</ul>
       }
       const s = window.getComputedStyle(this.el);
       const isRTL = s.direction === "rtl";
-      const isScrollableY = s.overflowY === "auto" || s.overflowY === "scroll";
-      const canScrollY = isScrollableY && scrollHeight - clientHeight > 1 && clientHeight > 0;
-      if (canScrollY && this.trackV && this.thumbV) {
-        if (this.trackV.style.display !== "block")
-          this.trackV.style.display = "block";
-        if (this.host !== this.el) {
-          this.trackV.style.top = `${this.el.offsetTop}px`;
-          this.trackV.style.height = `${this.el.clientHeight}px`;
-          this.trackV.style.bottom = "auto";
-          if (isRTL) {
-            this.trackV.style.left = `${this.el.offsetLeft}px`;
-            this.trackV.style.right = "auto";
-          } else {
-            const offsetRight = this.host.clientWidth - (this.el.offsetLeft + this.el.clientWidth);
-            this.trackV.style.right = `${Math.max(0, offsetRight)}px`;
-            this.trackV.style.left = "auto";
+      const updateAxis = (isV, track2, thumb) => {
+        const ov = isV ? s.overflowY : s.overflowX;
+        const client = isV ? clientHeight : clientWidth;
+        const scroll = isV ? scrollHeight : scrollWidth;
+        if ((ov === "auto" || ov === "scroll") && scroll - client > 1 && client > 0 && track2 && thumb) {
+          if (track2.style.display !== "block")
+            track2.style.display = "block";
+          if (this.host !== this.el) {
+            if (isV) {
+              track2.style.top = `${this.el.offsetTop}px`;
+              track2.style.height = `${this.el.clientHeight}px`;
+              track2.style.bottom = "auto";
+              if (isRTL) {
+                track2.style.left = `${this.el.offsetLeft}px`;
+                track2.style.right = "auto";
+              } else {
+                track2.style.right = `${Math.max(0, this.host.clientWidth - (this.el.offsetLeft + this.el.clientWidth))}px`;
+                track2.style.left = "auto";
+              }
+            } else {
+              track2.style.left = `${this.el.offsetLeft}px`;
+              track2.style.width = `${this.el.clientWidth}px`;
+              track2.style.right = "auto";
+              track2.style.bottom = `${Math.max(0, this.host.clientHeight - (this.el.offsetTop + this.el.clientHeight))}px`;
+              track2.style.top = "auto";
+            }
           }
+          const thumbSize = Math.max(24, client / scroll * client);
+          const maxScroll = scroll - client;
+          const pos = maxScroll > 0 ? (isV ? scrollTop : Math.abs(scrollLeft)) / maxScroll * (client - thumbSize) : 0;
+          if (isV) {
+            thumb.style.height = `${thumbSize}px`;
+            thumb.style.transform = `translateY(${pos}px)`;
+          } else {
+            thumb.style.width = `${thumbSize}px`;
+            thumb.style.transform = `translateX(${isRTL ? -pos : pos}px)`;
+          }
+        } else if (track2 && track2.style.display !== "none") {
+          track2.style.display = "none";
         }
-        const thumbHeight = Math.max(24, clientHeight / scrollHeight * clientHeight);
-        const maxScroll = scrollHeight - clientHeight;
-        const maxThumb = clientHeight - thumbHeight;
-        const thumbTop = maxScroll > 0 ? scrollTop / maxScroll * maxThumb : 0;
-        this.thumbV.style.height = `${thumbHeight}px`;
-        this.thumbV.style.transform = `translateY(${thumbTop}px)`;
-      } else if (this.trackV && this.trackV.style.display !== "none") {
-        this.trackV.style.display = "none";
-      }
-      const isScrollableX = s.overflowX === "auto" || s.overflowX === "scroll";
-      const canScrollX = isScrollableX && scrollWidth - clientWidth > 1 && clientWidth > 0;
-      if (canScrollX && this.trackH && this.thumbH) {
-        if (this.trackH.style.display !== "block")
-          this.trackH.style.display = "block";
-        if (this.host !== this.el) {
-          this.trackH.style.left = `${this.el.offsetLeft}px`;
-          this.trackH.style.width = `${this.el.clientWidth}px`;
-          this.trackH.style.right = "auto";
-          const offsetBottom = this.host.clientHeight - (this.el.offsetTop + this.el.clientHeight);
-          this.trackH.style.bottom = `${Math.max(0, offsetBottom)}px`;
-          this.trackH.style.top = "auto";
-        }
-        const thumbWidth = Math.max(24, clientWidth / scrollWidth * clientWidth);
-        const maxScroll = scrollWidth - clientWidth;
-        const maxThumb = clientWidth - thumbWidth;
-        const thumbLeft = maxScroll > 0 ? Math.abs(scrollLeft) / maxScroll * maxThumb : 0;
-        const thumbX = isRTL ? -thumbLeft : thumbLeft;
-        this.thumbH.style.width = `${thumbWidth}px`;
-        this.thumbH.style.transform = `translateX(${thumbX}px)`;
-      } else if (this.trackH && this.trackH.style.display !== "none") {
-        this.trackH.style.display = "none";
-      }
+      };
+      updateAxis(true, this.trackV, this.thumbV);
+      updateAxis(false, this.trackH, this.thumbH);
     }
     bindEvents() {
       this.scrollHandler = () => {
@@ -9536,17 +9012,11 @@ ${match}</ul>
       }
       this.el.classList.remove("scrollbar-overlay-active", "scrollbar-no-autohide");
       activeInstances.delete(this);
-      overlayInstances.delete(this.el);
       delete this.el.__scrollbarInstance;
     }
   };
   function ensureOverlayInstance(el) {
-    let inst = el.__scrollbarInstance || overlayInstances.get(el);
-    if (!inst) {
-      inst = new OverlayScrollbarInstance(el);
-      overlayInstances.set(el, inst);
-    }
-    return inst;
+    return getInst(el) || new OverlayScrollbarInstance(el);
   }
   function syncAllOverlayScrollbars() {
     activeInstances.forEach((inst) => inst.scheduleUpdate());
@@ -9587,21 +9057,13 @@ ${match}</ul>
     if (globalConfig.autohide === false || autohideMs <= 0)
       return;
     target.classList.add("is-scrolling");
-    if (target instanceof HTMLElement) {
-      const inst = overlayInstances.get(target);
-      if (inst)
-        inst.setScrolling(true);
-    }
+    getInst(target)?.setScrolling(true);
     const existingTimer = elementTimers.get(target);
     if (existingTimer !== void 0)
       clearTimeout(existingTimer);
     const timer = setTimeout(() => {
       target.classList.remove("is-scrolling");
-      if (target instanceof HTMLElement) {
-        const inst = overlayInstances.get(target);
-        if (inst)
-          inst.setScrolling(false);
-      }
+      getInst(target)?.setScrolling(false);
       elementTimers.delete(target);
     }, autohideMs);
     elementTimers.set(target, timer);
@@ -9619,7 +9081,7 @@ ${match}</ul>
       const el = candidates[i];
       if (!(el instanceof HTMLElement))
         continue;
-      if (el.__scrollbarInstance || overlayInstances.has(el))
+      if (getInst(el))
         continue;
       if (el.hidden || el.style.display === "none")
         continue;
@@ -9650,11 +9112,11 @@ ${match}</ul>
       let depth = 0;
       while (target && depth < 5 && target !== document.body && target !== document.documentElement) {
         if (isScrollContainer(target)) {
-          if (!overlayInstances.has(target)) {
+          const inst = getInst(target);
+          if (!inst)
             attachOverlayScrollbar(target, false);
-          } else {
-            overlayInstances.get(target)?.scheduleUpdate();
-          }
+          else
+            inst.scheduleUpdate();
           break;
         }
         target = target.parentElement;
@@ -9687,10 +9149,7 @@ ${match}</ul>
       const isIgnore = el.hasAttribute("data-scrollbar_ignore") || parsedAttr?.modifiers && parsedAttr.modifiers.includes("ignore");
       if (isIgnore) {
         el.setAttribute("data-scrollbar_ignore", "true");
-        const inst = overlayInstances.get(el);
-        if (inst) {
-          inst.destroy();
-        }
+        getInst(el)?.destroy();
         return;
       }
       ensureScrollbarStyles(el.getRootNode(), globalConfig);
@@ -9803,83 +9262,59 @@ ${match}</ul>
       const parsed = parsedAttr || runtime.parseAttribute("data-signal", runtime, el);
       const isSrcModule = parsed?.argument === "src" || parsed?.modifiers.includes("src");
       const isGlobal = parsed?.argument === "global" || parsed?.modifiers.includes("global") || el.hasAttribute("data-init") || el.hasAttribute("data-ux-init");
+      const mergeGlobal = (nextState, stateRef2) => {
+        const globals = runtime.globalSignals();
+        for (const key of Object.keys(nextState)) {
+          const v = nextState[key];
+          if (!(key in globals) || globals[key] === void 0 && v !== void 0)
+            globals[key] = v;
+        }
+        stateRef2.value = globals;
+      };
+      const scopeId = el.id || `el_${Math.random().toString(36).slice(2)}`;
+      const { ghostKeys, typeHints } = isSrcModule ? { ghostKeys: [], typeHints: void 0 } : parseGhostKeys(expression);
+      const initialGhostState = {};
+      ghostKeys.forEach((key) => {
+        initialGhostState[key] = void 0;
+      });
+      const stateRef = isGlobal ? runtime.ref(runtime.globalSignals()) : unifiedRef(initialGhostState, scopeId, typeHints);
+      const scopeProxy = createScopeProxy(
+        stateRef,
+        (key, val) => {
+          if (isGlobal)
+            runtime.globalSignals()[key] = val;
+        },
+        () => runtime.triggerRef(stateRef)
+      );
       if (isSrcModule) {
         const rawPath = expression.trim().replace(/^['"]|['"]$/g, "");
         if (!rawPath)
           return;
-        const scopeId2 = el.id || `el_${Math.random().toString(36).slice(2)}`;
-        const stateRef2 = isGlobal ? runtime.ref(runtime.globalSignals()) : unifiedRef({}, scopeId2);
-        const scopeProxy2 = createScopeProxy(
-          stateRef2,
-          (key, val) => {
-            if (isGlobal) {
-              runtime.globalSignals()[key] = val;
-            }
-          },
-          () => runtime.triggerRef(stateRef2)
-        );
-        let addCleanup2;
-        if (!isGlobal) {
-          addCleanup2 = addScopeToNode(el, scopeProxy2);
-        }
+        const addCleanup2 = !isGlobal ? addScopeToNode(el, scopeProxy) : void 0;
         const resolvedUrl = typeof window !== "undefined" ? new URL(rawPath, window.location.href).href : rawPath;
         import(resolvedUrl).then((mod) => {
           const exported = mod?.default ?? mod;
-          const nextState = typeof exported === "function" ? exported(scopeProxy2, runtime, el) : exported;
+          const nextState = typeof exported === "function" ? exported(scopeProxy, runtime, el) : exported;
           if (nextState && typeof nextState === "object") {
-            if (isGlobal) {
-              const globals = runtime.globalSignals();
-              Object.keys(nextState).forEach((key) => {
-                const v = nextState[key];
-                if (!(key in globals) || globals[key] === void 0 && v !== void 0) {
-                  globals[key] = v;
-                }
-              });
-              stateRef2.value = globals;
-            } else {
-              Object.assign(stateRef2.value, nextState);
-            }
-            runtime.triggerRef(stateRef2);
+            if (isGlobal)
+              mergeGlobal(nextState, stateRef);
+            else
+              Object.assign(stateRef.value, nextState);
+            runtime.triggerRef(stateRef);
           }
-        }).catch((err) => {
-          runtime.reportError(toError(err), el, `data-signal-src="${rawPath}"`);
-        });
+        }).catch((err) => runtime.reportError(toError(err), el, `data-signal-src="${rawPath}"`));
         return () => {
-          if (addCleanup2)
-            addCleanup2();
+          addCleanup2?.();
         };
       }
-      const { ghostKeys, typeHints } = parseGhostKeys(expression);
-      const initialGhostState = {};
-      ghostKeys.forEach((key) => initialGhostState[key] = void 0);
-      const scopeId = el.id || `el_${Math.random().toString(36).slice(2)}`;
-      const stateRef = isGlobal ? runtime.ref(runtime.globalSignals()) : unifiedRef(initialGhostState, scopeId, typeHints);
-      const scopeProxy = createScopeProxy(
-        stateRef,
-        (key, value2) => {
-          if (isGlobal) {
-            const globals = runtime.globalSignals();
-            globals[key] = value2;
-          }
-        },
-        () => runtime.triggerRef(stateRef)
-      );
       let addCleanup;
       try {
         const newState = runtime.evaluate(el, expression);
         if (typeof newState === "object" && newState !== null) {
-          if (isGlobal) {
-            const globals = runtime.globalSignals();
-            Object.keys(newState).forEach((key) => {
-              const nextVal = newState[key];
-              if (!(key in globals) || globals[key] === void 0 && nextVal !== void 0) {
-                globals[key] = nextVal;
-              }
-            });
-            stateRef.value = globals;
-          } else {
+          if (isGlobal)
+            mergeGlobal(newState, stateRef);
+          else
             stateRef.value = newState;
-          }
         }
       } catch (e) {
         const err = toError(e);
@@ -11502,45 +10937,25 @@ ${match}</ul>
             return;
           }
           if (avgLag > this.LAG_THRESHOLD && this.currentTier < 3 && this.lagHistory.length >= this.MIN_SAMPLES_FOR_SCALE_UP) {
-            this.scaleUp();
+            this.scaleTier(1);
           } else if (avgLag < 0.1 && this.currentTier > 0 && this.lagHistory.length >= this.LAG_SAMPLE_SIZE) {
-            this.scaleDown();
+            this.scaleTier(-1);
           }
         });
       });
     }
-    /**
-     * Scale up to higher tier
-     */
-    async scaleUp() {
-      const newTier = this.currentTier + 1;
-      /* @__PURE__ */ console.log(`[UX Topology] Scaling UP from Tier ${this.currentTier} to Tier ${newTier}`);
-      this.lagHistory = [];
-      this.lastScaleTime = performance.now();
-      this.currentTier = newTier;
-      await this.initializeTier();
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("ux:topology-scale", {
-          detail: { tier: this.currentTier, direction: "up" }
-        }));
-      }
-    }
-    /**
-     * Scale down to lower tier
-     */
-    async scaleDown() {
-      const newTier = this.currentTier - 1;
-      if (newTier < 0)
+    async scaleTier(delta) {
+      const newTier = this.currentTier + delta;
+      if (newTier < 0 || newTier > 3)
         return;
-      /* @__PURE__ */ console.log(`[UX Topology] Scaling DOWN from Tier ${this.currentTier} to Tier ${newTier}`);
+      const direction = delta > 0 ? "up" : "down";
+      /* @__PURE__ */ console.log(`[UX Topology] Scaling ${direction.toUpperCase()} from Tier ${this.currentTier} to Tier ${newTier}`);
       this.lagHistory = [];
       this.lastScaleTime = performance.now();
       this.currentTier = newTier;
       await this.initializeTier();
       if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("ux:topology-scale", {
-          detail: { tier: this.currentTier, direction: "down" }
-        }));
+        window.dispatchEvent(new CustomEvent("ux:topology-scale", { detail: { tier: this.currentTier, direction } }));
       }
     }
     /**
@@ -11620,26 +11035,9 @@ ${match}</ul>
      */
     async executeTask(taskName, payload) {
       await this.ensureWorkers();
-      if (this.workers.length === 0) {
+      if (this.workers.length === 0)
         throw new Error(`No workers available to execute task: ${taskName}`);
-      }
-      const id = ++taskIdCounter;
-      const worker = this.workers[workerRoundRobin % this.workers.length];
-      workerRoundRobin = (workerRoundRobin + 1) % this.workers.length;
-      return new Promise((resolve, reject) => {
-        pendingWorkerTasks.set(id, { resolve, reject });
-        try {
-          worker.postMessage({
-            type: "EXECUTE",
-            id,
-            taskName,
-            payload
-          });
-        } catch (err) {
-          pendingWorkerTasks.delete(id);
-          reject(err);
-        }
-      });
+      return dispatchWorkerMessage(this.workers, { type: "EXECUTE", taskName, payload });
     }
     /**
      * Cleanup resources
@@ -11657,30 +11055,27 @@ ${match}</ul>
   var taskIdCounter = 0;
   var pendingWorkerTasks = /* @__PURE__ */ new Map();
   var workerRoundRobin = 0;
-  async function runInWorker(fn, args, transferable) {
-    const callArgs = args ? Array.from(args) : [];
-    await topology.ensureWorkers();
-    const workers = topology.getWorkers();
-    if (workers.length === 0) {
-      return await fn(...callArgs);
-    }
+  function dispatchWorkerMessage(workers, msg, transferable) {
     const id = ++taskIdCounter;
     const worker = workers[workerRoundRobin % workers.length];
     workerRoundRobin = (workerRoundRobin + 1) % workers.length;
     return new Promise((resolve, reject) => {
       pendingWorkerTasks.set(id, { resolve, reject });
       try {
-        worker.postMessage({
-          type: "EXECUTE_FN",
-          id,
-          fn: fn.toString(),
-          args: callArgs
-        }, transferable || []);
+        worker.postMessage({ ...msg, id }, transferable || []);
       } catch (err) {
         pendingWorkerTasks.delete(id);
         reject(err);
       }
     });
+  }
+  async function runInWorker(fn, args, transferable) {
+    const callArgs = args ? Array.from(args) : [];
+    await topology.ensureWorkers();
+    const workers = topology.getWorkers();
+    if (workers.length === 0)
+      return await fn(...callArgs);
+    return dispatchWorkerMessage(workers, { type: "EXECUTE_FN", fn: fn.toString(), args: callArgs }, transferable);
   }
 
   // ux/src/engine/predictive.ts
@@ -12320,41 +11715,19 @@ ${match}</ul>
       return createReactiveElementProxy(selector);
     let current = contextEl;
     let targetSelector = "";
-    if (selector.startsWith("^")) {
-      const match = selector.match(/^\^([.#a-zA-Z0-9_-]+)(.*)/);
-      if (match) {
-        current = contextEl.closest(match[1]);
-        targetSelector = match[2].trim();
-      }
-    } else if (selector.startsWith("-")) {
-      const match = selector.match(/^-([.#a-zA-Z0-9_-]+)(.*)/);
-      if (match) {
-        const sel = match[1];
-        const rest = match[2];
-        current = contextEl.previousElementSibling;
-        while (current && sel && !current.matches(sel)) {
-          current = current.previousElementSibling;
-        }
-        targetSelector = rest.trim();
-      }
-    } else if (selector.startsWith("+")) {
-      const match = selector.match(/^\+([.#a-zA-Z0-9_-]+)(.*)/);
-      if (match) {
-        const sel = match[1];
-        const rest = match[2];
-        current = contextEl.nextElementSibling;
-        while (current && sel && !current.matches(sel)) {
-          current = current.nextElementSibling;
-        }
-        targetSelector = rest.trim();
-      }
-    } else if (selector.startsWith("~")) {
-      const match = selector.match(/^~([.#a-zA-Z0-9_-]+)(.*)/);
-      if (match) {
-        const sel = match[1];
-        const rest = match[2];
+    const comb = /^([\^~+-])([.#a-zA-Z0-9_-]+)(.*)/.exec(selector);
+    if (comb) {
+      const [, op, sel, rest] = comb;
+      targetSelector = rest.trim();
+      if (op === "^") {
+        current = contextEl.closest(sel);
+      } else if (op === "~") {
         current = contextEl.parentElement?.querySelector(sel);
-        targetSelector = rest.trim();
+      } else {
+        const prop = op === "-" ? "previousElementSibling" : "nextElementSibling";
+        current = contextEl[prop];
+        while (current && sel && !current.matches(sel))
+          current = current[prop];
       }
     } else if (selector.startsWith(">")) {
       current = contextEl.querySelector(selector);
@@ -13307,11 +12680,55 @@ ${match}</ul>
   });
   function dispatchAuthChanged(authenticated, actor) {
     if (typeof window !== "undefined" && typeof CustomEvent === "function") {
-      window.dispatchEvent(
-        new CustomEvent("nexus:auth-changed", {
-          detail: { authenticated, actor }
-        })
-      );
+      window.dispatchEvent(new CustomEvent("nexus:auth-changed", { detail: { authenticated, actor } }));
+    }
+  }
+  function clearAuthState() {
+    authScope.user = null;
+    authScope.actor = null;
+    authScope.level = "anonymous";
+    authScope.isAuthenticated = false;
+    authScope.roles = [];
+    authScope.capabilities = [];
+  }
+  async function submitAuth(endpoint, payload, validate, label, markInitialized) {
+    if (typeof fetch !== "function")
+      return false;
+    authScope.loading = true;
+    authScope.error = null;
+    try {
+      const err = validate(payload);
+      if (err) {
+        authScope.error = err;
+        return false;
+      }
+      const res = await fetch(endpoint, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        authScope.error = body?.details || `${label} failed (${res.status})`;
+        return false;
+      }
+      if (markInitialized)
+        authScope.initialized = true;
+      const identity = await authScope.refresh();
+      const ok = Boolean(identity?.authenticated);
+      if (!ok) {
+        if (!markInitialized)
+          authScope.error = "Session could not be verified after sign-in";
+        return false;
+      }
+      dispatchAuthChanged(true, authScope.actor);
+      return true;
+    } catch (e) {
+      authScope.error = e instanceof Error ? e.message : `Network error during ${label.toLowerCase()}`;
+      return false;
+    } finally {
+      authScope.loading = false;
     }
   }
   var authScope = reactive({
@@ -13371,12 +12788,7 @@ ${match}</ul>
           headers: { "Accept": "application/json" }
         });
         if (!res.ok) {
-          authScope.user = null;
-          authScope.actor = null;
-          authScope.level = "anonymous";
-          authScope.isAuthenticated = false;
-          authScope.roles = [];
-          authScope.capabilities = [];
+          clearAuthState();
           authScope.hydrated = true;
           return null;
         }
@@ -13428,12 +12840,7 @@ ${match}</ul>
             authorized_orgs
           };
         }
-        authScope.user = null;
-        authScope.actor = null;
-        authScope.level = "anonymous";
-        authScope.isAuthenticated = false;
-        authScope.roles = [];
-        authScope.capabilities = [];
+        clearAuthState();
         try {
           const setupRes = await fetch(authScope.setupStatusEndpoint, {
             method: "GET",
@@ -13457,121 +12864,35 @@ ${match}</ul>
           capabilities: []
         };
       } catch {
-        authScope.user = null;
-        authScope.actor = null;
-        authScope.level = "anonymous";
-        authScope.isAuthenticated = false;
-        authScope.roles = [];
-        authScope.capabilities = [];
+        clearAuthState();
         authScope.hydrated = true;
         return null;
       } finally {
         authScope.loading = false;
       }
     },
-    bootstrap: async (credentials) => {
-      if (typeof fetch !== "function")
-        return false;
-      authScope.loading = true;
-      authScope.error = null;
-      try {
-        const payload = {
-          user: (credentials?.user || "").trim(),
-          pass: credentials?.pass || ""
-        };
-        if (!payload.user || payload.pass.length < 4) {
-          authScope.error = "Username and password (min 4 chars) are required";
-          return false;
-        }
-        const res = await fetch(authScope.bootstrapEndpoint, {
-          method: "POST",
-          credentials: "same-origin",
-          headers: {
-            "Content-Type": "application/json",
-            "Accept": "application/json"
-          },
-          body: JSON.stringify(payload)
-        });
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          authScope.error = body?.details || `Setup failed (${res.status})`;
-          return false;
-        }
-        authScope.initialized = true;
-        const identity = await authScope.refresh();
-        const ok = Boolean(identity?.authenticated);
-        if (ok) {
-          dispatchAuthChanged(true, authScope.actor);
-        }
-        return ok;
-      } catch (err) {
-        authScope.error = err instanceof Error ? err.message : "Network error during setup";
-        return false;
-      } finally {
-        authScope.loading = false;
-      }
-    },
-    signin: async (credentials) => {
-      if (typeof fetch !== "function")
-        return false;
-      authScope.loading = true;
-      authScope.error = null;
-      try {
-        const payload = {
-          user: (credentials?.user || "").trim(),
-          pass: credentials?.pass || "",
-          ns: credentials?.ns || "nexus",
-          db: credentials?.db || "system"
-        };
-        if (!payload.user || !payload.pass) {
-          authScope.error = "Username and password are required";
-          return false;
-        }
-        const res = await fetch(authScope.signinEndpoint, {
-          method: "POST",
-          credentials: "same-origin",
-          headers: {
-            "Content-Type": "application/json",
-            "Accept": "application/json"
-          },
-          body: JSON.stringify(payload)
-        });
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          authScope.error = body?.details || `Sign-in failed (${res.status})`;
-          return false;
-        }
-        const identity = await authScope.refresh();
-        const ok = Boolean(identity?.authenticated);
-        if (!ok) {
-          authScope.error = "Session could not be verified after sign-in";
-          return false;
-        }
-        dispatchAuthChanged(true, authScope.actor);
-        return true;
-      } catch (err) {
-        authScope.error = err instanceof Error ? err.message : "Network error during sign-in";
-        return false;
-      } finally {
-        authScope.loading = false;
-      }
-    },
+    bootstrap: (credentials) => submitAuth(
+      authScope.bootstrapEndpoint,
+      { user: (credentials?.user || "").trim(), pass: credentials?.pass || "" },
+      (p) => !p.user || String(p.pass).length < 4 ? "Username and password (min 4 chars) are required" : null,
+      "Setup",
+      true
+    ),
+    signin: (credentials) => submitAuth(
+      authScope.signinEndpoint,
+      { user: (credentials?.user || "").trim(), pass: credentials?.pass || "", ns: credentials?.ns || "nexus", db: credentials?.db || "system" },
+      (p) => !p.user || !p.pass ? "Username and password are required" : null,
+      "Sign-in",
+      false
+    ),
     signout: async () => {
       if (typeof fetch === "function") {
         try {
-          await fetch(authScope.signoutEndpoint, {
-            method: "POST",
-            credentials: "same-origin"
-          });
+          await fetch(authScope.signoutEndpoint, { method: "POST", credentials: "same-origin" });
         } catch {
         }
       }
-      authScope.user = null;
-      authScope.actor = null;
-      authScope.level = "anonymous";
-      authScope.isAuthenticated = false;
-      authScope.roles = [];
-      authScope.capabilities = [];
+      clearAuthState();
       authScope.token = null;
       authScope.error = null;
       dispatchAuthChanged(false, null);
@@ -13624,56 +12945,22 @@ ${match}</ul>
   __export(container_exports, {
     containerScopeModule: () => containerScopeModule,
     default: () => container_default,
-    dispose: () => dispose,
+    dispose: () => dispose2,
     getContainerSignal: () => getContainerSignal,
-    scopeRule: () => scopeRule2
+    scopeRule: () => scopeRule3
   });
-  var containerSignals = /* @__PURE__ */ new Map();
-  var cleanupFns = [];
-  function getContainerSignal(query, _element) {
-    if (containerSignals.has(query)) {
-      return containerSignals.get(query);
-    }
-    if (typeof globalThis.matchMedia !== "function") {
-      const s2 = ref(false);
-      containerSignals.set(query, s2);
-      return s2;
-    }
-    const mql = globalThis.matchMedia(query);
-    const s = ref(mql.matches);
-    const listener = (e) => {
-      s.value = e.matches;
-    };
-    mql.addEventListener("change", listener);
-    cleanupFns.push(() => mql.removeEventListener("change", listener));
-    containerSignals.set(query, s);
-    return s;
-  }
-  function dispose() {
-    while (cleanupFns.length > 0) {
-      cleanupFns.pop()?.();
-    }
-    containerSignals.clear();
-  }
-  var scopeRule2 = (q, body) => getContainerSignal(q).value ? body() : void 0;
-  var containerScopeModule = {
-    name: "container",
-    rule: "container",
-    scopeRule: scopeRule2
-  };
-  var container_default = containerScopeModule;
 
   // ux/src/modules/scopes/media.ts
   var media_exports = {};
   __export(media_exports, {
     default: () => media_default,
-    dispose: () => dispose2,
+    dispose: () => dispose,
     getMediaSignal: () => getMediaSignal,
     mediaScopeModule: () => mediaScopeModule,
-    scopeRule: () => scopeRule3
+    scopeRule: () => scopeRule2
   });
   var mediaSignals = /* @__PURE__ */ new Map();
-  var cleanupFns2 = [];
+  var cleanupFns = [];
   function getMediaSignal(query) {
     if (mediaSignals.has(query)) {
       return mediaSignals.get(query);
@@ -13688,20 +12975,31 @@ ${match}</ul>
       s.value = e.matches;
     };
     mql.addEventListener("change", listener);
-    cleanupFns2.push(() => mql.removeEventListener("change", listener));
+    cleanupFns.push(() => mql.removeEventListener("change", listener));
     mediaSignals.set(query, s);
     return s;
   }
-  var scopeRule3 = (q, body) => getMediaSignal(q).value ? body() : void 0;
-  function dispose2() {
-    disposeScope(cleanupFns2);
+  var scopeRule2 = (q, body) => getMediaSignal(q).value ? body() : void 0;
+  function dispose() {
+    disposeScope(cleanupFns);
   }
   var mediaScopeModule = {
     name: "media",
     rule: "media",
-    scopeRule: scopeRule3
+    scopeRule: scopeRule2
   };
   var media_default = mediaScopeModule;
+
+  // ux/src/modules/scopes/container.ts
+  var getContainerSignal = (query, _element) => getMediaSignal(query);
+  var dispose2 = dispose;
+  var scopeRule3 = (q, body) => getContainerSignal(q).value ? body() : void 0;
+  var containerScopeModule = {
+    name: "container",
+    rule: "container",
+    scopeRule: scopeRule3
+  };
+  var container_default = containerScopeModule;
 
   // ux/src/modules/scopes/native.ts
   var native_exports = {};
@@ -13854,29 +13152,10 @@ ${match}</ul>
         this.cachedCapabilities = caps;
         return caps;
       }
-      try {
-        const frame = await this.dispatchFrame(NXHB_OP.PLATFORM_CAPABILITIES, {});
-        if (frame && frame.status === 0) {
-          const parsed = JSON.parse(textDecoder.decode(frame.payload));
-          const data = parsed?.data ?? parsed;
-          this.cachedCapabilities = data;
-          return data;
-        }
-      } catch {
-      }
-      try {
-        const resp = await fetch("/_nexus/hardware/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ op: "platform.capabilities", payload: {} })
-        });
-        if (resp.ok) {
-          const json = await resp.json();
-          const data = json?.data ?? json;
-          this.cachedCapabilities = data;
-          return data;
-        }
-      } catch {
+      const res = await this._callNativeOrGateway(NXHB_OP.PLATFORM_CAPABILITIES, "platform.capabilities", {}, false);
+      if (res) {
+        this.cachedCapabilities = res;
+        return res;
       }
       return {
         adapter_id: "browser-web-fallback",
@@ -13885,6 +13164,39 @@ ${match}</ul>
         native_ui: [],
         native_os_ops: []
       };
+    },
+    async _callNativeOrGateway(opcode, httpOp, payload, requireDataObj) {
+      try {
+        const frame = await this.dispatchFrame(opcode, payload);
+        if (frame && frame.status === 0) {
+          const parsed = JSON.parse(textDecoder.decode(frame.payload));
+          if (requireDataObj) {
+            if (parsed?.data && typeof parsed.data === "object")
+              return parsed.data;
+          } else {
+            return parsed?.data ?? parsed;
+          }
+        }
+      } catch {
+      }
+      try {
+        const resp = await fetch("/_nexus/hardware/call", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ op: httpOp, payload })
+        });
+        if (resp.ok) {
+          const json = await resp.json();
+          if (requireDataObj) {
+            if (json?.status === "ok" && json?.data)
+              return json.data;
+          } else {
+            return json?.data ?? json;
+          }
+        }
+      } catch {
+      }
+      return null;
     },
     async present(options) {
       const strategy = options.strategy ?? "auto";
@@ -13908,30 +13220,9 @@ ${match}</ul>
         params: options.params ?? {},
         fallback_allowed: options.fallbackAllowed ?? true
       };
-      try {
-        const frame = await this.dispatchFrame(NXHB_OP.PRESENT_NATIVE_UI, reqPayload);
-        if (frame && frame.status === 0) {
-          const parsed = JSON.parse(textDecoder.decode(frame.payload));
-          if (parsed?.data && typeof parsed.data === "object") {
-            return parsed.data;
-          }
-        }
-      } catch {
-      }
-      try {
-        const resp = await fetch("/_nexus/hardware/call", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ op: "ui.present", payload: reqPayload })
-        });
-        if (resp.ok) {
-          const json = await resp.json();
-          if (json?.status === "ok" && json?.data) {
-            return json.data;
-          }
-        }
-      } catch {
-      }
+      const res = await this._callNativeOrGateway(NXHB_OP.PRESENT_NATIVE_UI, "ui.present", reqPayload, true);
+      if (res)
+        return res;
       const fallbackAllowed = options.fallbackAllowed ?? true;
       return {
         capability: options.capability,
@@ -14004,7 +13295,7 @@ ${match}</ul>
     isMobile: /Android|iPhone|iPad|iPod/i.test(getUserAgent()),
     isDesktop: !/Android|iPhone|iPad|iPod/i.test(getUserAgent())
   });
-  var cleanupFns3 = [];
+  var cleanupFns2 = [];
   function onGlobalInit() {
     if (typeof window !== "undefined") {
       const mq = globalThis.matchMedia("(prefers-color-scheme: dark)");
@@ -14012,7 +13303,7 @@ ${match}</ul>
         osScope.theme = e.matches ? "dark" : "light";
       };
       mq.addEventListener("change", onThemeChange);
-      cleanupFns3.push(() => mq.removeEventListener("change", onThemeChange));
+      cleanupFns2.push(() => mq.removeEventListener("change", onThemeChange));
     }
   }
   function getOSScope() {
@@ -14024,7 +13315,7 @@ ${match}</ul>
     return osScope.platform === q ? body() : void 0;
   };
   function dispose3() {
-    disposeScope(cleanupFns3);
+    disposeScope(cleanupFns2);
   }
   var osScopeModule = {
     name: "os",
@@ -14054,7 +13345,7 @@ ${match}</ul>
     isPortrait: typeof window !== "undefined" ? globalThis.innerHeight > globalThis.innerWidth : false,
     isLandscape: typeof window !== "undefined" ? globalThis.innerWidth >= globalThis.innerHeight : true
   });
-  var cleanupFns4 = [];
+  var cleanupFns3 = [];
   var viewRafScheduled = false;
   function scheduleViewUpdate(apply) {
     if (viewRafScheduled)
@@ -14086,7 +13377,7 @@ ${match}</ul>
       const updateViewCoalesced = () => scheduleViewUpdate(updateView);
       globalThis.addEventListener("resize", updateViewCoalesced);
       globalThis.addEventListener("scroll", updateViewCoalesced);
-      cleanupFns4.push(
+      cleanupFns3.push(
         () => globalThis.removeEventListener("resize", updateViewCoalesced),
         () => globalThis.removeEventListener("scroll", updateViewCoalesced)
       );
@@ -14096,7 +13387,7 @@ ${match}</ul>
         viewScope.orientation = globalThis.screen.orientation.type;
       };
       globalThis.screen.orientation.addEventListener("change", onOrientationChange);
-      cleanupFns4.push(() => globalThis.screen.orientation.removeEventListener("change", onOrientationChange));
+      cleanupFns3.push(() => globalThis.screen.orientation.removeEventListener("change", onOrientationChange));
     }
   }
   var scopeRule6 = (q, body) => {
@@ -14105,7 +13396,7 @@ ${match}</ul>
     return void 0;
   };
   function dispose4() {
-    disposeScope(cleanupFns4);
+    disposeScope(cleanupFns3);
   }
   var viewScopeModule = {
     name: "view",
@@ -15581,23 +14872,8 @@ ${bridge}`, {
       }
       return () => this.removeSheet(sheetId, root);
     }
-    async adoptRawCSS(cssText, id, root = document) {
-      const sheetId = id || `_auto_${this._nextId++}`;
-      const existing = this._adoptedSheets.get(sheetId);
-      if (existing) {
-        await existing.replace(cssText);
-        return () => this.removeSheet(sheetId, root);
-      }
-      if (typeof CSSStyleSheet === "undefined")
-        return () => {
-        };
-      const sheet = new NexusStyleSheet();
-      await sheet.replace(cssText);
-      this._adoptedSheets.set(sheetId, sheet);
-      if (root && "adoptedStyleSheets" in root) {
-        root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
-      }
-      return () => this.removeSheet(sheetId, root);
+    adoptRawCSS(cssText, id, root = document) {
+      return this.adoptCSS(cssText, id, root);
     }
     processAtRules(css) {
       return css;
@@ -15654,10 +14930,10 @@ ${bridge}`, {
       }
     },
     handle(el, expression, _runtime) {
-      const cleanupFns5 = [];
+      const cleanupFns4 = [];
       if (expression && expression.trim()) {
         const css = expression.trim();
-        cleanupFns5.push(stylesheet.adoptCSSSync(css, void 0, document));
+        cleanupFns4.push(stylesheet.adoptCSSSync(css, void 0, document));
       }
       const root = el.getRootNode();
       if (root && "adoptedStyleSheets" in root) {
@@ -15667,7 +14943,7 @@ ${bridge}`, {
         }
       }
       stylesheet.emitPreflightAndTheme(el);
-      return () => cleanupFns5.forEach((fn) => fn());
+      return () => cleanupFns4.forEach((fn) => fn());
     }
   };
   var stylesheet_default = stylesheetModule;
@@ -15779,6 +15055,12 @@ ${bridge}`, {
       root.removeAttribute("data-nx-cmp-done");
     }
     advanceEvalFrame();
+  }
+  function disposeNodes(nodes) {
+    for (const n of nodes) {
+      teardownSubtree(n, true);
+      n.parentNode?.removeChild(n);
+    }
   }
   var noOp = () => true;
   var defaults = {
@@ -16288,25 +15570,7 @@ ${bridge}`, {
           if (!response.ok) {
             throw new Error(`HTTP error! status: ${response.status}`);
           }
-          let data;
-          switch (options.responseType) {
-            case "json":
-              data = await response.json();
-              break;
-            case "blob":
-              data = await response.blob();
-              break;
-            case "arrayBuffer":
-              data = await response.arrayBuffer();
-              break;
-            case "formData":
-              data = await response.formData();
-              break;
-            case "text":
-            default:
-              data = await response.text();
-              break;
-          }
+          const data = await readResponseBody(response, options.responseType);
           el.dispatchEvent(new CustomEvent(`${CUSTOM_EVENT_PREFIX}fetch-success`, {
             bubbles: true,
             cancelable: false,
@@ -16415,13 +15679,34 @@ ${bridge}`, {
     const scope = getElementScope(el, runtime);
     return executeCompiledExpression(func, el, expression, scope, runtime, extras);
   }
+  function scanBalanced(expr, start, open, close) {
+    let depth = 1, q = null, esc = false, i = start;
+    while (i < expr.length && depth > 0) {
+      const c = expr[i++];
+      if (esc) {
+        esc = false;
+        continue;
+      }
+      if (q) {
+        if (c === "\\")
+          esc = true;
+        else if (c === q)
+          q = null;
+        continue;
+      }
+      if (c === "'" || c === '"' || c === "`")
+        q = c;
+      else if (c === open)
+        depth++;
+      else if (c === close)
+        depth--;
+    }
+    return depth === 0 ? i : -1;
+  }
   function replaceScopeRules(expr) {
     if (!expr.includes("@"))
       return expr;
-    let out = "";
-    let i = 0;
-    let inQuote = null;
-    let escape = false;
+    let out = "", i = 0, inQuote = null, escape = false;
     while (i < expr.length) {
       const ch = expr[i];
       if (escape) {
@@ -16446,80 +15731,25 @@ ${bridge}`, {
         continue;
       }
       if (ch === "@") {
-        const rest = expr.slice(i);
-        const header = /^@(\w+)\s*\(/.exec(rest);
+        const header = /^@(\w+)\s*\(/.exec(expr.slice(i));
         if (header) {
-          const name = header[1];
-          let j = i + header[0].length;
-          let parenDepth = 1;
-          let q = null;
-          let esc = false;
-          while (j < expr.length && parenDepth > 0) {
-            const c = expr[j];
-            if (esc) {
-              esc = false;
-              j++;
-              continue;
-            }
-            if (q) {
-              if (c === "\\")
-                esc = true;
-              else if (c === q)
-                q = null;
-              j++;
-              continue;
-            }
-            if (c === "'" || c === '"' || c === "`")
-              q = c;
-            else if (c === "(")
-              parenDepth++;
-            else if (c === ")")
-              parenDepth--;
-            j++;
-          }
-          if (parenDepth === 0) {
-            const rawArg = expr.slice(i + header[0].length, j - 1);
+          const argStart = i + header[0].length;
+          const j = scanBalanced(expr, argStart, "(", ")");
+          if (j !== -1) {
             let k = j;
             while (k < expr.length && /\s/.test(expr[k]))
               k++;
             if (expr[k] === "{") {
-              k++;
-              const bodyStart = k;
-              let braceDepth = 1;
-              let bq = null;
-              let besc = false;
-              while (k < expr.length && braceDepth > 0) {
-                const c = expr[k];
-                if (besc) {
-                  besc = false;
-                  k++;
-                  continue;
-                }
-                if (bq) {
-                  if (c === "\\")
-                    besc = true;
-                  else if (c === bq)
-                    bq = null;
-                  k++;
-                  continue;
-                }
-                if (c === "'" || c === '"' || c === "`")
-                  bq = c;
-                else if (c === "{")
-                  braceDepth++;
-                else if (c === "}")
-                  braceDepth--;
-                k++;
-              }
-              if (braceDepth === 0) {
-                let safeArg = rawArg.trim();
+              const bodyEnd = scanBalanced(expr, k + 1, "{", "}");
+              if (bodyEnd !== -1) {
+                let safeArg = expr.slice(argStart, j - 1).trim();
                 if (safeArg.startsWith("'") && safeArg.endsWith("'") || safeArg.startsWith('"') && safeArg.endsWith('"')) {
                   safeArg = safeArg.slice(1, -1);
                 }
                 safeArg = safeArg.replace(/`/g, "\\`");
-                const innerBody = replaceScopeRules(expr.slice(bodyStart, k - 1).trim());
-                out += `_scopes.${name}(\`${safeArg}\`, () => { return ${innerBody} })`;
-                i = k;
+                const innerBody = replaceScopeRules(expr.slice(k + 1, bodyEnd - 1).trim());
+                out += `_scopes.${header[1]}(\`${safeArg}\`, () => { return ${innerBody} })`;
+                i = bodyEnd;
                 continue;
               }
             }
@@ -16868,7 +16098,6 @@ ${bridge}`, {
 
   // ux/src/engine/modules.ts
   init_debug();
-  init_debug();
   init_consts();
 
   // ux/src/engine/observers.ts
@@ -17034,7 +16263,6 @@ ${bridge}`, {
       };
     }
     dispose() {
-      disposeSanitizingEngine();
       this.attributeModules.clear();
       this.actionModules.clear();
       this.modifierModules.clear();
