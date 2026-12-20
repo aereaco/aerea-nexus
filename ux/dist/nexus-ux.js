@@ -312,7 +312,10 @@ ${suggestion}`);
   }
   var yieldChannel = null;
   var yieldCallbacks = [];
-  function yieldToMain() {
+  function yieldToMain(priority = "user-visible") {
+    if (priority === "background") {
+      return new Promise((resolve) => setTimeout(resolve, 0));
+    }
     const nativeScheduler = globalThis.scheduler;
     if (nativeScheduler && typeof nativeScheduler.yield === "function") {
       return nativeScheduler.yield();
@@ -387,8 +390,8 @@ ${suggestion}`);
     /**
      * Cooperative yield helper exposed on the scheduler singleton.
      */
-    yieldToMain() {
-      return yieldToMain();
+    yieldToMain(priority = "user-visible") {
+      return yieldToMain(priority);
     }
     /**
      * Adjusts the cooperative frame slice target in milliseconds (default 8 ms).
@@ -595,11 +598,13 @@ ${suggestion}`);
           if (this.hasPendingJobs()) {
             const elapsed = performance.now() - sliceStart;
             const nextIsBlocking = this.queues["user-blocking"].size > 0;
+            const nextIsVisible = this.queues["user-visible"].size > 0;
             const effectiveBudget = nextIsBlocking ? this.sliceBudgetMs * 2 : this.sliceBudgetMs;
             if (elapsed >= effectiveBudget) {
               this.metrics.totalYields++;
               this.flushScheduled = true;
-              yieldToMain().then(() => this.flush());
+              const nextPriority = nextIsBlocking ? "user-blocking" : nextIsVisible ? "user-visible" : "background";
+              yieldToMain(nextPriority).then(() => this.flush());
               break;
             }
           }

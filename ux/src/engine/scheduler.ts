@@ -48,7 +48,12 @@ export function advanceEvalFrame(): number {
 let yieldChannel: MessageChannel | null = null;
 const yieldCallbacks: (() => void)[] = [];
 
-export function yieldToMain(): Promise<void> {
+export function yieldToMain(priority: TaskPriority = 'user-visible'): Promise<void> {
+  // Background continuations must yield below rAF paint frames and normal timers
+  // so background work never starves rendering or interactive events.
+  if (priority === 'background') {
+    return new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
   const nativeScheduler = (globalThis as unknown as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
   if (nativeScheduler && typeof nativeScheduler.yield === 'function') {
     return nativeScheduler.yield();
@@ -130,8 +135,8 @@ class Scheduler {
   /**
    * Cooperative yield helper exposed on the scheduler singleton.
    */
-  yieldToMain(): Promise<void> {
-    return yieldToMain();
+  yieldToMain(priority: TaskPriority = 'user-visible'): Promise<void> {
+    return yieldToMain(priority);
   }
 
   /**
@@ -364,11 +369,17 @@ class Scheduler {
         if (this.hasPendingJobs()) {
           const elapsed = performance.now() - sliceStart;
           const nextIsBlocking = this.queues['user-blocking'].size > 0;
+          const nextIsVisible = this.queues['user-visible'].size > 0;
           const effectiveBudget = nextIsBlocking ? this.sliceBudgetMs * 2 : this.sliceBudgetMs;
           if (elapsed >= effectiveBudget) {
             this.metrics.totalYields++;
             this.flushScheduled = true;
-            yieldToMain().then(() => this.flush());
+            const nextPriority: TaskPriority = nextIsBlocking
+              ? 'user-blocking'
+              : nextIsVisible
+                ? 'user-visible'
+                : 'background';
+            yieldToMain(nextPriority).then(() => this.flush());
             break;
           }
         }
