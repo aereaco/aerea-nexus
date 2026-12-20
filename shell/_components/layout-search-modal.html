@@ -18,18 +18,16 @@
     searchTicks: [],
     searchTickTrackStyle: {},
     searchTargetTick: null,
-    syncPageHighlights: function(container, tabId, tokens) {
-      if (typeof window.syncPageHighlights === 'function') {
-        window.syncPageHighlights(container, tabId, tokens);
-      }
-    },
     getSearchTokens: function(query) {
-      return typeof window.getSearchTokens === 'function' ? window.getSearchTokens(query) : (query || '').toLowerCase().split(/\s+/).filter(Boolean);
-    },
-    syncHighlights: function(container, tokens) {
-      if (typeof window.syncHighlights === 'function') {
-        window.syncHighlights(container, tokens);
-      }
+      const q = (query || '').trim();
+      if (!q) return [];
+      try {
+        if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+          const seg = new Intl.Segmenter('en', { granularity: 'word' });
+          return Array.from(seg.segment(q)).filter(s => s.isWordLike).map(s => s.segment.toLowerCase());
+        }
+      } catch (_) {}
+      return q.toLowerCase().split(/\s+/).filter(Boolean);
     },
     getRouteCategory: (r) => {
       if (!r || !r.path || r.path === '/') return 'Navigation';
@@ -319,7 +317,8 @@
 
     <!-- Results Area -->
     <div id="search-results-viewport" class="p-3 max-h-[60vh] overflow-y-auto"
-      data-effect="if (searchActiveIndex === 0) { $el.scrollTop = 0; } if (typeof syncHighlights === 'function') { syncHighlights($el, searchTokens); }">
+      data-highlight-search-match="searchOpen ? searchTokens : []"
+      data-effect="if (searchActiveIndex === 0) { $el.scrollTop = 0; }">
       <!-- State 1: Empty Query & No Recent Searches -->
       <div data-show="!searchQuery.trim() && !(recentSearches && recentSearches.length)"
         class="px-4 py-12 text-center text-base-content/50">

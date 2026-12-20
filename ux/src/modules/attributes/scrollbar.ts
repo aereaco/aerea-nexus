@@ -418,17 +418,30 @@ export function triggerContainerMotion(target: Element): void {
 }
 
 let globalListenerRegistered = false;
+let scanFrameId: number | null = null;
 
 export function scanScrollContainers(): void {
+  scanFrameId = null;
   if (typeof document === 'undefined') return;
   const candidates = document.querySelectorAll(
     '[data-scrollbar], .overflow-y-auto, .overflow-x-auto, .overflow-auto, [role="tabpanel"], .cm-scroller, .sidebar-content'
   );
-  candidates.forEach((el) => {
-    if (el instanceof HTMLElement && isScrollContainer(el)) {
+  for (let i = 0; i < candidates.length; i++) {
+    const el = candidates[i];
+    if (!(el instanceof HTMLElement)) continue;
+    // Fast-path skip containers that already have an overlay scrollbar or are hidden
+    // before invoking getComputedStyle() (avoids forced style/layout recalculation).
+    if ((el as any).__scrollbarInstance || overlayInstances.has(el)) continue;
+    if (el.offsetParent === null && el !== document.body && el !== document.documentElement) continue;
+    if (isScrollContainer(el)) {
       attachOverlayScrollbar(el, false);
     }
-  });
+  }
+}
+
+function scheduleScanScrollContainers(): void {
+  if (scanFrameId !== null || typeof requestAnimationFrame === 'undefined') return;
+  scanFrameId = requestAnimationFrame(scanScrollContainers);
 }
 
 function setupGlobalListeners(): void {
@@ -464,21 +477,19 @@ function setupGlobalListeners(): void {
   document.addEventListener('pointerover', onPointerOver, { capture: true, passive: true });
 
   document.addEventListener('ux:dom-mutated', () => {
-    requestAnimationFrame(scanScrollContainers);
+    scheduleScanScrollContainers();
   }, { passive: true });
 
   window.addEventListener('hashchange', () => {
-    setTimeout(scanScrollContainers, 50);
+    setTimeout(scheduleScanScrollContainers, 50);
   }, { passive: true });
 
   window.addEventListener('popstate', () => {
-    setTimeout(scanScrollContainers, 50);
+    setTimeout(scheduleScanScrollContainers, 50);
   }, { passive: true });
 
-  scanScrollContainers();
-  requestAnimationFrame(scanScrollContainers);
-  setTimeout(scanScrollContainers, 150);
-  setTimeout(scanScrollContainers, 600);
+  scheduleScanScrollContainers();
+  setTimeout(scheduleScanScrollContainers, 300);
 }
 
 const scrollbarModule: AttributeModule = {

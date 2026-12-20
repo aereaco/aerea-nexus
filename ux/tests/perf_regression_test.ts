@@ -3,6 +3,7 @@ import { evaluate } from '../src/engine/evaluator.ts';
 import { addScopeToNode, createScopeProxy } from '../src/engine/scope.ts';
 import { scheduler, getEvalFrame, advanceEvalFrame } from '../src/engine/scheduler.ts';
 import { reactive, shallowReactive, effect, ref, unref } from '../src/engine/reactivity.ts';
+import { tokenizeSearchQuery } from '../src/modules/attributes/highlight.ts';
 import type { RuntimeContext } from '../src/engine/composition.ts';
 
 function assert(cond: boolean, msg: string) {
@@ -355,4 +356,14 @@ Deno.test('Wave 2.1: cooperative yielding splits over-budget batches and records
   } finally {
     scheduler.setSliceBudgetMs(prevBudget);
   }
+});
+
+Deno.test('Wave 3: data-highlight tokenizeSearchQuery splits words cleanly via Intl.Segmenter', () => {
+  const tokens = tokenizeSearchQuery('  Reactive   Signal, data-for!  ');
+  assert(
+    JSON.stringify(tokens) === JSON.stringify(['reactive', 'signal', 'data', 'for']) ||
+    JSON.stringify(tokens) === JSON.stringify(['reactive', 'signal', 'data-for']),
+    `unexpected tokens: ${JSON.stringify(tokens)}`,
+  );
+  assert(tokenizeSearchQuery('   ').length === 0, 'empty query yields empty token list');
 });

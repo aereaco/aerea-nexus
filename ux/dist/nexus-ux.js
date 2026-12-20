@@ -6529,6 +6529,196 @@ ${scripts}
   };
   var for_default = forModule;
 
+  // ux/src/modules/attributes/highlight.ts
+  var highlight_exports = {};
+  __export(highlight_exports, {
+    collectHighlightRanges: () => collectHighlightRanges,
+    default: () => highlight_default,
+    tokenizeSearchQuery: () => tokenizeSearchQuery
+  });
+  function tokenizeSearchQuery(query) {
+    const q = (query || "").trim();
+    if (!q)
+      return [];
+    try {
+      const IntlAny = Intl;
+      if (typeof Intl !== "undefined" && IntlAny.Segmenter) {
+        const seg = new IntlAny.Segmenter("en", { granularity: "word" });
+        const out = [];
+        for (const s of seg.segment(q)) {
+          if (s.isWordLike)
+            out.push(s.segment.toLowerCase());
+        }
+        return out;
+      }
+    } catch {
+    }
+    return q.toLowerCase().split(/\s+/).filter(Boolean);
+  }
+  function normalizeTokens(input, minLength) {
+    if (!input)
+      return [];
+    const raw = Array.isArray(input) ? input : tokenizeSearchQuery(String(input));
+    const out = [];
+    for (let i = 0; i < raw.length; i++) {
+      const t = String(raw[i] ?? "").trim().toLowerCase();
+      if (t.length >= minLength)
+        out.push(t);
+    }
+    return out;
+  }
+  function computeScrollTicks(container, ranges) {
+    if (ranges.length === 0)
+      return [];
+    const scrollEl = container.closest(".overflow-y-auto") || container;
+    if (!scrollEl)
+      return [];
+    const scrollRect = scrollEl.getBoundingClientRect();
+    const scrollH = scrollEl.scrollHeight;
+    if (scrollH <= 0)
+      return [];
+    const scrollT = scrollEl.scrollTop;
+    const ticks = [];
+    for (let i = 0; i < ranges.length; i++) {
+      const rect = ranges[i].getBoundingClientRect();
+      if (!rect || rect.width === 0 && rect.height === 0)
+        continue;
+      const topInScroll = rect.top - scrollRect.top + scrollT;
+      const pct = Math.min(99.5, Math.max(0.5, topInScroll / scrollH * 100));
+      if (!ticks.some((t) => Math.abs(t - pct) < 0.8)) {
+        ticks.push(Number(pct.toFixed(1)));
+      }
+    }
+    return ticks;
+  }
+  function collectHighlightRanges(container, tokens) {
+    if (typeof document === "undefined" || typeof Range === "undefined" || tokens.length === 0) {
+      return [];
+    }
+    const ranges = [];
+    const showText = typeof NodeFilter !== "undefined" ? NodeFilter.SHOW_TEXT : 4;
+    const walker = document.createTreeWalker(container, showText, null);
+    let node;
+    while (node = walker.nextNode()) {
+      const text = node.textContent;
+      if (!text || !text.trim())
+        continue;
+      const lowerText = text.toLowerCase();
+      for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i];
+        let pos = 0;
+        while ((pos = lowerText.indexOf(token, pos)) !== -1) {
+          const range = new Range();
+          range.setStart(node, pos);
+          range.setEnd(node, pos + token.length);
+          ranges.push(range);
+          pos += token.length;
+        }
+      }
+    }
+    return ranges;
+  }
+  var highlightModule = {
+    name: "highlight",
+    attribute: "highlight",
+    metadata: {
+      after: ["signal", "for", "if", "component"]
+    },
+    handle: (el, value, runtime, parsedAttr) => {
+      const defaultName = parsedAttr?.argument || "search-match";
+      let timerId = null;
+      let activeHighlightName = defaultName;
+      let disposed = false;
+      const clearHighlight = (name) => {
+        try {
+          const cssAny = globalThis.CSS;
+          cssAny?.highlights?.delete(name);
+        } catch {
+        }
+      };
+      const [, effectCleanup] = runtime.elementBoundEffect(el, () => {
+        const evaluated = runtime.evaluate(el, value);
+        let highlightName = defaultName;
+        let rawTokens;
+        let includeTicks = false;
+        let delayMs = 60;
+        let minLength = 2;
+        let onUpdate;
+        if (typeof evaluated === "string" || Array.isArray(evaluated)) {
+          rawTokens = evaluated;
+        } else if (evaluated && typeof evaluated === "object") {
+          const cfg = evaluated;
+          if (cfg.name)
+            highlightName = cfg.name;
+          rawTokens = cfg.tokens !== void 0 ? cfg.tokens : cfg.query;
+          includeTicks = Boolean(cfg.ticks);
+          if (typeof cfg.delay === "number" && cfg.delay >= 0)
+            delayMs = cfg.delay;
+          if (typeof cfg.minLength === "number" && cfg.minLength >= 1)
+            minLength = cfg.minLength;
+          if (typeof cfg.onUpdate === "function")
+            onUpdate = cfg.onUpdate;
+        }
+        activeHighlightName = highlightName;
+        const tokens = normalizeTokens(rawTokens, minLength);
+        if (timerId !== null) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+        if (tokens.length === 0) {
+          clearHighlight(highlightName);
+          if (onUpdate)
+            onUpdate(0, []);
+          return;
+        }
+        const cssAny = globalThis;
+        if (!cssAny.CSS?.highlights || typeof cssAny.Highlight !== "function") {
+          return;
+        }
+        const runScan = () => {
+          timerId = null;
+          if (disposed || !el.isConnected)
+            return;
+          try {
+            const ranges = collectHighlightRanges(el, tokens);
+            if (ranges.length > 0) {
+              cssAny.CSS.highlights.set(highlightName, new cssAny.Highlight(...ranges));
+              const ticks = includeTicks ? computeScrollTicks(el, ranges) : [];
+              if (onUpdate)
+                onUpdate(ranges.length, ticks);
+              el.dispatchEvent(
+                new CustomEvent("ux:highlight", {
+                  bubbles: true,
+                  detail: { name: highlightName, count: ranges.length, ticks }
+                })
+              );
+            } else {
+              clearHighlight(highlightName);
+              if (onUpdate)
+                onUpdate(0, []);
+            }
+          } catch {
+          }
+        };
+        if (delayMs === 0) {
+          runScan();
+        } else {
+          timerId = setTimeout(runScan, delayMs);
+        }
+      });
+      return () => {
+        disposed = true;
+        if (timerId !== null) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+        clearHighlight(activeHighlightName);
+        effectCleanup?.();
+      };
+    }
+  };
+  var highlight_default = highlightModule;
+
   // ux/src/modules/attributes/html.ts
   var html_exports = {};
   __export(html_exports, {
@@ -9450,17 +9640,31 @@ ${match}</ul>
     elementTimers.set(target, timer);
   }
   var globalListenerRegistered = false;
+  var scanFrameId = null;
   function scanScrollContainers() {
+    scanFrameId = null;
     if (typeof document === "undefined")
       return;
     const candidates = document.querySelectorAll(
       '[data-scrollbar], .overflow-y-auto, .overflow-x-auto, .overflow-auto, [role="tabpanel"], .cm-scroller, .sidebar-content'
     );
-    candidates.forEach((el) => {
-      if (el instanceof HTMLElement && isScrollContainer(el)) {
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (!(el instanceof HTMLElement))
+        continue;
+      if (el.__scrollbarInstance || overlayInstances.has(el))
+        continue;
+      if (el.offsetParent === null && el !== document.body && el !== document.documentElement)
+        continue;
+      if (isScrollContainer(el)) {
         attachOverlayScrollbar(el, false);
       }
-    });
+    }
+  }
+  function scheduleScanScrollContainers() {
+    if (scanFrameId !== null || typeof requestAnimationFrame === "undefined")
+      return;
+    scanFrameId = requestAnimationFrame(scanScrollContainers);
   }
   function setupGlobalListeners() {
     if (globalListenerRegistered || typeof document === "undefined")
@@ -9492,18 +9696,16 @@ ${match}</ul>
     };
     document.addEventListener("pointerover", onPointerOver, { capture: true, passive: true });
     document.addEventListener("ux:dom-mutated", () => {
-      requestAnimationFrame(scanScrollContainers);
+      scheduleScanScrollContainers();
     }, { passive: true });
     window.addEventListener("hashchange", () => {
-      setTimeout(scanScrollContainers, 50);
+      setTimeout(scheduleScanScrollContainers, 50);
     }, { passive: true });
     window.addEventListener("popstate", () => {
-      setTimeout(scanScrollContainers, 50);
+      setTimeout(scheduleScanScrollContainers, 50);
     }, { passive: true });
-    scanScrollContainers();
-    requestAnimationFrame(scanScrollContainers);
-    setTimeout(scanScrollContainers, 150);
-    setTimeout(scanScrollContainers, 600);
+    scheduleScanScrollContainers();
+    setTimeout(scheduleScanScrollContainers, 300);
   }
   var scrollbarModule = {
     name: "scrollbar",
@@ -15302,6 +15504,7 @@ ${match}</ul>
     { name: "effect", module: effect_exports },
     { name: "flow", module: flow_exports },
     { name: "for", module: for_exports },
+    { name: "highlight", module: highlight_exports },
     { name: "html", module: html_exports },
     { name: "if", module: if_exports },
     { name: "import", module: import_exports },

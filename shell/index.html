@@ -31,6 +31,8 @@
        against wherever index.html is actually served from. The router's
        autoDetectBasePath reads this. -->
   <base href="/">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
   <script type="module">
     const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname) || location.hostname.endsWith('.local');
     const frameworkSrc = isLocal
@@ -38,7 +40,6 @@
       : 'https://cdn.jsdelivr.net/gh/aereaco/nexus-ux@main/dist/nexus-ux.min.js';
     import(frameworkSrc).catch(err => console.error('Framework import failed:', err));
   </script>
-  <script src="./_assets/js/search-highlight.js"></script>
   <link rel="icon" type="image/svg+xml" href="./_assets/images/emblem.svg">
   <style data-stylesheet>
     /* Native CSS Custom Highlight API styling for progressive search */
@@ -64,12 +65,37 @@
       pointer-events: none !important;
     }
 
+    /* CLS prevention: reserve viewport and async shell slot dimensions before JIT & component loads */
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+    }
+
+    layout-header {
+      display: block;
+      min-height: 4rem;
+      flex-shrink: 0;
+    }
+
+    layout-breadcrumbs {
+      display: block;
+      min-height: 2.25rem;
+      flex-shrink: 0;
+    }
+
+    layout-footer {
+      display: block;
+      min-height: 2.5rem;
+      flex-shrink: 0;
+    }
+
     /* FOUC guard: content visibility is controlled declaratively via
        data-signal="{ appReady: false }" and data-style on .nx-main.
        No CSS class toggling from the engine is required. */
 
     .nx-main {
-      transition: opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1), transform 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+      transition: opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1);
     }
 
     .nexus-progress-mount {
@@ -110,7 +136,7 @@
       justify-content: center;
       background: linear-gradient(135deg, #f1f5f9 0%, #ffffff 50%, #e2e8f0 100%);
       color: #0f172a;
-      transition: opacity 0.4s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.4s;
+      transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.2s;
     }
 
     @media (prefers-color-scheme: dark) {
