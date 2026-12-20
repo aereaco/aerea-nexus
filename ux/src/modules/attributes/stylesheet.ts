@@ -246,6 +246,50 @@ let _rebuildingBridge = false;
 const compiledClassesSet = new Set<string>();
 const pendingClasses: { className: string; el?: HTMLElement; runtime?: RuntimeContext }[] = [];
 
+// Batched JIT compilation state (prevents O(N^2) synchronous rebuilds per class)
+let jitDirtyGeneration = 0;
+let jitFlushedGeneration = 0;
+let jitFlushScheduled = false;
+
+function scheduleJitFlush(): void {
+  if (jitFlushScheduled || !tailwindCompiler) return;
+  jitFlushScheduled = true;
+  queueMicrotask(() => {
+    jitFlushScheduled = false;
+    flushJitSync();
+  });
+}
+
+function flushJitSync(): void {
+  if (!tailwindCompiler) return;
+  if (jitDirtyGeneration === jitFlushedGeneration) return;
+  const targetGen = jitDirtyGeneration;
+  try {
+    const compiledCSS = tailwindCompiler.build(Array.from(compiledClassesSet));
+    if (typeof jitSheet.replaceSync === 'function') {
+      jitSheet.replaceSync(compiledCSS);
+    }
+    jitFlushedGeneration = targetGen;
+  } catch (err) {
+    console.debug('[Nexus] Tailwind JIT batch compile error:', err);
+  }
+  if (jitDirtyGeneration !== jitFlushedGeneration) {
+    scheduleJitFlush();
+  }
+}
+
+/** @internal Test helper for verifying batched JIT compilation without CDN fetches. */
+export function _setJitCompilerForTest(
+  compiler: { build: (classes: string[]) => string } | null
+): void {
+  tailwindCompiler = compiler;
+  compiledClassesSet.clear();
+  pendingClasses.length = 0;
+  jitDirtyGeneration = 0;
+  jitFlushedGeneration = 0;
+  jitFlushScheduled = false;
+}
+
 function coreLoadStylesheet(id: string): { path: string; base: string; content: string } {
   if (!coreCss) return { path: id, base: '/', content: '' };
   if (id === 'tailwindcss' || id === 'tailwindcss/index.css') {
@@ -296,14 +340,26 @@ async function ensureCompiler(): Promise<void> {
       loadStylesheet: coreLoadStylesheet,
     });
 
+    // Drain any classes collected before the compiler finished loading using an
+    // O(N) splice + single batched compile (via refreshThemeBridge / flushJitSync).
+    const initialBatch = pendingClasses.splice(0);
+    for (let i = 0; i < initialBatch.length; i++) {
+      const { className, el, runtime } = initialBatch[i];
+      stylesheet.adoptClass(className, el, runtime);
+    }
+
     // Build the theme bridge from currently-applied (external) stylesheets and
-    // adopt the initial preflight + discovered theme variables.
+    // adopt the initial preflight + discovered theme variables + collected classes.
     await refreshThemeBridge();
 
-    // Process any classes collected before the compiler finished loading.
-    while (pendingClasses.length > 0) {
-      const { className, el, runtime } = pendingClasses.shift()!;
-      stylesheet.adoptClass(className, el, runtime);
+    // Drain any additional classes queued while refreshThemeBridge was awaiting.
+    if (pendingClasses.length > 0) {
+      const lateBatch = pendingClasses.splice(0);
+      for (let i = 0; i < lateBatch.length; i++) {
+        const { className, el, runtime } = lateBatch[i];
+        stylesheet.adoptClass(className, el, runtime);
+      }
+      flushJitSync();
     }
   })().catch((err: unknown) => {
     compilerReadyPromise = null;
@@ -331,8 +387,13 @@ async function refreshThemeBridge(): Promise<void> {
       base: '/',
       loadStylesheet: coreLoadStylesheet,
     });
+    const targetGen = jitDirtyGeneration;
     const compiledCSS = tailwindCompiler.build(Array.from(compiledClassesSet));
     jitSheet.replaceSync(compiledCSS);
+    jitFlushedGeneration = targetGen;
+    if (jitDirtyGeneration !== jitFlushedGeneration) {
+      scheduleJitFlush();
+    }
   } catch (err) {
     console.error('[Nexus] Theme bridge refresh failed:', err);
   } finally {
@@ -478,8 +539,23 @@ class StyleSheetManager {
     }
 
     // Boundary scope check: element must be inside a data-stylesheet container
-    // for JIT compilation.
-    if (el && !el.closest('[data-stylesheet]') && !el.ownerDocument?.documentElement?.hasAttribute('data-stylesheet')) {
+    // for JIT compilation. Check documentElement first to avoid ancestor walks
+    // when <html> declares data-stylesheet.
+    if (el && !el.ownerDocument?.documentElement?.hasAttribute('data-stylesheet') && !el.closest('[data-stylesheet]')) {
+      return;
+    }
+
+    // Filter out binding expressions, template parameters, or operator tokens
+    if (
+      className.includes('{') ||
+      className.includes('}') ||
+      className.includes('$') ||
+      className.includes('?') ||
+      className.includes('<') ||
+      className.includes('>') ||
+      className.includes('&') ||
+      className.includes('=')
+    ) {
       return;
     }
 
@@ -490,28 +566,14 @@ class StyleSheetManager {
       return;
     }
 
-    try {
-      // Filter out binding expressions, template parameters, or operator tokens
-      if (
-        className.includes('{') ||
-        className.includes('}') ||
-        className.includes('$') ||
-        className.includes('?') ||
-        className.includes('<') ||
-        className.includes('>') ||
-        className.includes('&') ||
-        className.includes('=')
-      ) {
-        return;
-      }
+    compiledClassesSet.add(className);
+    this._knownClasses.add(className);
+    jitDirtyGeneration++;
+    scheduleJitFlush();
+  }
 
-      compiledClassesSet.add(className);
-      const compiledCSS = tailwindCompiler.build(Array.from(compiledClassesSet));
-      jitSheet.replaceSync(compiledCSS);
-      this._knownClasses.add(className);
-    } catch (err) {
-      console.debug(`Nexus-UX JIT compile check: "${className}":`, err);
-    }
+  flushJitSync(): void {
+    flushJitSync();
   }
 
   adoptSignalBinding(el: HTMLElement, signalName: string, runtime: RuntimeContext) {

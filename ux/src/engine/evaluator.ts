@@ -63,19 +63,13 @@ export function evaluate(
   el: Element | Text | Comment,
   expression: string,
   runtime: RuntimeContext,
-  extras: Record<string, unknown> = {}
+  extras?: Record<string, unknown>
 ): unknown {
   if (typeof expression !== 'string' || !expression || expression.trim() === '') return {};
 
-  const runner = evaluateLater(el, expression, runtime);
-  let res: unknown;
-  runner(v => res = v, extras);
-  /*
-  if (runtime.isDevMode && !expression.startsWith('_')) {
-    runtime.debug(`[Evaluator] Result of "${expression}":`, res);
-  }
-  */
-  return res;
+  const func = compileExpression(expression, el);
+  const scope = getElementScope(el, runtime);
+  return executeCompiledExpression(func, el, expression, scope, runtime, extras);
 }
 
 /**
@@ -332,7 +326,7 @@ function validateExpression(expression: string, el: Element | Text | Comment): U
   const trimmed = expression.trim();
   let attrName = '';
 
-  if (el instanceof Element) {
+  if (typeof Element !== 'undefined' && el instanceof Element) {
     for (const attr of Array.from(el.attributes)) {
       if (attr.value === expression) {
         attrName = attr.name;
@@ -387,102 +381,126 @@ export function clearExpressionCache(): void {
   compiledExpressionCache.clear();
 }
 
+const LRU_REFRESH_THRESHOLD = Math.floor(MAX_COMPILED_CACHE_SIZE * 0.75);
+
+/**
+ * Compiles a NEG expression into a reusable Function, caching by raw expression
+ * so cache hits skip pre-processing and LRU delete/re-insert churn.
+ */
+function compileExpression(expression: string, el: Element | Text | Comment): Function {
+  let func = compiledExpressionCache.get(expression);
+  if (func) {
+    if (compiledExpressionCache.size > LRU_REFRESH_THRESHOLD) {
+      compiledExpressionCache.delete(expression);
+      compiledExpressionCache.set(expression, func);
+    }
+    return func;
+  }
+
+  const processedExpression = preProcessExpression(expression);
+  const diagnostic = validateExpression(expression, el);
+  if (diagnostic) {
+    syntaxError(
+      diagnostic.element ? diagnostic.element.tagName.toLowerCase() : 'unknown',
+      expression,
+      `${diagnostic.message}\n💡 Suggestion: ${diagnostic.suggestion}`,
+      el instanceof HTMLElement ? el : undefined
+    );
+  }
+
+  try {
+    // Try as an expression first
+    func = new Function('scope', `with (scope) { return (${processedExpression}) }`);
+  } catch (e) {
+    if (e instanceof SyntaxError) {
+      try {
+        // Fallback to statement block (e.g. if/for expressions used in data-effect)
+        func = new Function('scope', `with (scope) { ${processedExpression} }`);
+      } catch (e2) {
+        if (e2 instanceof SyntaxError) {
+          syntaxError('eval', expression, e2.message, el instanceof HTMLElement ? el : undefined);
+        }
+        throw e2;
+      }
+    } else {
+      throw e;
+    }
+  }
+
+  // Evict oldest entry if at capacity before caching
+  if (compiledExpressionCache.size >= MAX_COMPILED_CACHE_SIZE) {
+    const oldestKey = compiledExpressionCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      compiledExpressionCache.delete(oldestKey);
+    }
+  }
+  compiledExpressionCache.set(expression, func);
+  return func;
+}
+
+function executeCompiledExpression(
+  func: Function,
+  el: Element | Text | Comment,
+  expression: string,
+  scope: Record<string | symbol, unknown>,
+  runtime: RuntimeContext,
+  callExtras?: Record<string, unknown>
+): unknown {
+  if (currentEvalDepth > MAX_EVAL_DEPTH) {
+    console.warn(`[Nexus Loop Guard] Stopped runaway evaluation at depth ${currentEvalDepth} for expression: "${expression}"`);
+    return undefined;
+  }
+
+  currentEvalDepth++;
+  try {
+    const currentScope = callExtras && hasOwnKeys(callExtras)
+      ? Object.assign(Object.create(scope), callExtras)
+      : scope;
+
+    const result = func.call(el, currentScope);
+    if (typeof result === 'function') {
+      return result.call(el, currentScope);
+    }
+    return result;
+  } catch (e) {
+    if (e instanceof Promise) throw e; // Rethrow for Suspense support
+    if ((e instanceof TypeError && e.message.includes('Cannot read properties of')) || e instanceof ReferenceError) {
+      if (runtime.isDevMode) {
+        // Agentic Resolution Beacon: Delegate console warnings to the SelfHeal agent
+        // to suppress transient resolution noise during initial DOM hydration.
+        try {
+          getSelfHealAgent().reportResolutionFailure('expression', expression, {
+            error: e.message,
+            node: el
+          });
+        } catch (_err) { /* ignore during boot */ }
+      }
+      return undefined;
+    } else {
+      console.error(`[Evaluator Error] Expression "${expression}" failed:`, e);
+      evaluationError(expression, toError(e), el as HTMLElement);
+      return undefined;
+    }
+  } finally {
+    currentEvalDepth--;
+  }
+}
+
+function hasOwnKeys(obj: Record<string, unknown>): boolean {
+  for (const _ in obj) return true;
+  return false;
+}
+
 export function evaluateLater(
   el: Element | Text | Comment,
   expression: string,
   runtime: RuntimeContext,
   initialExtras: Record<string, unknown> = {}
 ): (receiver: (value: unknown) => void, callExtras?: Record<string, unknown>) => void {
-  const processedExpression = preProcessExpression(expression);
+  const func = compileExpression(expression, el);
   const scope = getElementScope(el, runtime, initialExtras);
 
-  // Check compilation cache first for O(1) instantaneous reuse
-  let func = compiledExpressionCache.get(processedExpression);
-
-  if (func) {
-    // Refresh LRU order by deleting and re-inserting
-    compiledExpressionCache.delete(processedExpression);
-    compiledExpressionCache.set(processedExpression, func);
-  } else {
-    const diagnostic = validateExpression(expression, el);
-    if (diagnostic) {
-      syntaxError(
-        diagnostic.element ? diagnostic.element.tagName.toLowerCase() : 'unknown',
-        expression,
-        `${diagnostic.message}\n💡 Suggestion: ${diagnostic.suggestion}`,
-        el instanceof HTMLElement ? el : undefined
-      );
-    }
-
-    try {
-      // Try as an expression first
-      func = new Function('scope', `with (scope) { return (${processedExpression}) }`);
-    } catch (e) {
-      if (e instanceof SyntaxError) {
-        try {
-          // Fallback to statement block (e.g. if/for expressions used in data-effect)
-          func = new Function('scope', `with (scope) { ${processedExpression} }`);
-        } catch (e2) {
-          if (e2 instanceof SyntaxError) {
-            syntaxError('eval', expression, e2.message, el instanceof HTMLElement ? el : undefined);
-          }
-          throw e2;
-        }
-      } else {
-        throw e;
-      }
-    }
-
-    // Evict oldest entry if at capacity before caching
-    if (compiledExpressionCache.size >= MAX_COMPILED_CACHE_SIZE) {
-      const oldestKey = compiledExpressionCache.keys().next().value;
-      if (oldestKey !== undefined) {
-        compiledExpressionCache.delete(oldestKey);
-      }
-    }
-    compiledExpressionCache.set(processedExpression, func);
-  }
-
-  return (receiver: (value: unknown) => void, callExtras: Record<string, unknown> = {}) => {
-    if (currentEvalDepth > MAX_EVAL_DEPTH) {
-      console.warn(`[Nexus Loop Guard] Stopped runaway evaluation at depth ${currentEvalDepth} for expression: "${expression}"`);
-      receiver(undefined);
-      return;
-    }
-
-    currentEvalDepth++;
-    advanceEvalFrame();
-    try {
-      const currentScope = callExtras && Object.keys(callExtras).length > 0
-        ? Object.assign(Object.create(scope), callExtras)
-        : scope;
-
-      const result = func.call(el, currentScope);
-      if (typeof result === 'function') {
-        receiver(result.call(el, currentScope));
-      } else {
-        receiver(result);
-      }
-    } catch (e) {
-      if (e instanceof Promise) throw e; // Rethrow for Suspense support
-      if ((e instanceof TypeError && e.message.includes('Cannot read properties of')) || e instanceof ReferenceError) {
-        if (runtime.isDevMode) {
-          // Agentic Resolution Beacon: Delegate console warnings to the SelfHeal agent
-          // to suppress transient resolution noise during initial DOM hydration.
-          try {
-            getSelfHealAgent().reportResolutionFailure('expression', expression, {
-              error: e.message,
-              node: el
-            });
-          } catch (_err) { /* ignore during boot */ }
-        }
-        receiver(undefined);
-      } else {
-        console.error(`[Evaluator Error] Expression "${expression}" failed:`, e);
-        evaluationError(expression, toError(e), el as HTMLElement);
-      }
-    } finally {
-      currentEvalDepth--;
-    }
+  return (receiver: (value: unknown) => void, callExtras?: Record<string, unknown>) => {
+    receiver(executeCompiledExpression(func, el, expression, scope, runtime, callExtras));
   };
 }

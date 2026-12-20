@@ -19,40 +19,49 @@ export function advanceEvalFrame(): number {
 }
 
 class Scheduler {
-  private domainQueues = new Map<string, Job[]>();
+  private domainQueues = new Map<string, Set<Job>>();
   private pendingDomains = new Set<string>();
   private nextTickQueue: Job[] = [];
+  private domainCache = new WeakMap<Element, { frame: number; domain: string }>();
 
   /**
    * Resolve an element or context to its semantic ownership domain key.
+   * Memoized per evaluation frame so repeated bursts avoid redundant closest() walks
+   * while DOM moves (which advance the eval frame) never use stale domains.
    */
   private resolveDomain(target?: string | Element | object): string {
     if (typeof target === 'string') return target;
     if (target && typeof (target as Element).closest === 'function') {
       const el = target as Element;
-      if (el.closest('aside, .dashboard-sidebar')) return 'sidebar';
-      if (el.closest('tab-content, [role="tabpanel"], .tab-content')) return 'tab-content';
-      if (el.closest('header, .navbar')) return 'header';
-      return el.tagName.toLowerCase();
+      const frame = currentEvalFrame;
+      const cached = this.domainCache.get(el);
+      if (cached && cached.frame === frame) {
+        return cached.domain;
+      }
+      let domain: string;
+      if (el.closest('aside, .dashboard-sidebar')) domain = 'sidebar';
+      else if (el.closest('tab-content, [role="tabpanel"], .tab-content')) domain = 'tab-content';
+      else if (el.closest('header, .navbar')) domain = 'header';
+      else domain = el.tagName.toLowerCase();
+      this.domainCache.set(el, { frame, domain });
+      return domain;
     }
     return 'default';
   }
 
   /**
    * Enqueue a job into its specific domain microtask queue.
-   * Deduplicates within the domain. Drains independently.
+   * O(1) deduplication via Set while preserving insertion order.
    */
   enqueueEvaluate(job: Job, domainTarget?: string | Element | object): void {
     const domain = this.resolveDomain(domainTarget);
     let queue = this.domainQueues.get(domain);
     if (!queue) {
-      queue = [];
+      queue = new Set<Job>();
       this.domainQueues.set(domain, queue);
     }
 
-    if (!queue.includes(job)) {
-      queue.push(job);
-    }
+    queue.add(job);
 
     if (!this.pendingDomains.has(domain)) {
       this.pendingDomains.add(domain);
@@ -82,12 +91,13 @@ class Scheduler {
   private flushDomain(domain: string): void {
     this.pendingDomains.delete(domain);
     const queue = this.domainQueues.get(domain);
-    if (!queue || queue.length === 0) return;
+    if (!queue || queue.size === 0) return;
 
     advanceEvalFrame();
 
     // Snapshot and clear this domain's queue
-    const jobs = queue.splice(0, queue.length);
+    const jobs = Array.from(queue);
+    queue.clear();
     for (let i = 0; i < jobs.length; i++) {
       try {
         jobs[i]();
@@ -97,7 +107,7 @@ class Scheduler {
     }
 
     // If new jobs were scheduled for this domain during execution, schedule next turn
-    if (queue.length > 0 && !this.pendingDomains.has(domain)) {
+    if (queue.size > 0 && !this.pendingDomains.has(domain)) {
       this.pendingDomains.add(domain);
       queueMicrotask(() => this.flushDomain(domain));
     }

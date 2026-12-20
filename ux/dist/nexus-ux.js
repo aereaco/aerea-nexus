@@ -305,38 +305,48 @@ ${suggestion}`);
     domainQueues = /* @__PURE__ */ new Map();
     pendingDomains = /* @__PURE__ */ new Set();
     nextTickQueue = [];
+    domainCache = /* @__PURE__ */ new WeakMap();
     /**
      * Resolve an element or context to its semantic ownership domain key.
+     * Memoized per evaluation frame so repeated bursts avoid redundant closest() walks
+     * while DOM moves (which advance the eval frame) never use stale domains.
      */
     resolveDomain(target) {
       if (typeof target === "string")
         return target;
       if (target && typeof target.closest === "function") {
         const el = target;
+        const frame = currentEvalFrame;
+        const cached = this.domainCache.get(el);
+        if (cached && cached.frame === frame) {
+          return cached.domain;
+        }
+        let domain;
         if (el.closest("aside, .dashboard-sidebar"))
-          return "sidebar";
-        if (el.closest('tab-content, [role="tabpanel"], .tab-content'))
-          return "tab-content";
-        if (el.closest("header, .navbar"))
-          return "header";
-        return el.tagName.toLowerCase();
+          domain = "sidebar";
+        else if (el.closest('tab-content, [role="tabpanel"], .tab-content'))
+          domain = "tab-content";
+        else if (el.closest("header, .navbar"))
+          domain = "header";
+        else
+          domain = el.tagName.toLowerCase();
+        this.domainCache.set(el, { frame, domain });
+        return domain;
       }
       return "default";
     }
     /**
      * Enqueue a job into its specific domain microtask queue.
-     * Deduplicates within the domain. Drains independently.
+     * O(1) deduplication via Set while preserving insertion order.
      */
     enqueueEvaluate(job, domainTarget) {
       const domain = this.resolveDomain(domainTarget);
       let queue = this.domainQueues.get(domain);
       if (!queue) {
-        queue = [];
+        queue = /* @__PURE__ */ new Set();
         this.domainQueues.set(domain, queue);
       }
-      if (!queue.includes(job)) {
-        queue.push(job);
-      }
+      queue.add(job);
       if (!this.pendingDomains.has(domain)) {
         this.pendingDomains.add(domain);
         queueMicrotask(() => this.flushDomain(domain));
@@ -374,10 +384,11 @@ ${suggestion}`);
     flushDomain(domain) {
       this.pendingDomains.delete(domain);
       const queue = this.domainQueues.get(domain);
-      if (!queue || queue.length === 0)
+      if (!queue || queue.size === 0)
         return;
       advanceEvalFrame();
-      const jobs = queue.splice(0, queue.length);
+      const jobs = Array.from(queue);
+      queue.clear();
       for (let i = 0; i < jobs.length; i++) {
         try {
           jobs[i]();
@@ -385,7 +396,7 @@ ${suggestion}`);
           console.error(`[Nexus Scheduler] Error in domain '${domain}':`, err);
         }
       }
-      if (queue.length > 0 && !this.pendingDomains.has(domain)) {
+      if (queue.size > 0 && !this.pendingDomains.has(domain)) {
         this.pendingDomains.add(domain);
         queueMicrotask(() => this.flushDomain(domain));
       }
@@ -798,11 +809,11 @@ ${suggestion}`);
         }
         const oldVal = Reflect.get(t, key, receiver);
         const oldLength = Array.isArray(t) ? t.length : 0;
+        const isNewKey = !Object.prototype.hasOwnProperty.call(t, key);
         const rawVal = toRaw(value);
         const success = Reflect.set(t, key, rawVal);
         if (success) {
-          const isNewKey = !Object.prototype.hasOwnProperty.call(t, key);
-          if (oldVal !== rawVal || Array.isArray(t) && t.length !== oldLength) {
+          if (oldVal !== rawVal || isNewKey || Array.isArray(t) && t.length !== oldLength) {
             trigger(t, key);
             if (isNewKey)
               trigger(t, ITERATE_KEY);
@@ -832,8 +843,64 @@ ${suggestion}`);
     rawMap.set(proxy, target);
     return proxy;
   }
+  var shallowReactiveMap = /* @__PURE__ */ new WeakMap();
   function shallowReactive(target) {
-    return reactive(target);
+    if (!canObserve(target))
+      return target;
+    if (target.__v_isShallow && target.__v_isReactive)
+      return target;
+    let proxy = shallowReactiveMap.get(target);
+    if (proxy)
+      return proxy;
+    proxy = new Proxy(target, {
+      get(t, key, receiver) {
+        if (key === "__v_raw")
+          return t;
+        if (key === "__v_isReactive")
+          return true;
+        if (key === "__v_isShallow")
+          return true;
+        track(t, key);
+        return Reflect.get(t, key, receiver);
+      },
+      set(t, key, value, receiver) {
+        if (t !== toRaw(receiver)) {
+          return Reflect.set(t, key, value, receiver);
+        }
+        const oldVal = Reflect.get(t, key, receiver);
+        const oldLength = Array.isArray(t) ? t.length : 0;
+        const isNewKey = !Object.prototype.hasOwnProperty.call(t, key);
+        const success = Reflect.set(t, key, value);
+        if (success) {
+          if (oldVal !== value || isNewKey || Array.isArray(t) && t.length !== oldLength) {
+            trigger(t, key);
+            if (isNewKey)
+              trigger(t, ITERATE_KEY);
+          }
+        }
+        return success;
+      },
+      deleteProperty(t, key) {
+        const hasKey = Object.prototype.hasOwnProperty.call(t, key);
+        const success = Reflect.deleteProperty(t, key);
+        if (success && hasKey) {
+          trigger(t, key);
+          trigger(t, ITERATE_KEY);
+        }
+        return success;
+      },
+      has(t, key) {
+        track(t, key);
+        return Reflect.has(t, key);
+      },
+      ownKeys(t) {
+        track(t, Array.isArray(t) ? "length" : ITERATE_KEY);
+        return Reflect.ownKeys(t);
+      }
+    });
+    shallowReactiveMap.set(target, proxy);
+    rawMap.set(proxy, target);
+    return proxy;
   }
   function readonly(target) {
     return reactive(target);
@@ -1248,6 +1315,7 @@ ${suggestion}`);
     NexusStyleSheet: () => NexusStyleSheet,
     PACKED_COMPONENTS: () => PACKED_COMPONENTS,
     PREFLIGHT_CSS: () => PREFLIGHT_CSS,
+    _setJitCompilerForTest: () => _setJitCompilerForTest,
     buildTailwindThemeBridge: () => buildTailwindThemeBridge,
     default: () => stylesheet_default,
     discoverColorTokens: () => discoverColorTokens,
@@ -2140,7 +2208,7 @@ ${suggestion}`);
             stack.push(...shadow[DATA_STACK_KEY]);
           }
           curr = parent.host;
-        } else if (parent instanceof DocumentFragment) {
+        } else if (typeof DocumentFragment !== "undefined" && parent instanceof DocumentFragment) {
           curr = parent.host || curr.__scopeParent || null;
         } else {
           curr = parent;
@@ -2289,39 +2357,42 @@ ${suggestion}`);
     }
     return { ghostKeys, typeHints };
   }
-  function createScopeProxy(stateRef, onSet, onTrigger) {
+  function createScopeProxy(stateRef, onSet, _onTrigger) {
     return new Proxy({}, {
       has(_, key) {
         const target = stateRef.value;
-        if (typeof key === "string")
+        if (typeof key === "string" && !target?.__v_isReactive)
           track(target, key);
         return Reflect.has(target, key);
       },
       get(_, key) {
         const target = stateRef.value;
-        if (typeof key === "string")
+        if (typeof key === "string" && !target?.__v_isReactive)
           track(target, key);
         return Reflect.get(target, key);
       },
       set(_, key, value) {
         const target = stateRef.value;
+        const isReactiveTarget = Boolean(target?.__v_isReactive);
         const hadKey = typeof key === "string" && Reflect.has(target, key);
         const oldVal = Reflect.get(target, key);
         const res = Reflect.set(target, key, value);
         if (hadKey && Object.is(oldVal, value)) {
           return res;
         }
-        if (typeof key === "string")
+        if (typeof key === "string" && !isReactiveTarget) {
           trigger(target, key);
+          if (!hadKey)
+            trigger(target, Symbol.for("iterate"));
+        }
         if (onSet)
           onSet(key, value);
-        if (onTrigger)
-          onTrigger();
         return res;
       },
       ownKeys() {
         const target = stateRef.value;
-        track(target, Symbol.for("iterate"));
+        if (!target?.__v_isReactive)
+          track(target, Symbol.for("iterate"));
         return Reflect.ownKeys(target);
       },
       getOwnPropertyDescriptor(_, key) {
@@ -2369,7 +2440,7 @@ ${suggestion}`);
       if (cached)
         return cached;
     }
-    const reflectProxy = createReflectProxy(runtime, el instanceof Element ? el : void 0);
+    const reflectProxy = createReflectProxy(runtime, typeof Element !== "undefined" && el instanceof Element ? el : void 0);
     let cachedDataStack = null;
     let lastFrame = -1;
     const resolveStack = () => {
@@ -6037,7 +6108,21 @@ ${scripts}
         el.style.display = "none";
         el[IS_TEMPLATE_KEY] = true;
       }
-      const keyExpr = el.getAttribute("data-key") || el.getAttribute(":key");
+      const rawKeyExpr = el.getAttribute("data-key") || el.getAttribute(":key");
+      const keyExpr = rawKeyExpr ? rawKeyExpr.trim() : null;
+      let fastKeyExtractor = null;
+      if (keyExpr) {
+        if (keyExpr === itemKey) {
+          fastKeyExtractor = (item) => item;
+        } else if (indexKey && keyExpr === indexKey) {
+          fastKeyExtractor = (_item, index) => index;
+        } else if (keyExpr.startsWith(`${itemKey}.`)) {
+          const prop = keyExpr.slice(itemKey.length + 1);
+          if (/^[a-zA-Z_$][\w$]*$/.test(prop)) {
+            fastKeyExtractor = (item) => item != null && typeof item === "object" ? item[prop] : void 0;
+          }
+        }
+      }
       const disposeNodes = (nodes) => {
         nodes.forEach((n) => {
           teardownSubtree(n, true);
@@ -6052,9 +6137,15 @@ ${scripts}
         const currentKeys = /* @__PURE__ */ new Set();
         const nextNodes = [];
         const newlyCreatedNodes = [];
-        items.forEach((item, index) => {
+        for (let index = 0; index < items.length; index++) {
+          const item = items[index];
           let key;
-          if (keyExpr) {
+          if (fastKeyExtractor) {
+            const extracted = fastKeyExtractor(item, index);
+            if (extracted !== void 0 && extracted !== null) {
+              key = extracted;
+            }
+          } else if (keyExpr) {
             try {
               const extras = { [itemKey]: item };
               if (indexKey)
@@ -6088,7 +6179,8 @@ ${scripts}
               }
             }
             nodes = isTemplate ? Array.from(clone.childNodes).filter(isFlowNode) : [clone];
-            nodes.forEach((n) => {
+            for (let ni = 0; ni < nodes.length; ni++) {
+              const n = nodes[ni];
               if (isFlowNode(n)) {
                 n._ux_key = key;
                 n._nexus_key = key;
@@ -6100,21 +6192,24 @@ ${scripts}
                   n.style.display = "";
                   n.removeAttribute("data-for");
                   delete n[IS_TEMPLATE_KEY];
-                }
-                const cleanClonedMarkers = (target) => {
-                  delete target[MARKER_KEY];
-                  delete target[CLEANUP_FUNCTIONS_KEY];
-                  if (target.childNodes) {
-                    target.childNodes.forEach(cleanClonedMarkers);
+                  if (n[MARKER_KEY] || n[CLEANUP_FUNCTIONS_KEY]) {
+                    const cleanClonedMarkers = (target) => {
+                      delete target[MARKER_KEY];
+                      delete target[CLEANUP_FUNCTIONS_KEY];
+                      if (target.childNodes) {
+                        target.childNodes.forEach(cleanClonedMarkers);
+                      }
+                    };
+                    cleanClonedMarkers(n);
                   }
-                };
-                cleanClonedMarkers(n);
+                }
                 newlyCreatedNodes.push(n);
               }
-            });
+            }
             mountedMap.set(key, nodes);
           } else {
-            nodes.forEach((n) => {
+            for (let ni = 0; ni < nodes.length; ni++) {
+              const n = nodes[ni];
               if (isFlowNode(n)) {
                 const enhanced = n;
                 const stack = enhanced[LOCAL_SCOPES_KEY] || enhanced[DATA_STACK_KEY] || enhanced[Symbol.for("__nexus_local_scopes__")] || enhanced[Symbol.for("__data_stack__")];
@@ -6133,10 +6228,12 @@ ${scripts}
                   addScopeToNode(n, runtime.shallowReactive(scope), el);
                 }
               }
-            });
+            }
           }
-          nextNodes.push(...nodes);
-        });
+          for (let ni = 0; ni < nodes.length; ni++) {
+            nextNodes.push(nodes[ni]);
+          }
+        }
         for (const [key, nodes] of mountedMap.entries()) {
           if (!currentKeys.has(key)) {
             disposeNodes(nodes);
@@ -6164,9 +6261,9 @@ ${scripts}
             expectedBefore = node;
           }
         }
-        newlyCreatedNodes.forEach((n) => {
-          runtime.processElement(n, true);
-        });
+        for (let i = 0; i < newlyCreatedNodes.length; i++) {
+          runtime.processElement(newlyCreatedNodes[i], false);
+        }
       });
       return () => {
         cleanup?.();
@@ -13611,21 +13708,252 @@ ${match}</ul>
   // ux/src/modules/scopes/native.ts
   var native_exports = {};
   __export(native_exports, {
+    NXHB_ABI_VERSION: () => NXHB_ABI_VERSION,
+    NXHB_FLAG_BINARY: () => NXHB_FLAG_BINARY,
+    NXHB_FLAG_JSON: () => NXHB_FLAG_JSON,
+    NXHB_HEADER_SIZE: () => NXHB_HEADER_SIZE,
+    NXHB_OP: () => NXHB_OP,
+    decodeNxhbFrame: () => decodeNxhbFrame,
     default: () => native_default,
+    encodeNxhbFrame: () => encodeNxhbFrame,
     nativeScope: () => nativeScope,
     nativeScopeModule: () => nativeScopeModule,
+    nextNxhbReqId: () => nextNxhbReqId,
     scopeRule: () => scopeRule4
   });
+  var NXHB_ABI_VERSION = 1;
+  var NXHB_HEADER_SIZE = 24;
+  var NXHB_FLAG_BINARY = 1 << 0;
+  var NXHB_FLAG_JSON = 1 << 1;
+  var NXHB_OP = {
+    PING: 1,
+    PLATFORM_CAPABILITIES: 2,
+    PRESENT_NATIVE_UI: 3,
+    INVOKE_OS_CAPABILITY: 4,
+    COMMIT_UI_OPS: 5,
+    LIST_PERIPHERALS: 6,
+    CHECK_CONSENT: 7,
+    AUTHORIZED_DB_QUERY: 8,
+    NOTIFY_LIFECYCLE: 9,
+    POLL_EVENTS: 10,
+    VAULT_GENERATE_KEYS: 11,
+    VAULT_SEAL: 12,
+    VAULT_OPEN: 13,
+    MESH_LIST_DEVICES: 14,
+    MESH_ACQUIRE_PERIPHERAL_LEASE: 15,
+    MESH_RELEASE_PERIPHERAL_LEASE: 16,
+    MESH_SEND_DEVICE_FRAME: 17,
+    MESH_RECV_DEVICE_FRAME: 18
+  };
+  var textEncoder = new TextEncoder();
+  var textDecoder = new TextDecoder();
+  var nextReqId = 1;
+  function nextNxhbReqId() {
+    const id = nextReqId;
+    nextReqId = nextReqId >= 4294967294 ? 1 : nextReqId + 1;
+    return id;
+  }
+  function encodeNxhbFrame(opcode, payload, flags, reqId) {
+    const isRawBytes = payload instanceof Uint8Array;
+    const payloadBytes = isRawBytes ? payload : textEncoder.encode(JSON.stringify(payload));
+    const resolvedFlags = flags ?? (isRawBytes ? NXHB_FLAG_BINARY : NXHB_FLAG_JSON);
+    const resolvedReqId = reqId ?? nextNxhbReqId();
+    const out = new Uint8Array(NXHB_HEADER_SIZE + payloadBytes.byteLength);
+    const view = new DataView(out.buffer);
+    out[0] = 78;
+    out[1] = 88;
+    out[2] = 72;
+    out[3] = 66;
+    view.setUint16(4, NXHB_ABI_VERSION, true);
+    view.setUint16(6, opcode, true);
+    view.setUint32(8, 0, true);
+    view.setUint32(12, resolvedReqId >>> 0, true);
+    view.setUint32(16, payloadBytes.byteLength >>> 0, true);
+    view.setUint32(20, resolvedFlags >>> 0, true);
+    out.set(payloadBytes, NXHB_HEADER_SIZE);
+    return out;
+  }
+  function decodeNxhbFrame(raw, expected) {
+    const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+    if (bytes.byteLength < NXHB_HEADER_SIZE) {
+      throw new Error(`Truncated NXHB frame header (${bytes.byteLength} < ${NXHB_HEADER_SIZE} bytes)`);
+    }
+    if (bytes[0] !== 78 || bytes[1] !== 88 || bytes[2] !== 72 || bytes[3] !== 66) {
+      throw new Error("Invalid NXHB magic header");
+    }
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const abiVersion = view.getUint16(4, true);
+    if (abiVersion !== NXHB_ABI_VERSION) {
+      throw new Error(`Unsupported NXHB ABI version ${abiVersion} (expected ${NXHB_ABI_VERSION})`);
+    }
+    const opcode = view.getUint16(6, true);
+    const status = view.getUint32(8, true);
+    const reqId = view.getUint32(12, true);
+    const payloadLen = view.getUint32(16, true);
+    const flags = view.getUint32(20, true);
+    const expectedTotal = NXHB_HEADER_SIZE + payloadLen;
+    if (bytes.byteLength < expectedTotal) {
+      throw new Error(
+        `Truncated NXHB payload: header declares ${payloadLen} bytes (${expectedTotal} total), received ${bytes.byteLength}`
+      );
+    }
+    if (bytes.byteLength > expectedTotal) {
+      throw new Error(
+        `Unexpected trailing bytes in NXHB frame: expected ${expectedTotal} bytes, received ${bytes.byteLength}`
+      );
+    }
+    if (expected?.opcode !== void 0 && opcode !== expected.opcode) {
+      throw new Error(`NXHB opcode mismatch: expected ${expected.opcode}, received ${opcode}`);
+    }
+    if (expected?.reqId !== void 0 && reqId !== expected.reqId >>> 0) {
+      throw new Error(`NXHB req_id mismatch: expected ${expected.reqId >>> 0}, received ${reqId}`);
+    }
+    return {
+      abiVersion,
+      opcode,
+      status,
+      reqId,
+      flags,
+      payload: bytes.subarray(NXHB_HEADER_SIZE, expectedTotal)
+    };
+  }
   var nativeScope = reactive({
     isPresent: false,
     platform: "web",
-    bridge: null
+    bridge: null,
+    cachedCapabilities: null,
+    /**
+     * Dispatch a binary `NXHB` v1 frame to the native Rust runtime and strictly enforce
+     * header integrity, ABI version, exact length, and `(opcode, reqId)` correlation.
+     */
+    async dispatchFrame(opcode, payload = {}, flags) {
+      const bridge = this.bridge;
+      if (!bridge)
+        return null;
+      const reqId = nextNxhbReqId();
+      const reqBytes = encodeNxhbFrame(opcode, payload, flags, reqId);
+      if (typeof bridge.dispatchBinary === "function") {
+        const respRaw = await bridge.dispatchBinary(reqBytes);
+        return decodeNxhbFrame(respRaw, { opcode, reqId });
+      }
+      if (typeof bridge.binaryEndpoint === "string" && bridge.binaryEndpoint.length > 0) {
+        const resp = await fetch(bridge.binaryEndpoint, {
+          method: "POST",
+          headers: { "content-type": "application/octet-stream" },
+          body: reqBytes
+        });
+        if (!resp.ok) {
+          throw new Error(`Native host binary endpoint returned HTTP ${resp.status}`);
+        }
+        const buf = await resp.arrayBuffer();
+        return decodeNxhbFrame(buf, { opcode, reqId });
+      }
+      return null;
+    },
+    async capabilities() {
+      if (this.bridge && typeof this.bridge.capabilities === "function") {
+        const caps = await this.bridge.capabilities();
+        this.cachedCapabilities = caps;
+        return caps;
+      }
+      try {
+        const frame = await this.dispatchFrame(NXHB_OP.PLATFORM_CAPABILITIES, {});
+        if (frame && frame.status === 0) {
+          const parsed = JSON.parse(textDecoder.decode(frame.payload));
+          const data = parsed?.data ?? parsed;
+          this.cachedCapabilities = data;
+          return data;
+        }
+      } catch {
+      }
+      try {
+        const resp = await fetch("/_nexus/hardware/call", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ op: "platform.capabilities", payload: {} })
+        });
+        if (resp.ok) {
+          const json = await resp.json();
+          const data = json?.data ?? json;
+          this.cachedCapabilities = data;
+          return data;
+        }
+      } catch {
+      }
+      return {
+        adapter_id: "browser-web-fallback",
+        platform: "web",
+        headless: false,
+        native_ui: [],
+        native_os_ops: []
+      };
+    },
+    async present(options) {
+      const strategy = options.strategy ?? "auto";
+      if (strategy === "web") {
+        return {
+          capability: options.capability,
+          requested_strategy: "web",
+          resolution: "html_fallback",
+          cancelled: false,
+          value: null,
+          adapter_id: this.isPresent ? this.platform : "browser-web",
+          platform: this.platform
+        };
+      }
+      if (this.bridge && typeof this.bridge.present === "function") {
+        return await this.bridge.present(options);
+      }
+      const reqPayload = {
+        capability: options.capability,
+        strategy,
+        params: options.params ?? {},
+        fallback_allowed: options.fallbackAllowed ?? true
+      };
+      try {
+        const frame = await this.dispatchFrame(NXHB_OP.PRESENT_NATIVE_UI, reqPayload);
+        if (frame && frame.status === 0) {
+          const parsed = JSON.parse(textDecoder.decode(frame.payload));
+          if (parsed?.data && typeof parsed.data === "object") {
+            return parsed.data;
+          }
+        }
+      } catch {
+      }
+      try {
+        const resp = await fetch("/_nexus/hardware/call", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ op: "ui.present", payload: reqPayload })
+        });
+        if (resp.ok) {
+          const json = await resp.json();
+          if (json?.status === "ok" && json?.data) {
+            return json.data;
+          }
+        }
+      } catch {
+      }
+      const fallbackAllowed = options.fallbackAllowed ?? true;
+      return {
+        capability: options.capability,
+        requested_strategy: strategy,
+        resolution: strategy === "native" || !fallbackAllowed ? "unavailable" : "html_fallback",
+        cancelled: false,
+        value: null,
+        adapter_id: "browser-web-fallback",
+        platform: "web"
+      };
+    }
   });
-  if (typeof window !== "undefined" && window.nexusNative) {
-    const native = window.nexusNative;
-    nativeScope.isPresent = true;
-    nativeScope.platform = native.platform || "unknown";
-    nativeScope.bridge = native;
+  if (typeof window !== "undefined") {
+    const win = window;
+    if (win.nexusNative) {
+      const native = win.nexusNative;
+      nativeScope.isPresent = true;
+      nativeScope.platform = typeof native.platform === "function" ? native.platform() : native.platform || "unknown";
+      nativeScope.bridge = native;
+    }
   }
   var scopeRule4 = (q, body) => {
     if (q === "isPresent")
@@ -14563,7 +14891,7 @@ ${match}</ul>
     return false;
   }
   function shouldIgnoreNode(node) {
-    return Boolean(node.closest && (node.closest("[data-ignore]") || node.closest("pre") || node.closest("code")));
+    return Boolean(node.closest && node.closest("[data-ignore], pre, code"));
   }
   var mutationObserverModule = {
     name: "mutationObserver",
@@ -14581,17 +14909,23 @@ ${match}</ul>
           for (const mutation of mutationsList) {
             if (mutation.type === "childList") {
               hasChildListMutations = true;
-              mutation.addedNodes.forEach((node) => {
+              const added = mutation.addedNodes;
+              for (let i = 0; i < added.length; i++) {
+                const node = added[i];
                 if (node instanceof HTMLElement) {
+                  if (addedThisBatch.has(node))
+                    continue;
                   if (isExternalOverlay(node))
-                    return;
+                    continue;
                   if (shouldIgnoreNode(node))
-                    return;
+                    continue;
                   addedThisBatch.add(node);
-                  stylesheet.adoptSingleElement(node);
                 }
-              });
+              }
             }
+          }
+          if (hasChildListMutations) {
+            advanceEvalFrame();
           }
           if (addedThisBatch.size > 0) {
             corePredictiveEngine.onNodesAdded(addedThisBatch);
@@ -14603,31 +14937,27 @@ ${match}</ul>
             }
           }
           try {
+            addedThisBatch.forEach((node) => {
+              const enhancedTarget = node;
+              if (enhancedTarget[MARKER_KEY] && enhancedTarget[CLEANUP_FUNCTIONS_KEY]) {
+                stylesheet.adoptSingleElement(node);
+                return;
+              }
+              context.processElement(node);
+            });
             for (const mutation of mutationsList) {
               if (mutation.type === "childList") {
-                if (mutation.addedNodes.length > 0) {
-                  mutation.addedNodes.forEach((node) => {
-                    if (node instanceof HTMLElement) {
-                      if (isExternalOverlay(node))
+                if (mutation.removedNodes.length > 0) {
+                  mutation.removedNodes.forEach((node) => {
+                    if (node instanceof Element) {
+                      if (node instanceof HTMLElement && isExternalOverlay(node))
                         return;
-                      if (shouldIgnoreNode(node))
+                      if (node.isConnected || addedThisBatch.has(node) || movedNodes.has(node))
                         return;
-                      const enhancedTarget = node;
-                      if (enhancedTarget[MARKER_KEY] && enhancedTarget[CLEANUP_FUNCTIONS_KEY])
-                        return;
-                      context.processElement(node);
+                      teardownSubtree(node, true);
                     }
                   });
                 }
-                mutation.removedNodes.forEach((node) => {
-                  if (node instanceof Element) {
-                    if (node instanceof HTMLElement && isExternalOverlay(node))
-                      return;
-                    if (node.isConnected || addedThisBatch.has(node) || movedNodes.has(node))
-                      return;
-                    teardownSubtree(node, true);
-                  }
-                });
               } else if (mutation.type === "attributes") {
                 const target = mutation.target;
                 if (!target)
@@ -14904,6 +15234,45 @@ ${decls}
   var _rebuildingBridge = false;
   var compiledClassesSet = /* @__PURE__ */ new Set();
   var pendingClasses = [];
+  var jitDirtyGeneration = 0;
+  var jitFlushedGeneration = 0;
+  var jitFlushScheduled = false;
+  function scheduleJitFlush() {
+    if (jitFlushScheduled || !tailwindCompiler)
+      return;
+    jitFlushScheduled = true;
+    queueMicrotask(() => {
+      jitFlushScheduled = false;
+      flushJitSync();
+    });
+  }
+  function flushJitSync() {
+    if (!tailwindCompiler)
+      return;
+    if (jitDirtyGeneration === jitFlushedGeneration)
+      return;
+    const targetGen = jitDirtyGeneration;
+    try {
+      const compiledCSS = tailwindCompiler.build(Array.from(compiledClassesSet));
+      if (typeof jitSheet.replaceSync === "function") {
+        jitSheet.replaceSync(compiledCSS);
+      }
+      jitFlushedGeneration = targetGen;
+    } catch (err) {
+      /* @__PURE__ */ console.debug("[Nexus] Tailwind JIT batch compile error:", err);
+    }
+    if (jitDirtyGeneration !== jitFlushedGeneration) {
+      scheduleJitFlush();
+    }
+  }
+  function _setJitCompilerForTest(compiler) {
+    tailwindCompiler = compiler;
+    compiledClassesSet.clear();
+    pendingClasses.length = 0;
+    jitDirtyGeneration = 0;
+    jitFlushedGeneration = 0;
+    jitFlushScheduled = false;
+  }
   function coreLoadStylesheet(id) {
     if (!coreCss)
       return { path: id, base: "/", content: "" };
@@ -14944,10 +15313,19 @@ ${decls}
         base: "/",
         loadStylesheet: coreLoadStylesheet
       });
-      await refreshThemeBridge();
-      while (pendingClasses.length > 0) {
-        const { className, el, runtime } = pendingClasses.shift();
+      const initialBatch = pendingClasses.splice(0);
+      for (let i = 0; i < initialBatch.length; i++) {
+        const { className, el, runtime } = initialBatch[i];
         stylesheet.adoptClass(className, el, runtime);
+      }
+      await refreshThemeBridge();
+      if (pendingClasses.length > 0) {
+        const lateBatch = pendingClasses.splice(0);
+        for (let i = 0; i < lateBatch.length; i++) {
+          const { className, el, runtime } = lateBatch[i];
+          stylesheet.adoptClass(className, el, runtime);
+        }
+        flushJitSync();
       }
     })().catch((err) => {
       compilerReadyPromise = null;
@@ -14970,8 +15348,13 @@ ${bridge}`, {
         base: "/",
         loadStylesheet: coreLoadStylesheet
       });
+      const targetGen = jitDirtyGeneration;
       const compiledCSS = tailwindCompiler.build(Array.from(compiledClassesSet));
       jitSheet.replaceSync(compiledCSS);
+      jitFlushedGeneration = targetGen;
+      if (jitDirtyGeneration !== jitFlushedGeneration) {
+        scheduleJitFlush();
+      }
     } catch (err) {
       console.error("[Nexus] Theme bridge refresh failed:", err);
     } finally {
@@ -15086,7 +15469,10 @@ ${bridge}`, {
         this._knownClasses.add(className);
         return;
       }
-      if (el && !el.closest("[data-stylesheet]") && !el.ownerDocument?.documentElement?.hasAttribute("data-stylesheet")) {
+      if (el && !el.ownerDocument?.documentElement?.hasAttribute("data-stylesheet") && !el.closest("[data-stylesheet]")) {
+        return;
+      }
+      if (className.includes("{") || className.includes("}") || className.includes("$") || className.includes("?") || className.includes("<") || className.includes(">") || className.includes("&") || className.includes("=")) {
         return;
       }
       if (!tailwindCompiler) {
@@ -15094,17 +15480,13 @@ ${bridge}`, {
         ensureCompiler().catch((err) => console.error("[Nexus] JIT init failed:", err));
         return;
       }
-      try {
-        if (className.includes("{") || className.includes("}") || className.includes("$") || className.includes("?") || className.includes("<") || className.includes(">") || className.includes("&") || className.includes("=")) {
-          return;
-        }
-        compiledClassesSet.add(className);
-        const compiledCSS = tailwindCompiler.build(Array.from(compiledClassesSet));
-        jitSheet.replaceSync(compiledCSS);
-        this._knownClasses.add(className);
-      } catch (err) {
-        /* @__PURE__ */ console.debug(`Nexus-UX JIT compile check: "${className}":`, err);
-      }
+      compiledClassesSet.add(className);
+      this._knownClasses.add(className);
+      jitDirtyGeneration++;
+      scheduleJitFlush();
+    }
+    flushJitSync() {
+      flushJitSync();
     }
     adoptSignalBinding(el, signalName, runtime) {
       if (!el.hasAttribute("data-class")) {
@@ -16017,13 +16399,12 @@ ${bridge}`, {
   registerScopeProvider("__global", (_, runtime) => runtime.globalSignals());
   var currentEvalDepth = 0;
   var MAX_EVAL_DEPTH = 50;
-  function evaluate(el, expression, runtime, extras = {}) {
+  function evaluate(el, expression, runtime, extras) {
     if (typeof expression !== "string" || !expression || expression.trim() === "")
       return {};
-    const runner = evaluateLater(el, expression, runtime);
-    let res;
-    runner((v) => res = v, extras);
-    return res;
+    const func = compileExpression(expression, el);
+    const scope = getElementScope(el, runtime);
+    return executeCompiledExpression(func, el, expression, scope, runtime, extras);
   }
   function replaceScopeRules(expr) {
     if (!expr.includes("@"))
@@ -16268,7 +16649,7 @@ ${bridge}`, {
   function validateExpression(expression, el) {
     const trimmed = expression.trim();
     let attrName = "";
-    if (el instanceof Element) {
+    if (typeof Element !== "undefined" && el instanceof Element) {
       for (const attr of Array.from(el.attributes)) {
         if (attr.value === expression) {
           attrName = attr.name;
@@ -16301,86 +16682,92 @@ ${bridge}`, {
   }
   var MAX_COMPILED_CACHE_SIZE = 2048;
   var compiledExpressionCache = /* @__PURE__ */ new Map();
-  function evaluateLater(el, expression, runtime, initialExtras = {}) {
-    const processedExpression = preProcessExpression(expression);
-    const scope = getElementScope(el, runtime, initialExtras);
-    let func = compiledExpressionCache.get(processedExpression);
+  var LRU_REFRESH_THRESHOLD = Math.floor(MAX_COMPILED_CACHE_SIZE * 0.75);
+  function compileExpression(expression, el) {
+    let func = compiledExpressionCache.get(expression);
     if (func) {
-      compiledExpressionCache.delete(processedExpression);
-      compiledExpressionCache.set(processedExpression, func);
-    } else {
-      const diagnostic = validateExpression(expression, el);
-      if (diagnostic) {
-        syntaxError(
-          diagnostic.element ? diagnostic.element.tagName.toLowerCase() : "unknown",
-          expression,
-          `${diagnostic.message}
-\u{1F4A1} Suggestion: ${diagnostic.suggestion}`,
-          el instanceof HTMLElement ? el : void 0
-        );
+      if (compiledExpressionCache.size > LRU_REFRESH_THRESHOLD) {
+        compiledExpressionCache.delete(expression);
+        compiledExpressionCache.set(expression, func);
       }
-      try {
-        func = new Function("scope", `with (scope) { return (${processedExpression}) }`);
-      } catch (e) {
-        if (e instanceof SyntaxError) {
-          try {
-            func = new Function("scope", `with (scope) { ${processedExpression} }`);
-          } catch (e2) {
-            if (e2 instanceof SyntaxError) {
-              syntaxError("eval", expression, e2.message, el instanceof HTMLElement ? el : void 0);
-            }
-            throw e2;
-          }
-        } else {
-          throw e;
-        }
-      }
-      if (compiledExpressionCache.size >= MAX_COMPILED_CACHE_SIZE) {
-        const oldestKey = compiledExpressionCache.keys().next().value;
-        if (oldestKey !== void 0) {
-          compiledExpressionCache.delete(oldestKey);
-        }
-      }
-      compiledExpressionCache.set(processedExpression, func);
+      return func;
     }
-    return (receiver, callExtras = {}) => {
-      if (currentEvalDepth > MAX_EVAL_DEPTH) {
-        console.warn(`[Nexus Loop Guard] Stopped runaway evaluation at depth ${currentEvalDepth} for expression: "${expression}"`);
-        receiver(void 0);
-        return;
-      }
-      currentEvalDepth++;
-      advanceEvalFrame();
-      try {
-        const currentScope = callExtras && Object.keys(callExtras).length > 0 ? Object.assign(Object.create(scope), callExtras) : scope;
-        const result = func.call(el, currentScope);
-        if (typeof result === "function") {
-          receiver(result.call(el, currentScope));
-        } else {
-          receiver(result);
-        }
-      } catch (e) {
-        if (e instanceof Promise)
-          throw e;
-        if (e instanceof TypeError && e.message.includes("Cannot read properties of") || e instanceof ReferenceError) {
-          if (runtime.isDevMode) {
-            try {
-              getSelfHealAgent().reportResolutionFailure("expression", expression, {
-                error: e.message,
-                node: el
-              });
-            } catch (_err) {
-            }
+    const processedExpression = preProcessExpression(expression);
+    const diagnostic = validateExpression(expression, el);
+    if (diagnostic) {
+      syntaxError(
+        diagnostic.element ? diagnostic.element.tagName.toLowerCase() : "unknown",
+        expression,
+        `${diagnostic.message}
+\u{1F4A1} Suggestion: ${diagnostic.suggestion}`,
+        el instanceof HTMLElement ? el : void 0
+      );
+    }
+    try {
+      func = new Function("scope", `with (scope) { return (${processedExpression}) }`);
+    } catch (e) {
+      if (e instanceof SyntaxError) {
+        try {
+          func = new Function("scope", `with (scope) { ${processedExpression} }`);
+        } catch (e2) {
+          if (e2 instanceof SyntaxError) {
+            syntaxError("eval", expression, e2.message, el instanceof HTMLElement ? el : void 0);
           }
-          receiver(void 0);
-        } else {
-          console.error(`[Evaluator Error] Expression "${expression}" failed:`, e);
-          evaluationError(expression, toError(e), el);
+          throw e2;
         }
-      } finally {
-        currentEvalDepth--;
+      } else {
+        throw e;
       }
-    };
+    }
+    if (compiledExpressionCache.size >= MAX_COMPILED_CACHE_SIZE) {
+      const oldestKey = compiledExpressionCache.keys().next().value;
+      if (oldestKey !== void 0) {
+        compiledExpressionCache.delete(oldestKey);
+      }
+    }
+    compiledExpressionCache.set(expression, func);
+    return func;
+  }
+  function executeCompiledExpression(func, el, expression, scope, runtime, callExtras) {
+    if (currentEvalDepth > MAX_EVAL_DEPTH) {
+      console.warn(`[Nexus Loop Guard] Stopped runaway evaluation at depth ${currentEvalDepth} for expression: "${expression}"`);
+      return void 0;
+    }
+    currentEvalDepth++;
+    try {
+      const currentScope = callExtras && hasOwnKeys(callExtras) ? Object.assign(Object.create(scope), callExtras) : scope;
+      const result = func.call(el, currentScope);
+      if (typeof result === "function") {
+        return result.call(el, currentScope);
+      }
+      return result;
+    } catch (e) {
+      if (e instanceof Promise)
+        throw e;
+      if (e instanceof TypeError && e.message.includes("Cannot read properties of") || e instanceof ReferenceError) {
+        if (runtime.isDevMode) {
+          try {
+            getSelfHealAgent().reportResolutionFailure("expression", expression, {
+              error: e.message,
+              node: el
+            });
+          } catch (_err) {
+          }
+        }
+        return void 0;
+      } else {
+        console.error(`[Evaluator Error] Expression "${expression}" failed:`, e);
+        evaluationError(expression, toError(e), el);
+        return void 0;
+      }
+    } finally {
+      currentEvalDepth--;
+    }
+  }
+  function hasOwnKeys(obj) {
+    for (const _ in obj)
+      return true;
+    return false;
   }
 
   // ux/src/engine/attributeParser.ts
@@ -16824,13 +17211,16 @@ ${bridge}`, {
         const attrLen = rawAttributes.length;
         for (let index = 0; index < attrLen; index++) {
           const attr = rawAttributes[index];
+          const attrName = attr.name;
+          const c0 = attrName.charCodeAt(0);
+          if (c0 !== 58 && c0 !== 64 && !attrName.startsWith(ATTRIBUTE_PREFIX))
+            continue;
           try {
-            const parsedAttr = this.runtimeContext.parseAttribute(attr.name, this.runtimeContext, element);
+            const parsedAttr = this.runtimeContext.parseAttribute(attrName, this.runtimeContext, element);
             if (parsedAttr?.directive) {
               const compoundKey = parsedAttr.argument ? `${parsedAttr.directive}-${parsedAttr.argument}` : parsedAttr.directive;
               const module = this.attributeModules.get(compoundKey) || this.attributeModules.get(parsedAttr.directive);
               if (module) {
-                const attrName = attr.name;
                 const attrValue = attr.value;
                 handlersToExecute.push({
                   directiveName: parsedAttr.directive,
@@ -16867,20 +17257,22 @@ ${bridge}`, {
               }
             }
           } catch (err) {
-            logger.warn(this.runtimeContext, `[Directive Isolation] Fault in attribute parse for '${attr.name}' on <${element.tagName}>:`, err);
+            logger.warn(this.runtimeContext, `[Directive Isolation] Fault in attribute parse for '${attrName}' on <${element.tagName}>:`, err);
           }
         }
-        handlersToExecute.sort((a, b) => {
-          if (a.directiveName === "signal" && b.directiveName !== "signal")
-            return -1;
-          if (b.directiveName === "signal" && a.directiveName !== "signal")
-            return 1;
-          const indexA = this.directiveOrder.indexOf(a.directiveName);
-          const indexB = this.directiveOrder.indexOf(b.directiveName);
-          const effA = indexA === -1 ? this.directiveOrder.length : indexA;
-          const effB = indexB === -1 ? this.directiveOrder.length : indexB;
-          return effA === effB ? a.originalIndex - b.originalIndex : effA - effB;
-        });
+        if (handlersToExecute.length > 1) {
+          handlersToExecute.sort((a, b) => {
+            if (a.directiveName === "signal" && b.directiveName !== "signal")
+              return -1;
+            if (b.directiveName === "signal" && a.directiveName !== "signal")
+              return 1;
+            const indexA = this.directiveOrder.indexOf(a.directiveName);
+            const indexB = this.directiveOrder.indexOf(b.directiveName);
+            const effA = indexA === -1 ? this.directiveOrder.length : indexA;
+            const effB = indexB === -1 ? this.directiveOrder.length : indexB;
+            return effA === effB ? a.originalIndex - b.originalIndex : effA - effB;
+          });
+        }
         handlersToExecute.forEach((handler) => {
           const enhancedEl = element;
           const fullAttrName = handler.attrName;
@@ -16905,25 +17297,25 @@ ${bridge}`, {
       if (element[IS_TEMPLATE_KEY]) {
         return;
       }
-      const children = Array.from(element.children);
-      const childLen = children.length;
-      for (let i = 0; i < childLen; i++) {
-        const child = children[i];
+      let child = element.firstElementChild;
+      while (child) {
+        const next = child.nextElementSibling;
         if (child instanceof HTMLElement || child instanceof SVGElement) {
           this.processElement(child, forceReWalk, currentIsolation);
         } else if (child instanceof Element && child.classList && child.classList.length > 0) {
           if (currentIsolation !== "style") {
             this.runtimeContext.adoptStyle(child);
-            const grandchildren = Array.from(child.children);
-            const gcLen = grandchildren.length;
-            for (let j = 0; j < gcLen; j++) {
-              const grandchild = grandchildren[j];
+            let grandchild = child.firstElementChild;
+            while (grandchild) {
+              const nextGc = grandchild.nextElementSibling;
               if (grandchild instanceof Element && grandchild.classList && grandchild.classList.length > 0) {
                 this.runtimeContext.adoptStyle(grandchild);
               }
+              grandchild = nextGc;
             }
           }
         }
+        child = next;
       }
     }
   };

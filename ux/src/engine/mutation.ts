@@ -6,6 +6,7 @@ import { CLEANUP_FUNCTIONS_KEY, RUN_EFFECT_RUNNERS_KEY, MARKER_KEY } from './con
 import { teardownSubtree } from './reconciler.ts';
 import { stylesheet, markExternalStylesSettled } from '../modules/attributes/stylesheet.ts';
 import { corePredictiveEngine } from './predictive.ts';
+import { advanceEvalFrame } from './scheduler.ts';
 
 // Module-level state for cross-batch move detection
 const movedNodes = new WeakSet<HTMLElement>();
@@ -19,7 +20,7 @@ function isExternalOverlay(node: HTMLElement): boolean {
 }
 
 function shouldIgnoreNode(node: HTMLElement): boolean {
-  return Boolean(node.closest && (node.closest('[data-ignore]') || node.closest('pre') || node.closest('code')));
+  return Boolean(node.closest && node.closest('[data-ignore], pre, code'));
 }
 
 const mutationObserverModule: ObserverModule = {
@@ -36,25 +37,31 @@ const mutationObserverModule: ObserverModule = {
         let hasChildListMutations = false;
         const now = performance.now();
 
-        // Pre-pass: collect all added nodes in this batch of mutations first
+        // Pre-pass: classify and collect all valid added nodes once per batch
         for (const mutation of mutationsList) {
           if (mutation.type === 'childList') {
             hasChildListMutations = true;
-            mutation.addedNodes.forEach(node => {
+            const added = mutation.addedNodes;
+            for (let i = 0; i < added.length; i++) {
+              const node = added[i];
               if (node instanceof HTMLElement) {
-                if (isExternalOverlay(node)) return;
-                if (shouldIgnoreNode(node)) return;
+                if (addedThisBatch.has(node)) continue;
+                if (isExternalOverlay(node)) continue;
+                if (shouldIgnoreNode(node)) continue;
                 addedThisBatch.add(node);
-                stylesheet.adoptSingleElement(node);
               }
-            });
+            }
           }
+        }
+
+        // Invalidate scope-stack and scheduler-domain frame caches on DOM structure changes
+        if (hasChildListMutations) {
+          advanceEvalFrame();
         }
 
         if (addedThisBatch.size > 0) {
           corePredictiveEngine.onNodesAdded(addedThisBatch);
         }
-
 
         // Purge stale moved node entries (>2 frames old ≈ 32ms)
         for (const [node, ts] of movedNodeTimers) {
@@ -65,28 +72,29 @@ const mutationObserverModule: ObserverModule = {
         }
 
         try {
+          // Process classified added nodes once (avoiding redundant closest() and style adoption)
+          addedThisBatch.forEach(node => {
+            const enhancedTarget = node as NexusEnhancedElement;
+            if (enhancedTarget[MARKER_KEY] && enhancedTarget[CLEANUP_FUNCTIONS_KEY]) {
+              // Moved/already-initialized node: only adopt styles if needed
+              stylesheet.adoptSingleElement(node);
+              return;
+            }
+            context.processElement(node);
+          });
+
           for (const mutation of mutationsList) {
             if (mutation.type === 'childList') {
-              if (mutation.addedNodes.length > 0) {
-                mutation.addedNodes.forEach(node => {
-                  if (node instanceof HTMLElement) {
-                    if (isExternalOverlay(node)) return;
-                    if (shouldIgnoreNode(node)) return;
-                    const enhancedTarget = node as NexusEnhancedElement;
-                    if (enhancedTarget[MARKER_KEY] && enhancedTarget[CLEANUP_FUNCTIONS_KEY]) return;
-                    context.processElement(node as HTMLElement);
+              if (mutation.removedNodes.length > 0) {
+                mutation.removedNodes.forEach(node => {
+                  if (node instanceof Element) {
+                    if (node instanceof HTMLElement && isExternalOverlay(node)) return;
+                    if (node.isConnected || addedThisBatch.has(node as HTMLElement) || movedNodes.has(node as HTMLElement)) return;
+
+                    teardownSubtree(node, true);
                   }
                 });
               }
-
-              mutation.removedNodes.forEach(node => {
-                if (node instanceof Element) {
-                  if (node instanceof HTMLElement && isExternalOverlay(node)) return;
-                  if (node.isConnected || addedThisBatch.has(node as HTMLElement) || movedNodes.has(node as HTMLElement)) return;
-
-                  teardownSubtree(node, true);
-                }
-              });
 
               // NOTE: Removed RUN_EFFECT_RUNNERS_KEY pulse here.
               // Pulsing parent effects on childList mutations created microtask storms:

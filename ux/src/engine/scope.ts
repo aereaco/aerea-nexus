@@ -106,7 +106,7 @@ export function getDataStack(element: HTMLElement | Text | Comment | Element): R
           stack.push(...shadow[DATA_STACK_KEY]!);
         }
         curr = (parent as ShadowRoot).host;
-      } else if (parent instanceof DocumentFragment) {
+      } else if (typeof DocumentFragment !== 'undefined' && parent instanceof DocumentFragment) {
         curr = (parent as any).host || (curr as any).__scopeParent || null;
       } else {
         curr = parent;
@@ -309,35 +309,38 @@ export function parseGhostKeys(expression: string): {
 export function createScopeProxy(
   stateRef: { value: Record<string, unknown> },
   onSet?: (key: string, value: unknown) => void,
-  onTrigger?: () => void
+  _onTrigger?: () => void
 ): Record<string, unknown> {
   return new Proxy({}, {
     has(_, key) { 
       const target = stateRef.value;
-      if (typeof key === 'string') track(target, key);
+      if (typeof key === 'string' && !(target as any)?.__v_isReactive) track(target, key);
       return Reflect.has(target, key); 
     },
     get(_, key) { 
       const target = stateRef.value;
-      if (typeof key === 'string') track(target, key);
+      if (typeof key === 'string' && !(target as any)?.__v_isReactive) track(target, key);
       return Reflect.get(target, key); 
     },
     set(_, key, value) {
       const target = stateRef.value;
+      const isReactiveTarget = Boolean((target as any)?.__v_isReactive);
       const hadKey = typeof key === 'string' && Reflect.has(target, key);
       const oldVal = Reflect.get(target, key);
       const res = Reflect.set(target, key, value);
       if (hadKey && Object.is(oldVal, value)) {
         return res;
       }
-      if (typeof key === 'string') trigger(target, key);
+      if (typeof key === 'string' && !isReactiveTarget) {
+        trigger(target, key);
+        if (!hadKey) trigger(target, Symbol.for('iterate'));
+      }
       if (onSet) onSet(key as string, value);
-      if (onTrigger) onTrigger();
       return res;
     },
     ownKeys() { 
       const target = stateRef.value;
-      track(target, Symbol.for('iterate'));
+      if (!(target as any)?.__v_isReactive) track(target, Symbol.for('iterate'));
       return Reflect.ownKeys(target); 
     },
     getOwnPropertyDescriptor(_, key) { 
@@ -381,7 +384,7 @@ export function getElementScope(
     if (cached) return cached;
   }
 
-  const reflectProxy = createReflectProxy(runtime, el instanceof Element ? el : undefined);
+  const reflectProxy = createReflectProxy(runtime, (typeof Element !== 'undefined' && el instanceof Element) ? el : undefined);
 
   let cachedDataStack: Record<string, unknown>[] | null = null;
   let lastFrame = -1;

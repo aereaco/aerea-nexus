@@ -39,7 +39,8 @@ import {
 import {
   CLEANUP_FUNCTIONS_KEY,
   ROOT_SELECTOR,
-  IS_TEMPLATE_KEY
+  IS_TEMPLATE_KEY,
+  ATTRIBUTE_PREFIX
 } from './consts.ts';
 
 import * as reactivity from './reactivity.ts'; 
@@ -561,13 +562,17 @@ export class ModuleCoordinator {
       const attrLen = rawAttributes.length;
       for (let index = 0; index < attrLen; index++) {
         const attr = rawAttributes[index];
+        const attrName = attr.name;
+        const c0 = attrName.charCodeAt(0);
+        // Fast-path skip ordinary HTML attributes (class, id, href, src, aria-*, role, type, etc.)
+        if (c0 !== 58 && c0 !== 64 && !attrName.startsWith(ATTRIBUTE_PREFIX)) continue;
+
         try {
-          const parsedAttr = this.runtimeContext.parseAttribute(attr.name, this.runtimeContext, element);
+          const parsedAttr = this.runtimeContext.parseAttribute(attrName, this.runtimeContext, element);
           if (parsedAttr?.directive) {
             const compoundKey = parsedAttr.argument ? `${parsedAttr.directive}-${parsedAttr.argument}` : parsedAttr.directive;
             const module = this.attributeModules.get(compoundKey) || this.attributeModules.get(parsedAttr.directive);
             if (module) {
-              const attrName = attr.name;
               const attrValue = attr.value;
               handlersToExecute.push({
                 directiveName: parsedAttr.directive,
@@ -604,19 +609,21 @@ export class ModuleCoordinator {
             }
           }
         } catch (err) {
-          logger.warn(this.runtimeContext, `[Directive Isolation] Fault in attribute parse for '${attr.name}' on <${element.tagName}>:`, err);
+          logger.warn(this.runtimeContext, `[Directive Isolation] Fault in attribute parse for '${attrName}' on <${element.tagName}>:`, err);
         }
       }
 
-      handlersToExecute.sort((a, b) => {
-        if (a.directiveName === 'signal' && b.directiveName !== 'signal') return -1;
-        if (b.directiveName === 'signal' && a.directiveName !== 'signal') return 1;
-        const indexA = this.directiveOrder.indexOf(a.directiveName);
-        const indexB = this.directiveOrder.indexOf(b.directiveName);
-        const effA = indexA === -1 ? this.directiveOrder.length : indexA;
-        const effB = indexB === -1 ? this.directiveOrder.length : indexB;
-        return effA === effB ? a.originalIndex - b.originalIndex : effA - effB;
-      });
+      if (handlersToExecute.length > 1) {
+        handlersToExecute.sort((a, b) => {
+          if (a.directiveName === 'signal' && b.directiveName !== 'signal') return -1;
+          if (b.directiveName === 'signal' && a.directiveName !== 'signal') return 1;
+          const indexA = this.directiveOrder.indexOf(a.directiveName);
+          const indexB = this.directiveOrder.indexOf(b.directiveName);
+          const effA = indexA === -1 ? this.directiveOrder.length : indexA;
+          const effB = indexB === -1 ? this.directiveOrder.length : indexB;
+          return effA === effB ? a.originalIndex - b.originalIndex : effA - effB;
+        });
+      }
 
       handlersToExecute.forEach(handler => {
         const enhancedEl = element as NexusEnhancedElement;
@@ -652,25 +659,26 @@ export class ModuleCoordinator {
     // Both HTMLElement and SVGElement subtrees are fully processed so that
     // declarative directives (data-for, data-bind-*, data-flow-edges, ...) work
     // inside <svg> just as they do in HTML.
-    const children = Array.from(element.children);
-    const childLen = children.length;
-    for (let i = 0; i < childLen; i++) {
-      const child = children[i];
+    // Direct sibling traversal avoids allocating an Array copy per element.
+    let child = element.firstElementChild;
+    while (child) {
+      const next = child.nextElementSibling;
       if (child instanceof HTMLElement || child instanceof SVGElement) {
         this.processElement(child as unknown as HTMLElement, forceReWalk, currentIsolation);
       } else if (child instanceof Element && child.classList && child.classList.length > 0) {
         if (currentIsolation !== 'style') {
           this.runtimeContext.adoptStyle(child as unknown as HTMLElement);
-          const grandchildren = Array.from(child.children);
-          const gcLen = grandchildren.length;
-          for (let j = 0; j < gcLen; j++) {
-            const grandchild = grandchildren[j];
+          let grandchild = child.firstElementChild;
+          while (grandchild) {
+            const nextGc = grandchild.nextElementSibling;
             if (grandchild instanceof Element && grandchild.classList && grandchild.classList.length > 0) {
               this.runtimeContext.adoptStyle(grandchild as unknown as HTMLElement);
             }
+            grandchild = nextGc;
           }
         }
       }
+      child = next;
     }
   }
 }

@@ -105,7 +105,25 @@ const forModule: AttributeModule = {
       (el as any)[IS_TEMPLATE_KEY] = true;
     }
 
-    const keyExpr = el.getAttribute('data-key') || el.getAttribute(':key');
+    const rawKeyExpr = el.getAttribute('data-key') || el.getAttribute(':key');
+    const keyExpr = rawKeyExpr ? rawKeyExpr.trim() : null;
+
+    // Pre-compile fast-path key extractor for common patterns (item.id, item, index)
+    // to avoid full NEG evaluation + Proxy scope assembly per item on every update.
+    let fastKeyExtractor: ((item: unknown, index: number) => unknown) | null = null;
+    if (keyExpr) {
+      if (keyExpr === itemKey) {
+        fastKeyExtractor = (item) => item;
+      } else if (indexKey && keyExpr === indexKey) {
+        fastKeyExtractor = (_item, index) => index;
+      } else if (keyExpr.startsWith(`${itemKey}.`)) {
+        const prop = keyExpr.slice(itemKey.length + 1);
+        if (/^[a-zA-Z_$][\w$]*$/.test(prop)) {
+          fastKeyExtractor = (item) => (item != null && typeof item === 'object' ? (item as Record<string, unknown>)[prop] : undefined);
+        }
+      }
+    }
+
     const disposeNodes = (nodes: Node[]) => {
       nodes.forEach(n => {
         teardownSubtree(n, true);
@@ -118,15 +136,20 @@ const forModule: AttributeModule = {
     const cleanup = runtime.bind(el, itemsExpr, (evaluated) => {
       const items = evaluated as unknown as unknown[];
       if (!Array.isArray(items)) return;
-        
 
         const currentKeys = new Set();
         const nextNodes: Node[] = [];
         const newlyCreatedNodes: ForNode[] = [];
 
-        items.forEach((item, index) => {
+        for (let index = 0; index < items.length; index++) {
+          const item = items[index];
           let key: any;
-          if (keyExpr) {
+          if (fastKeyExtractor) {
+            const extracted = fastKeyExtractor(item, index);
+            if (extracted !== undefined && extracted !== null) {
+              key = extracted;
+            }
+          } else if (keyExpr) {
             try {
               const extras: Record<string, unknown> = { [itemKey]: item };
               if (indexKey) extras[indexKey] = index;
@@ -169,7 +192,8 @@ const forModule: AttributeModule = {
               ? Array.from((clone as DocumentFragment).childNodes).filter(isFlowNode) as ForNode[]
               : [clone as ForNode];
 
-            nodes.forEach(n => {
+            for (let ni = 0; ni < nodes.length; ni++) {
+              const n = nodes[ni];
               if (isFlowNode(n)) {
                 (n as any)._ux_key = key;
                 (n as any)._nexus_key = key;
@@ -185,25 +209,27 @@ const forModule: AttributeModule = {
                   n.style.display = '';
                   n.removeAttribute('data-for');
                   delete (n as any)[IS_TEMPLATE_KEY];
-                }
-
-                // Remove stale markers from blueprint clone so processElement re-walks freshly
-                const cleanClonedMarkers = (target: Node) => {
-                  delete (target as any)[MARKER_KEY];
-                  delete (target as any)[CLEANUP_FUNCTIONS_KEY];
-                  if (target.childNodes) {
-                    target.childNodes.forEach(cleanClonedMarkers);
+                  // Only clean cloned markers if a non-native DOM shim copied Symbol expandos
+                  if ((n as any)[MARKER_KEY] || (n as any)[CLEANUP_FUNCTIONS_KEY]) {
+                    const cleanClonedMarkers = (target: Node) => {
+                      delete (target as any)[MARKER_KEY];
+                      delete (target as any)[CLEANUP_FUNCTIONS_KEY];
+                      if (target.childNodes) {
+                        target.childNodes.forEach(cleanClonedMarkers);
+                      }
+                    };
+                    cleanClonedMarkers(n);
                   }
-                };
-                cleanClonedMarkers(n);
+                }
 
                 newlyCreatedNodes.push(n);
               }
-            });
+            }
             mountedMap.set(key, nodes);
           } else {
             // Update Existing Scope
-            nodes.forEach(n => {
+            for (let ni = 0; ni < nodes.length; ni++) {
+              const n = nodes[ni];
               if (isFlowNode(n)) {
                 const enhanced = n as any;
                 const stack = enhanced[LOCAL_SCOPES_KEY] || enhanced[DATA_STACK_KEY] || enhanced[Symbol.for('__nexus_local_scopes__')] || enhanced[Symbol.for('__data_stack__')];
@@ -223,10 +249,12 @@ const forModule: AttributeModule = {
                   addScopeToNode(n, runtime.shallowReactive(scope), el);
                 }
               }
-            });
+            }
           }
-          nextNodes.push(...nodes);
-        });
+          for (let ni = 0; ni < nodes.length; ni++) {
+            nextNodes.push(nodes[ni]);
+          }
+        }
 
         // Remove old nodes
         for (const [key, nodes] of mountedMap.entries()) {
@@ -262,9 +290,9 @@ const forModule: AttributeModule = {
 
       // Process newly created nodes AFTER they are connected to the DOM tree so
       // engine directives (e.g. stylesheet adoptClass) find ancestor context.
-      newlyCreatedNodes.forEach(n => {
-        runtime.processElement(n, true);
-      });
+      for (let i = 0; i < newlyCreatedNodes.length; i++) {
+        runtime.processElement(newlyCreatedNodes[i], false);
+      }
     });
 
     return () => {
