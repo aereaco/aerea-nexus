@@ -7844,7 +7844,7 @@ ${match}</ul>
           }
           return null;
         };
-        state = runtime.shallowReactive({
+        state = runtime.reactive({
           path: initialPath,
           params: {},
           query: {},

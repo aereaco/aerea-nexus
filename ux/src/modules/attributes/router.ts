@@ -698,8 +698,10 @@ export const routerAttributeModule: AttributeModule = {
       };
 
       // 1. Create Reactive State
-      // shallowReactive prevents deep proxying of HTMLElements held in routes.
-      state = runtime.shallowReactive<RouterState>({
+      // Reactive router state (canObserve already skips DOM Nodes/HTMLElements).
+      // Must be deeply reactive so in-place PageTab mutations (tab.source, tab.isLoading,
+      // tab.meta) and tabPaths/tabMeta maps trigger bound <tab-content> outlets.
+      state = runtime.reactive<RouterState>({
         path: initialPath,
         params: {},
         query: {},
