@@ -283,8 +283,14 @@ function scanDirectory(
         currentDirRoute = rootMeta.route || (parentRoute ? `${parentRoute}/${subDir.name}` : `/${subDir.name}`);
       } else if (subCategory !== undefined) {
         // Directory WITHOUT index.html -> Emit routeless collapsible submenu
-        const submenuId = `${subDir.name}-menu`;
-        const submenuTitle = subDir.name.charAt(0).toUpperCase() + subDir.name.slice(1);
+        const ACRONYMS = new Set(["io", "ux", "ui", "api", "iam", "erp", "adr", "db", "cli", "sdk", "ci", "cd"]);
+        const cleanPrefix = parentRoute ? parentRoute.replace(/^\/+/, "").replace(/-menu$/, "") : "";
+        const submenuId = cleanPrefix ? `${cleanPrefix}-${subDir.name}-menu` : `${subDir.name}-menu`;
+        const submenuTitle = subDir.name
+          .split(/[-_]+/)
+          .filter(Boolean)
+          .map((w) => ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1))
+          .join(" ");
         list.push({
           id: submenuId,
           explicitRoute: "",
@@ -346,24 +352,31 @@ function resolveLineage(item: RawManifestEntry, rawMap: Map<string, RawManifestE
     current = parentEntry;
   }
 
-  // Synthesize canonical chained route
+  // Synthesize canonical chained route (strip internal -menu suffixes from URL segments)
   let canonicalRoute = "";
   if (chain[0].explicitRoute && chain[0].explicitRoute !== "/" && chain[0] !== item) {
-    const subSegments = chain.slice(1).map((x) => x.id);
+    const subSegments = chain.slice(1).map((x) => x.id.replace(/-menu$/, ""));
     canonicalRoute = `${chain[0].explicitRoute.replace(/\/$/, "")}/${subSegments.join("/")}`;
   } else {
-    const segments = chain.map((x) => (x.id === "home" ? "" : x.id)).filter(Boolean);
+    const segments = chain.map((x) => (x.id === "home" ? "" : x.id.replace(/-menu$/, ""))).filter(Boolean);
     canonicalRoute = "/" + segments.join("/");
   }
 
-  // Synthesize canonical parent route
+  // Synthesize canonical parent route (preserve submenu id directly when parent is a routeless folder)
   let canonicalParent: string | null = null;
   if (chain.length > 1) {
-    const parentChain = chain.slice(0, -1);
-    const parentSegments = parentChain.map((x) => (x.id === "home" ? "" : x.id)).filter(Boolean);
-    canonicalParent = "/" + parentSegments.join("/");
+    const directParent = chain[chain.length - 2];
+    if (directParent.path === "" && directParent.id.endsWith("-menu")) {
+      canonicalParent = directParent.id;
+    } else {
+      const parentChain = chain.slice(0, -1);
+      const parentSegments = parentChain.map((x) => (x.id === "home" ? "" : x.id.replace(/-menu$/, ""))).filter(Boolean);
+      canonicalParent = "/" + parentSegments.join("/");
+    }
   } else {
-    canonicalParent = item.parent.startsWith("/") ? item.parent : "/" + item.parent;
+    canonicalParent = item.parent.endsWith("-menu")
+      ? item.parent.replace(/^\/+/, "")
+      : (item.parent.startsWith("/") ? item.parent : "/" + item.parent);
   }
 
   return {
@@ -401,10 +414,8 @@ export function generateManifest(): RouteManifestEntry[] {
       allRaw.push(...scanDirectory("labs", "/_pages/labs", false, undefined, "Labs"));
     }
     if (dirExists("docs")) {
-      // Scan top-level published docs pages (changelog.md, license.md, readme.md, reference.md, spec.md)
-      const docEntries = scanDirectory("docs", "/_pages/docs", false, undefined, "Docs").filter(
-        (e) => !e.path.startsWith("/_pages/docs/io/") && !e.path.startsWith("/_pages/docs/ux/") && e.id !== "io-menu" && e.id !== "ux-menu"
-      );
+      // Scan all docs pages and subfolders (IO, UX, Legacy) as collapsible Docs hierarchy
+      const docEntries = scanDirectory("docs", "/_pages/docs", false, undefined, "Docs");
       allRaw.push(...docEntries);
     }
     if (dirExists("platform/_internal")) {

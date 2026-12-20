@@ -83,8 +83,8 @@
       </a>
     </li>
 
-    <!-- Sub Branch Item (e.g. Profile 3) -->
-    <li data-show="item.children && item.children.length > 0" class="cursor-pointer"
+    <!-- Sub Branch Item (Routed Branch) -->
+    <li data-show="item.children && item.children.length > 0 && !item.meta?.isSubmenu && item.href" class="cursor-pointer"
       data-bind-data-drag-item="cat?.itemsDraggable ? '' : null" data-signal="{ open: false }"
       data-on-contextmenu_prevent_stop="ctxMenu = { open: true, x: $evt.clientX, y: $evt.clientY, type: 'nav', target: item, source: 'sidebar' }">
       <div class="flex rounded-lg transition-colors" data-class="{ 'menu-active active bg-primary text-primary-content font-semibold shadow-sm': (collapsed && !hovered && !sidebarOpen) && item.href && ((router.activePageTab?.route || router.path) === item.href || (item.href !== '/' && (router.activePageTab?.route || router.path || '').startsWith(item.href))), 'text-primary font-medium bg-base-200/40': (!collapsed || hovered || sidebarOpen) && item.href !== '/' && (router.activePageTab?.route || router.path || '').startsWith(item.href) && (router.activePageTab?.route || router.path) !== item.href }">
@@ -108,6 +108,31 @@
         data-class="{ 'h-auto opacity-100': open && (!collapsed || hovered || sidebarOpen), 'h-0 opacity-0 pointer-events-none': (collapsed && !hovered && !sidebarOpen) || !open }"
         data-drag="item.children">
         <!-- RECURSIVE TEMPLATE: Calls itself for infinite arbitrary sub-levels! -->
+        <template data-if="open && (!collapsed || hovered || sidebarOpen)">
+          <template data-for="item in item.children" data-template="#sidebar-sub-menu-item"></template>
+        </template>
+      </ul>
+    </li>
+
+    <!-- Sub Branch Item (Routeless Collapsible Folder) -->
+    <li data-show="item.children && item.children.length > 0 && (item.meta?.isSubmenu || !item.href)" class="cursor-pointer"
+      data-signal="{ open: false }">
+      <div class="flex items-center justify-between rounded-lg transition-colors"
+        data-class="{ 'text-primary bg-base-200/50 font-medium': (!collapsed || hovered || sidebarOpen) && item.children?.some(c => c.href && (router.activePageTab?.route || router.path || '').startsWith(c.href)) }"
+        data-on-click="open = !open">
+        <span class="grow flex items-center gap-2 whitespace-nowrap">
+          <iconify-icon data-bind-icon="open ? 'material-symbols-light:folder-open-outline' : (item.icon || item.meta?.icon || 'material-symbols-light:folder-outline')" class="shrink-0 text-xl" aria-hidden="true"></iconify-icon>
+          <span class="whitespace-nowrap sidebar-label" data-bind="item.title"></span>
+        </span>
+        <button type="button" class="btn btn-circle btn-xs btn-ghost hover:bg-accent/60 sidebar-chevron"
+          data-class="{ 'bg-accent/20': open }">
+          <iconify-icon icon="material-symbols-light:chevron-forward" class="shrink-0 text-xl transition-transform" aria-hidden="true"
+            data-class="{ 'rotate-90': open }"></iconify-icon>
+        </button>
+      </div>
+      <ul
+        class="menu-dropdown menu-dropdown-show overflow-hidden [interpolate-size:allow-keywords] transition-[height,opacity] duration-300 ease-in-out"
+        data-class="{ 'h-auto opacity-100': open && (!collapsed || hovered || sidebarOpen), 'h-0 opacity-0 pointer-events-none': (collapsed && !hovered && !sidebarOpen) || !open }">
         <template data-if="open && (!collapsed || hovered || sidebarOpen)">
           <template data-for="item in item.children" data-template="#sidebar-sub-menu-item"></template>
         </template>
@@ -264,24 +289,27 @@
                   </ul>
                 </li>
 
-                <!-- Case B: Routeless Submenu (DaisyUI collapsible submenu row: clicking row toggles children, no navigation) -->
+                <!-- Case B: Routeless Submenu (DaisyUI collapsible folder row: aligned with Case A & leaf items) -->
                 <li data-show="item.children && item.children.length > 0 && (item.meta?.isSubmenu || !item.href)"
                   class="cursor-pointer" data-bind-data-drag-item="cat.itemsDraggable && item.href !== '/' ? '' : null"
                   data-signal="{ open: false }">
-                  <div class="flex items-center justify-between py-1.5 px-3 rounded-lg hover:bg-base-200/60 transition-colors"
-                    data-class="{ 'menu-active active bg-primary text-primary-content font-semibold shadow-sm': (collapsed && !hovered && !sidebarOpen) && item.children?.some(c => (router.activePageTab?.route || router.path || '').startsWith(c.href)), 'text-primary bg-base-200/50 font-medium': (!collapsed || hovered || sidebarOpen) && item.children?.some(c => (router.activePageTab?.route || router.path || '').startsWith(c.href)) }"
+                  <div class="flex items-center rounded-lg transition-colors"
+                    data-class="{ 'menu-active active bg-primary text-primary-content font-semibold shadow-sm': (collapsed && !hovered && !sidebarOpen) && item.children?.some(c => c.href && (router.activePageTab?.route || router.path || '').startsWith(c.href)), 'text-primary bg-base-200/40 font-medium': (!collapsed || hovered || sidebarOpen) && item.children?.some(c => c.href && (router.activePageTab?.route || router.path || '').startsWith(c.href)) }"
                     data-on-click="open = !open">
-                    <div class="flex items-center gap-2">
-                      <iconify-icon data-bind-icon="item.icon || item.meta?.icon || 'material-symbols-light:folder-outline'"
-                        class="shrink-0 text-xl opacity-70" aria-hidden="true"></iconify-icon>
-                      <span class="whitespace-nowrap font-medium sidebar-label"
+                    <span class="grow flex items-center whitespace-nowrap">
+                      <iconify-icon data-bind-icon="open ? 'material-symbols-light:folder-open-outline' : (item.icon || item.meta?.icon || 'material-symbols-light:folder-outline')"
+                        class="shrink-0 pe-2 text-2xl" aria-hidden="true"></iconify-icon>
+                      <span class="whitespace-nowrap sidebar-label"
                         data-bind="item.title"></span>
-                    </div>
-                    <iconify-icon icon="material-symbols-light:chevron-forward" class="shrink-0 text-xl sidebar-chevron" aria-hidden="true"
-                      data-class="{ 'rotate-90': open }"></iconify-icon>
+                    </span>
+                    <button type="button" class="btn btn-circle btn-xs hover:bg-accent/60 sidebar-chevron"
+                      data-class="{ 'bg-accent/20': open }">
+                      <iconify-icon icon="material-symbols-light:chevron-forward" class="shrink-0 text-2xl transition-transform" aria-hidden="true"
+                        data-class="{ 'rotate-90': open }"></iconify-icon>
+                    </button>
                   </div>
                   <ul
-                    class="menu-dropdown menu-dropdown-show ms-6 overflow-hidden [interpolate-size:allow-keywords] transition-[height,opacity] duration-300 ease-in-out"
+                    class="menu-dropdown menu-dropdown-show ms-8 overflow-hidden [interpolate-size:allow-keywords] transition-[height,opacity] duration-300 ease-in-out"
                     data-class="{ 'h-auto opacity-100': open && (!collapsed || hovered || sidebarOpen), 'h-0 opacity-0 pointer-events-none': (collapsed && !hovered && !sidebarOpen) || !open }"
                     data-drag="item.children">
                     <template data-if="open && (!collapsed || hovered || sidebarOpen)">

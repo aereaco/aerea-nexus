@@ -8411,10 +8411,12 @@ ${match}</ul>
               }
               const rootPages = [];
               const attachChild = (nodes, item, targetParentRoute) => {
+                const cleanTargetId = targetParentRoute.replace(/^\/+/, "");
                 for (const node of nodes) {
-                  if (node.href === targetParentRoute || node.id === targetParentRoute) {
+                  const nodeId = node.id;
+                  if (node.href && node.href === targetParentRoute || nodeId === targetParentRoute || nodeId === cleanTargetId) {
                     node.children = node.children || [];
-                    if (!node.children.some((c) => c.href && c.href === item.href || c.id === item.id)) {
+                    if (!node.children.some((c) => c.href && item.href && c.href === item.href || c.id === item.id)) {
                       node.children.push(item);
                       node.children.sort(compareByOrderAndTitle);
                     }

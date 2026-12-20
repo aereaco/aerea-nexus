@@ -814,10 +814,16 @@ export const routerAttributeModule: AttributeModule = {
 
             const rootPages: DiscoveredPage[] = [];
             const attachChild = (nodes: DiscoveredPage[], item: DiscoveredPage, targetParentRoute: string): boolean => {
+              const cleanTargetId = targetParentRoute.replace(/^\/+/, '');
               for (const node of nodes) {
-                if (node.href === targetParentRoute || (node as any).id === targetParentRoute) {
+                const nodeId = (node as any).id;
+                if (
+                  (node.href && node.href === targetParentRoute) ||
+                  nodeId === targetParentRoute ||
+                  nodeId === cleanTargetId
+                ) {
                   node.children = node.children || [];
-                  if (!node.children.some((c) => (c.href && c.href === item.href) || (c as any).id === (item as any).id)) {
+                  if (!node.children.some((c) => (c.href && item.href && c.href === item.href) || (c as any).id === (item as any).id)) {
                     node.children.push(item);
                     node.children.sort(compareByOrderAndTitle);
                   }
