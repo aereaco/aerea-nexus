@@ -429,10 +429,10 @@ export function scanScrollContainers(): void {
   for (let i = 0; i < candidates.length; i++) {
     const el = candidates[i];
     if (!(el instanceof HTMLElement)) continue;
-    // Fast-path skip containers that already have an overlay scrollbar or are hidden
-    // before invoking getComputedStyle() (avoids forced style/layout recalculation).
+    // Fast-path skip containers that already have an overlay scrollbar or are explicitly hidden
+    // without reading offsetParent (which forces a synchronous layout reflow inside rAF).
     if ((el as any).__scrollbarInstance || overlayInstances.has(el)) continue;
-    if (el.offsetParent === null && el !== document.body && el !== document.documentElement) continue;
+    if (el.hidden || el.style.display === 'none') continue;
     if (isScrollContainer(el)) {
       attachOverlayScrollbar(el, false);
     }

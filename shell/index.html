@@ -18,8 +18,9 @@
           script: { src: 'https://cdn.jsdelivr.net/npm/iconify-icon@3.0.0/dist/iconify-icon.min.js' }
         }
       }"
-  data-signal="{ appReady: false, rtl: localStorage.rtl === 'true', zoom: Number(localStorage.zoom) || 1, tempZoom: Number(localStorage.zoom) || 1 }"
-  data-effect="if (!appReady && router?.pageTabs?.length && !router?.activePageTab?.isLoading) { appReady = true; }"
+  data-signal="{ appReady: false, jitReady: Boolean(window.__nexusJitReady), rtl: localStorage.rtl === 'true', zoom: Number(localStorage.zoom) || 1, tempZoom: Number(localStorage.zoom) || 1 }"
+  data-on-ux-jit-ready_document="jitReady = true"
+  data-effect="if (!appReady && jitReady && router?.pageTabs?.length && !router?.activePageTab?.isLoading) { appReady = true; }"
   data-bind-dir="rtl ? 'rtl' : 'ltr'" data-bind-style="{ fontSize: (zoom || 1) + 'rem' }">
 
 <head>
@@ -65,11 +66,18 @@
       pointer-events: none !important;
     }
 
-    /* CLS prevention: reserve viewport and async shell slot dimensions before JIT & component loads */
+    /* CLS prevention: reserve viewport, Iconify intrinsic box, and async shell slot dimensions */
     html,
     body {
       height: 100%;
       margin: 0;
+    }
+
+    iconify-icon {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      vertical-align: -0.125em;
     }
 
     layout-header {

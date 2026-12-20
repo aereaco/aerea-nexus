@@ -361,8 +361,17 @@ async function ensureCompiler(): Promise<void> {
       }
       flushJitSync();
     }
+
+    (globalThis as Record<string, unknown>).__nexusJitReady = true;
+    if (typeof document !== 'undefined') {
+      document.dispatchEvent(new CustomEvent('ux-jit-ready'));
+    }
   })().catch((err: unknown) => {
     compilerReadyPromise = null;
+    (globalThis as Record<string, unknown>).__nexusJitReady = true;
+    if (typeof document !== 'undefined') {
+      document.dispatchEvent(new CustomEvent('ux-jit-ready'));
+    }
     console.error('[Nexus] Tailwind JIT init failed:', err);
     throw err;
   });

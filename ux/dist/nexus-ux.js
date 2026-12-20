@@ -9654,7 +9654,7 @@ ${match}</ul>
         continue;
       if (el.__scrollbarInstance || overlayInstances.has(el))
         continue;
-      if (el.offsetParent === null && el !== document.body && el !== document.documentElement)
+      if (el.hidden || el.style.display === "none")
         continue;
       if (isScrollContainer(el)) {
         attachOverlayScrollbar(el, false);
@@ -15805,8 +15805,16 @@ ${decls}
         }
         flushJitSync();
       }
+      globalThis.__nexusJitReady = true;
+      if (typeof document !== "undefined") {
+        document.dispatchEvent(new CustomEvent("ux-jit-ready"));
+      }
     })().catch((err) => {
       compilerReadyPromise = null;
+      globalThis.__nexusJitReady = true;
+      if (typeof document !== "undefined") {
+        document.dispatchEvent(new CustomEvent("ux-jit-ready"));
+      }
       console.error("[Nexus] Tailwind JIT init failed:", err);
       throw err;
     });
