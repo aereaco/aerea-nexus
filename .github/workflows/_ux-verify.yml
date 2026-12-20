@@ -1,0 +1,57 @@
+name: Nexus-UX Verify & Browser Smoke
+
+on:
+  workflow_call:
+    inputs:
+      upload_artifacts:
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  ux-verify:
+    name: Nexus-UX Type-Check, Tests, Build & Production Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Type-Check, Full UX Test Suite, Production Build & Compression Budgets
+        run: deno run -A scripts/verify-ux.ts
+
+      - name: Install Playwright Chromium for Production Bundle Smoke
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Run Production-Bundle Browser Smoke Suite
+        shell: bash
+        run: |
+          deno task serve:csr > /tmp/nexus-csr.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8081/ >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          SMOKE_URL=http://localhost:8081 SMOKE_PROD_MIN=1 node scripts/smoke-browser.mjs
+
+      - name: Upload Nexus-UX Dist Artifacts
+        if: ${{ inputs.upload_artifacts }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-ux-dist
+          path: ux/dist/
+          if-no-files-found: error
+          retention-days: 14

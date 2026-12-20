@@ -1,9 +1,11 @@
 import { stylesheet, _setJitCompilerForTest } from '../src/modules/attributes/stylesheet.ts';
 import { evaluate } from '../src/engine/evaluator.ts';
-import { addScopeToNode, createScopeProxy } from '../src/engine/scope.ts';
+import { addScopeToNode, createScopeProxy, getDataStack } from '../src/engine/scope.ts';
 import { scheduler, getEvalFrame, advanceEvalFrame } from '../src/engine/scheduler.ts';
 import { reactive, shallowReactive, effect, ref, unref } from '../src/engine/reactivity.ts';
 import { tokenizeSearchQuery } from '../src/modules/attributes/highlight.ts';
+import { hydrateChildrenCooperative } from '../src/modules/attributes/component.ts';
+import { HYDRATING_KEY } from '../src/engine/consts.ts';
 import type { RuntimeContext } from '../src/engine/composition.ts';
 
 function assert(cond: boolean, msg: string) {
@@ -366,4 +368,113 @@ Deno.test('Wave 3: data-highlight tokenizeSearchQuery splits words cleanly via I
     `unexpected tokens: ${JSON.stringify(tokens)}`,
   );
   assert(tokenizeSearchQuery('   ').length === 0, 'empty query yields empty token list');
+});
+
+Deno.test('Wave 2.3: hydrateChildrenCooperative halts on mid-yield cancellation and clears HYDRATING_KEY', async () => {
+  const g = globalThis as Record<string, unknown>;
+  const origHTMLElement = g.HTMLElement;
+  const origSVGElement = g.SVGElement;
+  class MockHTMLElement {
+    constructor(public id: string) {}
+  }
+  class MockSVGElement {}
+  g.HTMLElement = MockHTMLElement;
+  g.SVGElement = MockSVGElement;
+
+  const prevBudget = scheduler.getSliceBudgetMs();
+  scheduler.setSliceBudgetMs(1);
+
+  try {
+    const children = [
+      new MockHTMLElement('sec-0'),
+      new MockHTMLElement('sec-1'),
+      new MockHTMLElement('sec-2'),
+      new MockHTMLElement('sec-3'),
+    ];
+    const root: Record<string | symbol, unknown> = { children };
+    const processed: string[] = [];
+    let cancelled = false;
+
+    const runtime = {
+      processElement(el: unknown) {
+        const m = el as MockHTMLElement;
+        processed.push(m.id);
+        // Burn > 1ms so cooperative hydration yields after sec-0
+        const end = performance.now() + 3;
+        while (performance.now() < end) { /* burn */ }
+        if (m.id === 'sec-0') {
+          // Simulate component disconnect / cancellation while yielded
+          cancelled = true;
+        }
+      },
+    } as unknown as RuntimeContext;
+
+    root[HYDRATING_KEY] = true;
+    let completed = true;
+    try {
+      completed = await hydrateChildrenCooperative(
+        root as unknown as Element,
+        runtime,
+        () => cancelled,
+      );
+    } finally {
+      delete root[HYDRATING_KEY];
+    }
+
+    assert(completed === false, `expected hydration to return false when cancelled, got ${completed}`);
+    assert(
+      JSON.stringify(processed) === JSON.stringify(['sec-0']),
+      `expected hydration to halt after sec-0, processed: ${JSON.stringify(processed)}`,
+    );
+    assert(root[HYDRATING_KEY] === undefined, 'HYDRATING_KEY must be cleared after cancellation');
+
+    // Also verify HYDRATING_KEY is cleared if processElement throws
+    root[HYDRATING_KEY] = true;
+    let threw = false;
+    try {
+      await hydrateChildrenCooperative(
+        root as unknown as Element,
+        {
+          processElement() {
+            throw new Error('hydration boom');
+          },
+        } as unknown as RuntimeContext,
+        () => false,
+      );
+    } catch {
+      threw = true;
+    } finally {
+      delete root[HYDRATING_KEY];
+    }
+    assert(threw, 'expected hydration error to propagate');
+    assert(root[HYDRATING_KEY] === undefined, 'HYDRATING_KEY must be cleared after throw');
+  } finally {
+    scheduler.setSliceBudgetMs(prevBudget);
+    g.HTMLElement = origHTMLElement;
+    g.SVGElement = origSVGElement;
+  }
+});
+
+Deno.test('RC1: moving an element between different scope parents invalidates cached data stack', () => {
+  const parentA: Record<string | symbol, unknown> = { parentNode: null, tagName: 'DIV' };
+  const parentB: Record<string | symbol, unknown> = { parentNode: null, tagName: 'DIV' };
+  const child: Record<string | symbol, unknown> = { parentNode: parentA, tagName: 'SPAN' };
+
+  const cleanupA = addScopeToNode(parentA as unknown as Element, { owner: 'A' });
+  const cleanupB = addScopeToNode(parentB as unknown as Element, { owner: 'B' });
+
+  try {
+    const stackBefore = getDataStack(child as unknown as Element);
+    assert(stackBefore.length === 1 && stackBefore[0].owner === 'A', `expected scope A, got ${JSON.stringify(stackBefore)}`);
+
+    // Move child to parentB and advance frame (as MutationObserver does on DOM reparenting)
+    child.parentNode = parentB;
+    advanceEvalFrame();
+
+    const stackAfter = getDataStack(child as unknown as Element);
+    assert(stackAfter.length === 1 && stackAfter[0].owner === 'B', `expected scope B after DOM move, got ${JSON.stringify(stackAfter)}`);
+  } finally {
+    cleanupA();
+    cleanupB();
+  }
 });

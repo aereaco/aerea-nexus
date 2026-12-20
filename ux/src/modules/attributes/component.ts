@@ -14,7 +14,7 @@ import { scheduler } from '../../engine/scheduler.ts';
  * yielding cooperatively between top-level sections when the current frame slice
  * exceeds the scheduler budget. Small components finish synchronously without yielding.
  */
-async function hydrateChildrenCooperative(
+export async function hydrateChildrenCooperative(
   root: Element | ShadowRoot,
   runtime: RuntimeContext,
   isCancelled: () => boolean

@@ -1,7 +1,8 @@
 {
   "tasks": {
     "build": "deno run -A scripts/build.ts --minify",
-    "test": "deno test -A ux/src/",
+    "test": "deno test -A ux/tests/",
+    "verify:ux": "deno run -A scripts/verify-ux.ts",
     "setup": "git config core.hooksPath scripts/git/hooks",
     "serve": "deno run -A scripts/serve.ts",
     "serve:csr": "deno run -A scripts/serve.ts --mode csr",
@@ -27,7 +28,6 @@
     "imports": {
       "esbuild": "https://deno.land/x/esbuild@v0.20.0/mod.js",
       "esbuild-deno-loader": "https://deno.land/x/esbuild_deno_loader@0.9.0/mod.ts",
-      "brotli": "https://deno.land/x/brotli@v0.1.4/mod.ts",
       "std/path": "https://deno.land/std@0.212.0/path/mod.ts",
       "std/assert": "https://deno.land/std@0.212.0/assert/mod.ts",
       "@swc/core": "npm:@swc/core@1.15.24"

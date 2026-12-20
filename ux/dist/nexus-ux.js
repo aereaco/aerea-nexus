@@ -2762,7 +2762,8 @@ ${scripts}
   var component_exports = {};
   __export(component_exports, {
     BaseComponent: () => BaseComponent,
-    default: () => component_default
+    default: () => component_default,
+    hydrateChildrenCooperative: () => hydrateChildrenCooperative
   });
   init_consts();
   init_debug();

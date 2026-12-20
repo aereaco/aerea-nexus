@@ -15,18 +15,9 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  ux-native-bridge:
-    name: Nexus-UX NXHB Bridge (Deno)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
-      - working-directory: ux
-        run: |
-          deno check src/modules/scopes/native.ts
-          deno test tests/native_scope_test.ts
+  ux-verify:
+    name: Nexus-UX Verification
+    uses: ./.github/workflows/_ux-verify.yml
 
   io-core:
     name: Nexus-IO Core & JNI (${{ matrix.os }})
