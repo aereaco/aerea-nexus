@@ -179,7 +179,7 @@ jobs:
 
   sync-read-only-mirrors:
     name: Sync Read-Only Split Mirror (aereaco/nexus-io)
-    needs: [ux-native-bridge, io-core, io-profiles-linux]
+    needs: [ux-verify, io-core, io-profiles-linux]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
