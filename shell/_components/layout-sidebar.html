@@ -92,10 +92,15 @@
       }
     }
     .dashboard-sidebar .sidebar-chevron {
-      transition: background-color 150ms ease, color 150ms ease;
+      transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+    }
+    .dashboard-sidebar .sidebar-chevron.is-open {
+      background-color: color-mix(in oklch, var(--color-accent, #00cdb7) 45%, transparent) !important;
+      color: var(--color-accent-content, currentColor);
+      box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--color-accent, #00cdb7) 65%, transparent);
     }
     .dashboard-sidebar .sidebar-chevron:hover {
-      background-color: color-mix(in oklch, var(--color-accent, #00cdb7) 60%, transparent) !important;
+      background-color: color-mix(in oklch, var(--color-accent, #00cdb7) 75%, transparent) !important;
       color: var(--color-accent-content, currentColor);
     }
   </style>
@@ -157,7 +162,7 @@
           <span class="sidebar-label-clip sidebar-label"><span class="sidebar-label-text" data-bind="item.title"></span></span>
         </a>
         <button type="button" class="btn btn-circle btn-xs shrink-0 hover:bg-accent/60 sidebar-chevron" data-on-click="open = !open"
-          data-class="{ 'bg-accent/20': open }">
+          data-class="{ 'is-open': open }">
           <iconify-icon icon="material-symbols-light:chevron-forward" class="shrink-0 text-xl transition-transform" aria-hidden="true"
             data-class="{ 'rotate-90': open }"></iconify-icon>
         </button>
@@ -185,7 +190,7 @@
           <span class="sidebar-label-clip sidebar-label"><span class="sidebar-label-text" data-bind="item.title"></span></span>
         </span>
         <button type="button" class="btn btn-circle btn-xs shrink-0 hover:bg-accent/60 sidebar-chevron"
-          data-class="{ 'bg-accent/20': open }">
+          data-class="{ 'is-open': open }">
           <iconify-icon icon="material-symbols-light:chevron-forward" class="shrink-0 text-xl transition-transform" aria-hidden="true"
             data-class="{ 'rotate-90': open }"></iconify-icon>
         </button>
@@ -267,7 +272,7 @@
                 <span class="sidebar-label-clip sidebar-label"><span class="sidebar-label-text" data-bind="item.title"></span></span>
               </a>
               <button type="button" class="btn btn-circle btn-xs shrink-0 hover:bg-accent/60 sidebar-chevron" data-on-click="open = !open"
-                data-class="{ 'bg-accent/20': open }">
+                data-class="{ 'is-open': open }">
                 <iconify-icon icon="material-symbols-light:chevron-forward" class="shrink-0 text-2xl transition-transform" aria-hidden="true"
                   data-class="{ 'rotate-90': open }"></iconify-icon>
               </button>
@@ -344,7 +349,7 @@
                       <span class="sidebar-label-clip sidebar-label"><span class="sidebar-label-text" data-bind="item.title"></span></span>
                     </a>
                     <button type="button" class="btn btn-circle btn-xs shrink-0 hover:bg-accent/60 sidebar-chevron" data-on-click="open = !open"
-                      data-class="{ 'bg-accent/20': open }">
+                      data-class="{ 'is-open': open }">
                       <iconify-icon icon="material-symbols-light:chevron-forward" class="shrink-0 text-2xl transition-transform" aria-hidden="true"
                         data-class="{ 'rotate-90': open }"></iconify-icon>
                     </button>
@@ -373,7 +378,7 @@
                       <span class="sidebar-label-clip sidebar-label"><span class="sidebar-label-text" data-bind="item.title"></span></span>
                     </span>
                     <button type="button" class="btn btn-circle btn-xs shrink-0 hover:bg-accent/60 sidebar-chevron"
-                      data-class="{ 'bg-accent/20': open }">
+                      data-class="{ 'is-open': open }">
                       <iconify-icon icon="material-symbols-light:chevron-forward" class="shrink-0 text-2xl transition-transform" aria-hidden="true"
                         data-class="{ 'rotate-90': open }"></iconify-icon>
                     </button>
