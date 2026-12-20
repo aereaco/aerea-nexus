@@ -46,20 +46,22 @@
       pointer-events: none !important;
     }
     .dashboard-sidebar .menu,
-    .dashboard-sidebar .menu ul,
     .dashboard-sidebar .menu li {
-      min-width: 0;
-      max-width: 100%;
+      min-width: 0 !important;
+      max-width: 100% !important;
     }
-    .dashboard-sidebar .menu ul {
-      width: auto;
-      overflow: hidden;
+    .dashboard-sidebar .menu-dropdown {
+      min-width: 0 !important;
+      max-width: calc(100% - 1.5rem) !important;
+      width: auto !important;
+      overflow: hidden !important;
+      box-sizing: border-box;
     }
     .dashboard-sidebar .menu li > a {
       display: flex !important;
       width: 100%;
-      min-width: 0;
-      max-width: 100%;
+      min-width: 0 !important;
+      max-width: 100% !important;
       overflow: hidden;
     }
     .sidebar-label-clip {
@@ -122,8 +124,6 @@
         data-bind-data-tab-icon="item.tabIcon || item.icon || item.meta?.icon"
         data-bind-aria-current="(router.activePageTab?.route || router.path) === item.href ? 'page' : null"
         data-class="{ 'menu-active active bg-primary text-primary-content font-semibold shadow-sm': (router.activePageTab?.route || router.path) === item.href }"
-        data-on-mouseenter="const clip = $el.querySelector('.sidebar-label-clip'); const txt = clip?.querySelector('.sidebar-label-text'); if (clip && txt) { const diff = txt.scrollWidth - clip.clientWidth; if (diff > 2) { clip.style.setProperty('--marquee-shift', `-${diff + 8}px`); clip.style.setProperty('--marquee-dur', `${Math.max(2.5, diff / 35)}s`); clip.classList.add('is-marquee'); } }"
-        data-on-mouseleave="$el.querySelector('.sidebar-label-clip')?.classList.remove('is-marquee')"
         data-on-click="if (isMobile) { sidebarOpen = false; activeSidebarTab = 1; }"
         data-on-contextmenu_prevent_stop="ctxMenu = { open: true, x: $evt.clientX, y: $evt.clientY, type: 'nav', target: item, source: 'sidebar' }">
         <iconify-icon data-bind-icon="item.icon || item.meta?.icon || 'material-symbols-light:article-outline'" class="shrink-0 text-xl" aria-hidden="true"></iconify-icon>
@@ -172,8 +172,6 @@
       <div class="flex items-center gap-1 min-w-0 max-w-full rounded-lg transition-colors"
         data-bind-title="item.title"
         data-class="{ 'text-primary bg-base-200/50 font-medium': (!collapsed || hovered || sidebarOpen) && item.children?.some(c => c.href && (router.activePageTab?.route || router.path || '').startsWith(c.href)) }"
-        data-on-mouseenter="const clip = $el.querySelector('.sidebar-label-clip'); const txt = clip?.querySelector('.sidebar-label-text'); if (clip && txt) { const diff = txt.scrollWidth - clip.clientWidth; if (diff > 2) { clip.style.setProperty('--marquee-shift', `-${diff + 8}px`); clip.style.setProperty('--marquee-dur', `${Math.max(2.5, diff / 35)}s`); clip.classList.add('is-marquee'); } }"
-        data-on-mouseleave="$el.querySelector('.sidebar-label-clip')?.classList.remove('is-marquee')"
         data-on-click="open = !open">
         <span class="grow min-w-0 flex items-center gap-2">
           <iconify-icon data-bind-icon="open ? 'material-symbols-light:folder-open-outline' : (item.icon || item.meta?.icon || 'material-symbols-light:folder-outline')" class="shrink-0 text-xl" aria-hidden="true"></iconify-icon>
@@ -200,6 +198,8 @@
   <main class="sidebar-content w-full h-full flex-1 min-h-0 overflow-y-auto overflow-x-hidden"
     data-bind-data-scrollbar="collapsed && !hovered && !sidebarOpen ? 'none' : 'overlay'"
     data-class="{ 'pe-3': !collapsed || hovered || sidebarOpen }"
+    data-on-mouseover="const row = $evt.target?.closest?.('li > a, li > div'); const clip = row?.querySelector?.('.sidebar-label-clip'); const txt = clip?.querySelector?.('.sidebar-label-text'); if (clip && txt && !clip.classList.contains('is-marquee')) { const diff = txt.scrollWidth - clip.clientWidth; if (diff > 2) { clip.style.setProperty('--marquee-shift', `-${diff + 8}px`); clip.style.setProperty('--marquee-dur', `${Math.max(2.5, diff / 35)}s`); clip.classList.add('is-marquee'); } }"
+    data-on-mouseout="const row = $evt.target?.closest?.('li > a, li > div'); if (row && (!($evt.relatedTarget instanceof Node) || !row.contains($evt.relatedTarget))) { row.querySelector?.('.sidebar-label-clip')?.classList.remove('is-marquee'); }"
     data-effect="
       if (collapsed && !hovered && !sidebarOpen && $el) { $el.scrollTop = 0; $el.__scrollbarInstance?.hide(); }
       const discovered = [...new Set((router.pages || []).map(p => p.category || p.meta?.category).filter(Boolean))];
@@ -224,13 +224,14 @@
     <!-- Main Navigation Menu (tab 1) -->
     <div data-show="activeSidebarTab === 1" class="w-full">
       <!-- 1. Top-Level Uncategorized Items (Dedicated <ul>) -->
-      <ul class="menu w-full" data-drag="uncategorizedPages">
+      <ul class="menu w-full min-w-0 max-w-full" data-drag="uncategorizedPages">
         <template data-for="item in uncategorizedPages">
           <!-- Root Leaf Item (No Children) -->
-          <li data-show="!item.children || item.children.length === 0" class="cursor-pointer"
+          <li data-show="!item.children || item.children.length === 0" class="cursor-pointer min-w-0 max-w-full"
             data-bind-data-drag-item="item.href !== '/' ? '' : null"
             data-on-contextmenu_prevent_stop="ctxMenu = { open: true, x: $evt.clientX, y: $evt.clientY, type: 'nav', target: item, source: 'sidebar' }">
-            <a data-bind-href="item.href" draggable="false" class="whitespace-nowrap"
+            <a data-bind-href="item.href" draggable="false" class="min-w-0 max-w-full flex items-center gap-2"
+              data-bind-title="item.title"
               data-bind-data-tab-title="item.tabTitle || item.title"
               data-bind-data-tab-icon="item.tabIcon || item.icon || item.meta?.icon"
               data-bind-aria-current="(router.activePageTab?.route || router.path) === item.href ? 'page' : null"
@@ -238,33 +239,34 @@
               data-on-click="if (isMobile) { sidebarOpen = false; activeSidebarTab = 1; }"
               data-on-contextmenu_prevent_stop="ctxMenu = { open: true, x: $evt.clientX, y: $evt.clientY, type: 'nav', target: item, source: 'sidebar' }">
               <iconify-icon data-bind-icon="item.icon || item.meta?.icon || 'material-symbols-light:article-outline'" class="shrink-0 text-2xl" aria-hidden="true"></iconify-icon>
-              <span class="whitespace-nowrap sidebar-label" data-bind="item.title"></span>
+              <span class="sidebar-label-clip sidebar-label"><span class="sidebar-label-text" data-bind="item.title"></span></span>
             </a>
           </li>
 
           <!-- Root Branch Item (With Children) -->
-          <li data-show="item.children && item.children.length > 0" class="cursor-pointer"
+          <li data-show="item.children && item.children.length > 0" class="cursor-pointer min-w-0 max-w-full"
             data-bind-data-drag-item="item.href !== '/' ? '' : null" data-signal="{ open: false }"
             data-on-contextmenu_prevent_stop="ctxMenu = { open: true, x: $evt.clientX, y: $evt.clientY, type: 'nav', target: item, source: 'sidebar' }">
-            <div class="flex rounded-lg transition-colors" data-class="{ 'menu-active active bg-primary text-primary-content font-semibold shadow-sm': (collapsed && !hovered && !sidebarOpen) && item.href && ((router.activePageTab?.route || router.path) === item.href || (item.href !== '/' && (router.activePageTab?.route || router.path || '').startsWith(item.href))), 'text-primary font-medium bg-base-200/40': (!collapsed || hovered || sidebarOpen) && item.href !== '/' && (router.activePageTab?.route || router.path || '').startsWith(item.href) && (router.activePageTab?.route || router.path) !== item.href }">
-              <a data-bind-href="item.href" draggable="false" class="grow flex whitespace-nowrap"
+            <div class="flex items-center gap-1 min-w-0 max-w-full rounded-lg transition-colors" data-class="{ 'menu-active active bg-primary text-primary-content font-semibold shadow-sm': (collapsed && !hovered && !sidebarOpen) && item.href && ((router.activePageTab?.route || router.path) === item.href || (item.href !== '/' && (router.activePageTab?.route || router.path || '').startsWith(item.href))), 'text-primary font-medium bg-base-200/40': (!collapsed || hovered || sidebarOpen) && item.href !== '/' && (router.activePageTab?.route || router.path || '').startsWith(item.href) && (router.activePageTab?.route || router.path) !== item.href }">
+              <a data-bind-href="item.href" draggable="false" class="grow min-w-0 flex items-center gap-2"
+                data-bind-title="item.title"
                 data-bind-data-tab-title="item.tabTitle || item.title"
                 data-bind-data-tab-icon="item.tabIcon || item.icon || item.meta?.icon"
                 data-bind-aria-current="(router.activePageTab?.route || router.path) === item.href ? 'page' : null"
                 data-class="{ 'menu-active active bg-primary text-primary-content font-semibold shadow-sm': (router.activePageTab?.route || router.path) === item.href }"
                 data-on-click="if (isMobile) { sidebarOpen = false; activeSidebarTab = 1; }"
                 data-on-contextmenu_prevent_stop="ctxMenu = { open: true, x: $evt.clientX, y: $evt.clientY, type: 'nav', target: item, source: 'sidebar' }">
-                <iconify-icon data-bind-icon="item.icon || item.meta?.icon || 'material-symbols-light:folder-outline'" class="shrink-0 pe-2 text-2xl" aria-hidden="true"></iconify-icon>
-                <span class="whitespace-nowrap sidebar-label" data-bind="item.title"></span>
+                <iconify-icon data-bind-icon="item.icon || item.meta?.icon || 'material-symbols-light:folder-outline'" class="shrink-0 text-2xl" aria-hidden="true"></iconify-icon>
+                <span class="sidebar-label-clip sidebar-label"><span class="sidebar-label-text" data-bind="item.title"></span></span>
               </a>
-              <button class="btn btn-circle btn-xs hover:bg-accent/60 sidebar-chevron" data-on-click="open = !open"
+              <button type="button" class="btn btn-circle btn-xs shrink-0 hover:bg-accent/60 sidebar-chevron" data-on-click="open = !open"
                 data-class="{ 'bg-accent/20': open }">
-                <iconify-icon icon="material-symbols-light:chevron-forward" class="shrink-0 text-2xl" aria-hidden="true"
-                  data-class="{ 'rotate-90': open}"></iconify-icon>
+                <iconify-icon icon="material-symbols-light:chevron-forward" class="shrink-0 text-2xl transition-transform" aria-hidden="true"
+                  data-class="{ 'rotate-90': open }"></iconify-icon>
               </button>
             </div>
             <ul
-              class="menu-dropdown menu-dropdown-show ms-12 overflow-hidden [interpolate-size:allow-keywords] transition-[height,opacity] duration-300 ease-in-out"
+              class="menu-dropdown menu-dropdown-show ms-6 overflow-hidden [interpolate-size:allow-keywords] transition-[height,opacity] duration-300 ease-in-out"
               data-class="{ 'h-auto opacity-100': open && (!collapsed || hovered || sidebarOpen), 'h-0 opacity-0 pointer-events-none': (collapsed && !hovered && !sidebarOpen) || !open }"
               data-drag="item.children">
               <template data-if="open && (!collapsed || hovered || sidebarOpen)">
@@ -357,8 +359,6 @@
                   <div class="flex items-center gap-1 min-w-0 max-w-full rounded-lg transition-colors"
                     data-bind-title="item.title"
                     data-class="{ 'menu-active active bg-primary text-primary-content font-semibold shadow-sm': (collapsed && !hovered && !sidebarOpen) && item.children?.some(c => c.href && (router.activePageTab?.route || router.path || '').startsWith(c.href)), 'text-primary bg-base-200/40 font-medium': (!collapsed || hovered || sidebarOpen) && item.children?.some(c => c.href && (router.activePageTab?.route || router.path || '').startsWith(c.href)) }"
-                    data-on-mouseenter="const clip = $el.querySelector('.sidebar-label-clip'); const txt = clip?.querySelector('.sidebar-label-text'); if (clip && txt) { const diff = txt.scrollWidth - clip.clientWidth; if (diff > 2) { clip.style.setProperty('--marquee-shift', `-${diff + 8}px`); clip.style.setProperty('--marquee-dur', `${Math.max(2.5, diff / 35)}s`); clip.classList.add('is-marquee'); } }"
-                    data-on-mouseleave="$el.querySelector('.sidebar-label-clip')?.classList.remove('is-marquee')"
                     data-on-click="open = !open">
                     <span class="grow min-w-0 flex items-center gap-2">
                       <iconify-icon data-bind-icon="open ? 'material-symbols-light:folder-open-outline' : (item.icon || item.meta?.icon || 'material-symbols-light:folder-outline')"
