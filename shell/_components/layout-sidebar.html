@@ -91,6 +91,13 @@
         transform: translateX(var(--marquee-shift, 0px));
       }
     }
+    .dashboard-sidebar .sidebar-chevron {
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+    .dashboard-sidebar .sidebar-chevron:hover {
+      background-color: color-mix(in oklch, var(--color-accent, #00cdb7) 60%, transparent) !important;
+      color: var(--color-accent-content, currentColor);
+    }
   </style>
 
   <!-- ================= 1. Header Section (shrink-0) ================= -->
