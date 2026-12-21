@@ -701,18 +701,24 @@ if (import.meta.main) {
     const excludes = args.find(a => a.startsWith("--exclude="))?.split("=")[1]?.split(",") || [];
     const gitRef = args.find(a => a.startsWith("--ref="))?.split("=")[1];
     const isPublish = args.includes("--publish");
-    const minify = args.includes("--minify") || args.includes("--app") || isPublish;
+    const isDeployCf = args.includes("--deploy-cf");
+    const skipBuild = args.includes("--skip-build");
+    const minify = args.includes("--minify") || args.includes("--app") || isPublish || isDeployCf;
     const twVersion = args.find(a => a.startsWith("--tw-version="))?.split("=")[1] || "latest";
 
-    await buildBundle({ outputName, appDir, excludeModules: excludes, gitRef, minify, twVersion });
+    if (!skipBuild) {
+      await buildBundle({ outputName, appDir, excludeModules: excludes, gitRef, minify, twVersion });
+    }
 
     // ── Push local commits to remote & Publish to Cloudflare ──
-    if (isPublish) {
+    if (isPublish || isDeployCf) {
       const remote = args.find(a => a.startsWith("--remote="))?.split("=")[1];
       const branch = args.find(a => a.startsWith("--branch="))?.split("=")[1];
       const projectName = args.find(a => a.startsWith("--project="))?.split("=")[1];
 
-      await gitPush({ remote, branch });
+      if (isPublish) {
+        await gitPush({ remote, branch });
+      }
       await publishToCloudflare({ projectName, branch });
     } else if (args.includes("--push")) {
       const remote = args.find(a => a.startsWith("--remote="))?.split("=")[1];

@@ -90,8 +90,9 @@ try {
   // 5. Todo app + data-for + data-bind
   await assertRoute('Todo app (/todo)', async () => {
     await page.goto(`${BASE_URL}/todo`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    await page.waitForSelector('input[type="checkbox"]', { timeout: 15000 });
-    const cb = page.locator('input[type="checkbox"]').first();
+    await page.waitForFunction(() => document.body.innerText.includes('Todo List'), { timeout: 15000 });
+    const cb = page.locator('input[type="checkbox"].checkbox-primary:visible').first();
+    await cb.waitFor({ state: 'visible', timeout: 15000 });
     const before = await cb.isChecked();
     await cb.click();
     const after = await cb.isChecked();
@@ -115,7 +116,7 @@ try {
   // 7. Search (Ctrl+K) + native data-highlight
   await assertRoute('Search & data-highlight (Ctrl+K)', async () => {
     await page.keyboard.press('Control+k');
-    const searchInput = page.locator('input[type="search"], input[placeholder*="Search" i]').first();
+    const searchInput = page.locator('input[type="search"]:visible, input[placeholder*="Search" i]:visible').first();
     await searchInput.waitFor({ state: 'visible', timeout: 10000 });
     await searchInput.fill('architecture');
     await page.waitForTimeout(300);

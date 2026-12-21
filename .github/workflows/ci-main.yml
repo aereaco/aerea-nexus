@@ -177,6 +177,38 @@ jobs:
           cd io/mobile/ios
           xcodebuild -scheme NexusHostIOS -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO
 
+  deploy-cloudflare:
+    name: Deploy to Cloudflare Pages (aerea-nexus)
+    needs: [ux-verify]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Download Verified Nexus-UX Dist Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nexus-ux-dist
+          path: ux/dist
+      - name: Deploy 9-Domain Overlay to Cloudflare Pages
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+        shell: bash
+        run: |
+          if [[ -z "${CLOUDFLARE_ACCOUNT_ID}" || -z "${CLOUDFLARE_API_TOKEN}" ]]; then
+            echo "::warning::CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN secret not set; skipping Cloudflare Pages deploy."
+            exit 0
+          fi
+          deno run -A scripts/build.ts --deploy-cf --skip-build --project=aerea-nexus --branch=main
+
   sync-read-only-mirrors:
     name: Sync Read-Only Split Mirror (aereaco/nexus-io)
     needs: [ux-verify, io-core, io-profiles-linux]
