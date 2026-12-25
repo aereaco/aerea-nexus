@@ -9,6 +9,29 @@
     "parent": null
   },
   {
+    "id": "platform-nexus-io",
+    "route": "/platform/nexus-io",
+    "path": "/_pages/platform/nexus-io.html",
+    "title": "Nexus-IO Runtime",
+    "icon": "material-symbols-light:hub-outline",
+    "order": 1,
+    "parent": null,
+    "category": "Platform",
+    "keywords": [
+      "nexus-io",
+      "wireguard",
+      "openraft",
+      "mesh",
+      "gpu",
+      "wasm",
+      "container",
+      "vm",
+      "hardware",
+      "android",
+      "ios"
+    ]
+  },
+  {
     "id": "erp",
     "route": "/erp",
     "path": "/_pages/apps/erp/index.html",
@@ -105,6 +128,29 @@
     "order": 1,
     "parent": null,
     "category": "Docs"
+  },
+  {
+    "id": "platform-nexus-db",
+    "route": "/platform/nexus-db",
+    "path": "/_pages/platform/nexus-db.html",
+    "title": "Nexus-DB Engine",
+    "icon": "material-symbols-light:database-outline",
+    "order": 2,
+    "parent": null,
+    "category": "Platform",
+    "keywords": [
+      "nexus-db",
+      "database",
+      "surrealql",
+      "postgres",
+      "mysql",
+      "graph",
+      "vector",
+      "hnsw",
+      "wal",
+      "replication",
+      "sharding"
+    ]
   },
   {
     "id": "drag",
@@ -227,6 +273,27 @@
     "category": "Docs"
   },
   {
+    "id": "platform-nexus-ux",
+    "route": "/platform/nexus-ux",
+    "path": "/_pages/platform/nexus-ux.html",
+    "title": "Nexus-UX Framework",
+    "icon": "material-symbols-light:code-blocks-outline",
+    "order": 3,
+    "parent": null,
+    "category": "Platform",
+    "keywords": [
+      "nexus-ux",
+      "html-first",
+      "reactive",
+      "zczs",
+      "tailwind",
+      "directives",
+      "signals",
+      "readonly",
+      "labs"
+    ]
+  },
+  {
     "id": "flow",
     "route": "/flow",
     "path": "/_pages/apps/flow/index.html",
@@ -322,6 +389,29 @@
     "order": 3,
     "parent": null,
     "category": "Docs"
+  },
+  {
+    "id": "platform-nexus-iam",
+    "route": "/platform/nexus-iam",
+    "path": "/_pages/platform/nexus-iam.html",
+    "title": "Nexus-IAM &amp; Security",
+    "icon": "material-symbols-light:shield-lock-outline",
+    "order": 4,
+    "parent": null,
+    "category": "Platform",
+    "keywords": [
+      "nexus-iam",
+      "oauth",
+      "oidc",
+      "webauthn",
+      "passkeys",
+      "scim",
+      "saml",
+      "post-quantum",
+      "ml-kem",
+      "ml-dsa",
+      "argon2id"
+    ]
   },
   {
     "id": "builder",
@@ -432,6 +522,29 @@
     "category": "Docs"
   },
   {
+    "id": "platform-tooling",
+    "route": "/platform/tooling",
+    "path": "/_pages/platform/tooling.html",
+    "title": "Nexus-MCP &amp; Nexus-LSP",
+    "icon": "material-symbols-light:build-outline",
+    "order": 5,
+    "parent": null,
+    "category": "Platform",
+    "keywords": [
+      "nexus-mcp",
+      "nexus-lsp",
+      "ide",
+      "vscode",
+      "antigravity",
+      "neovim",
+      "zed",
+      "jetbrains",
+      "ai",
+      "agent",
+      "completions"
+    ]
+  },
+  {
     "id": "iam-flows",
     "route": "/iam/flows",
     "path": "/_pages/apps/iam/flows.html",
@@ -504,6 +617,27 @@
     "order": 5,
     "parent": null,
     "category": "Docs"
+  },
+  {
+    "id": "platform-download",
+    "route": "/platform/download",
+    "path": "/_pages/platform/download.html",
+    "title": "Install &amp; Quickstart",
+    "icon": "material-symbols-light:download",
+    "order": 6,
+    "parent": null,
+    "category": "Platform",
+    "keywords": [
+      "install",
+      "download",
+      "quickstart",
+      "cli",
+      "powershell",
+      "bash",
+      "completions",
+      "source",
+      "build"
+    ]
   },
   {
     "id": "iam-audit",

@@ -1,0 +1,95 @@
+<head>
+  <title>Nexus-UX Framework</title>
+  <meta name="id" content="platform-nexus-ux">
+  <meta name="route" content="/platform/nexus-ux">
+  <meta name="icon" content="material-symbols-light:code-blocks-outline">
+  <meta name="order" content="3">
+  <meta name="category" content="Platform">
+  <meta name="keywords" content="nexus-ux, html-first, reactive, zczs, tailwind, directives, signals, readonly, labs">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-10 pb-12" data-signal="{ count: 3, label: 'ZCZS Fine-Grained Signal' }">
+  <!-- Hero -->
+  <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 md:p-10 border border-base-content/10 shadow-xl">
+    <div class="absolute -top-24 -right-24 w-80 h-80 bg-accent/15 rounded-full blur-3xl pointer-events-none"></div>
+    <div class="relative z-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-8">
+      <div class="max-w-2xl space-y-4">
+        <div class="badge badge-accent badge-sm font-mono uppercase">Reactive HTML-First Application Runtime</div>
+        <h1 class="text-3xl sm:text-5xl font-black tracking-tight">Nexus-UX</h1>
+        <p class="text-base text-base-content/80 leading-relaxed">
+          The client-side runtime of Aerea-Nexus. Coordinates declarative HTML directives directly with modern Web APIs,
+          Constructable Stylesheets, Tailwind v4 JIT, and Zero-Copy Zero-Serialization (ZCZS) reactive &amp; readonly
+          proxies — running natively in browsers and desktop/mobile WebViews with zero build step.
+        </p>
+        <div class="flex flex-wrap gap-3 pt-1">
+          <a href="/labs/attributes/signal" data-tab-title="data-signal" class="btn btn-accent btn-sm gap-1.5">
+            <iconify-icon icon="material-symbols-light:science-outline" class="text-lg"></iconify-icon>
+            Open 65 Interactive Labs
+          </a>
+          <a href="/flow" data-tab-title="Flow Canvas" class="btn btn-outline btn-primary btn-sm gap-1.5">
+            <iconify-icon icon="material-symbols-light:account-tree-outline" class="text-lg"></iconify-icon>
+            Flow Canvas Demo
+          </a>
+          <a href="/ux/nexus-ux-spec" data-tab-title="Nexus-UX Spec" class="btn btn-ghost btn-sm gap-1.5">
+            <iconify-icon icon="material-symbols-light:description-outline" class="text-lg"></iconify-icon>
+            Specification
+          </a>
+        </div>
+      </div>
+
+      <!-- Live Signal Micro-Demo -->
+      <div class="w-full lg:w-80 rounded-2xl bg-base-100/85 border border-base-content/15 p-5 shadow-lg space-y-3">
+        <div class="text-xs font-bold uppercase tracking-wider text-accent">Live Reactive State</div>
+        <input type="text" data-bind-value="label" class="input input-sm input-bordered w-full font-mono text-xs" />
+        <div class="flex items-center justify-between p-2.5 rounded-xl bg-base-200/70 text-xs">
+          <span class="truncate font-medium" data-bind="label"></span>
+          <span class="badge badge-accent font-mono" data-bind="count"></span>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" class="btn btn-xs btn-outline btn-accent" data-on-click="count++">+1</button>
+          <button type="button" class="btn btn-xs btn-outline" data-on-click="count = 0">Reset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Highlights -->
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-1.5">
+      <div class="text-primary font-mono text-lg font-black">30 Directives</div>
+      <p class="text-xs text-base-content/75"><code>data-signal</code>, <code>data-bind</code>, <code>data-for</code>, <code>data-if</code>, <code>data-flow</code>, <code>data-drag</code>, <code>data-router</code>, and more.</p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-1.5">
+      <div class="text-secondary font-mono text-lg font-black">1 Observer</div>
+      <p class="text-xs text-base-content/75">Single universal <code>MutationObserver</code> with deterministic element-bound effect teardown.</p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-1.5">
+      <div class="text-accent font-mono text-lg font-black">ZCZS Proxies</div>
+      <p class="text-xs text-base-content/75"><code>WeakMap</code>-cached <code>reactive</code>, <code>readonly</code>, <code>shallowReadonly</code>, and <code>SignalHeap</code>.</p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-1.5">
+      <div class="text-info font-mono text-lg font-black">~75 KB .br</div>
+      <p class="text-xs text-base-content/75">Self-contained minified bundle verified in CI with Playwright smoke tests and <code>scripts/bench-ux.ts</code>.</p>
+    </div>
+  </div>
+
+  <!-- Direct Entry to Lab Categories -->
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <a href="/labs/attributes" data-tab-title="Attributes Labs" class="p-5 rounded-2xl bg-base-200/40 hover:bg-base-200/80 border border-base-content/10 hover:border-primary/40 transition-all space-y-1.5">
+      <div class="font-bold text-sm text-primary">Attributes Labs &rarr;</div>
+      <p class="text-xs text-base-content/70">Interactive sandboxes for all 30 HTML directives.</p>
+    </a>
+    <a href="/labs/modifiers" data-tab-title="Modifiers Labs" class="p-5 rounded-2xl bg-base-200/40 hover:bg-base-200/80 border border-base-content/10 hover:border-secondary/40 transition-all space-y-1.5">
+      <div class="font-bold text-sm text-secondary">Modifiers Labs &rarr;</div>
+      <p class="text-xs text-base-content/70">Event pipelines: debounce, throttle, outside, keys, morph.</p>
+    </a>
+    <a href="/labs/scopes" data-tab-title="Scopes Labs" class="p-5 rounded-2xl bg-base-200/40 hover:bg-base-200/80 border border-base-content/10 hover:border-accent/40 transition-all space-y-1.5">
+      <div class="font-bold text-sm text-accent">Scopes Labs &rarr;</div>
+      <p class="text-xs text-base-content/70">Contextual <code>@media</code>, <code>@container</code>, <code>@auth</code>, <code>@os</code>, <code>@native</code>.</p>
+    </a>
+    <a href="/labs/sprites" data-tab-title="Sprites Labs" class="p-5 rounded-2xl bg-base-200/40 hover:bg-base-200/80 border border-base-content/10 hover:border-info/40 transition-all space-y-1.5">
+      <div class="font-bold text-sm text-info">Sprites Labs &rarr;</div>
+      <p class="text-xs text-base-content/70">Injected runtime utilities: <code>$animate</code>, <code>$drag</code>, <code>$mcp</code>, <code>$sql</code>.</p>
+    </a>
+  </div>
+</div>

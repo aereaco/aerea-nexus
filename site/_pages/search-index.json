@@ -6,7 +6,129 @@
     "title": "Home",
     "category": "General",
     "keywords": [],
-    "content": "Home Nexus-UX Engine 2.0 Public Beta Ready Modern HTML-First Reactive Architecture A high-performance reactive user experience framework coordinating declarative HTML directives with web-native browser APIs. Built for Zero-Copy Zero-Serialization ZCZS execution directly across the DOM namespace. Explore Interactive Labs Visual Node Graph Specification Docs Live Runtime Engine 60 FPS Reactive Signal Binding Count 1 Count -1 Zero serialization Zero-copy live proxy heap Core Architectural Pillars Engineered from the ground up for maximum browser performance zero memory churn and pure HTML-first expressiveness. Declarative HTML-First DOM-as-State composition without imperative scripting Application logic state bindings dynamic templates and animations are expressed directly in HTML markup. No build step required to run templates parse natively in the browser s DOM parser. Implementation Features 30 Native Attribute Directives data-signal data-bind data-for data-if data-show data-on data-flow and more. Constructable CSSStyleSheets Direct CSSOM integration via document.adoptedStyleSheets and data-stylesheet . Single Observer Context Exactly one universal MutationObserver orchestrating all DOM insertions diffing and deterministic teardowns. Zero-Copy Zero-Serialization Strictly eliminates JSON serialization and memory copy overhead State is held in shared memory references and typed heaps. Web Workers and main thread communicate via SharedArrayBuffer completely avoiding expensive JS"
+    "content": "Home Aerea-Nexus Open-Source Distributed Platform Aerea-Nexus One Sovereign Runtime From Cloud to Device The open-source distributed application and cloud platform uniting Nexus-IO distributed infrastructure device runtime Nexus-DB native multi-model database Nexus-UX reactive HTML-first client runtime Nexus-IAM sovereign identity and native Nexus-MCP / Nexus-LSP developer tooling engineered around Zero-Copy Zero-Serialization ZCZS and post-quantum security. Explore Nexus-IO Install Quickstart Nexus-DB Maturity Matrix Live Nexus-UX Dogfood LIVE Reactive Signal Binding Signal 1 Signal -1 This site runs live on Nexus-UX Zero build step Single observer How the Aerea-Nexus Architecture Fits Together Complementary runtimes with strict boundaries one Rust infrastructure kernel one native multi-model database one HTML-first reactive UX runtime and native AI/IDE developer tooling. Nexus-IO Nexus-DB Nexus-UX Nexus-IAM Nexus-MCP Nexus-LSP Distributed Infrastructure Device Runtime Nexus-IO Sovereign Mesh Compute Hardware A single authoritative Rust runtime connecting cloud servers desktops mobile devices Android/iOS and embedded hardware into a peer-to-peer encrypted mesh. Separates compact OpenRaft CFT control-plane coordination from zero-copy binary data planes. Peer-to-Peer WireGuard Overlay Live nexus0 / Android VpnService / iOS NEPacketTunnelProvider with post-quantum X-Wing/ML-KEM PSK rotation. Unified Workload Execution Backend-neutral ExecutionManager covering Wasmtime Container"
+  },
+  {
+    "id": "platform-download",
+    "route": "/platform/download",
+    "path": "/_pages/platform/download.html",
+    "title": "Install &amp; Quickstart",
+    "category": "Platform",
+    "keywords": [
+      "install",
+      "download",
+      "quickstart",
+      "cli",
+      "powershell",
+      "bash",
+      "completions",
+      "source",
+      "build"
+    ],
+    "content": "Install Quickstart Checksum-Verified Installers Source Builds Install Aerea-Nexus Install the native nexus binary with fail-closed SHA256SUMS.txt verification build any modular profile from source or drop Nexus-UX straight into HTML with zero bundler. Choose Your Platform Linux / macOS Windows From Source Verifies release archive against SHA256SUMS.txt fail-closed curl -fsSL https //raw.githubusercontent.com/aereaco/aerea-nexus/main/io/scripts/install.sh sh Start node enable shell completions bash / zsh / fish nexus start --node-id node-1 --bind 0.0.0.0 8080 nexus completions zsh /.zsh/completions/_nexus Windows PowerShell checksum-verified installer irm https //raw.githubusercontent.com/aereaco/aerea-nexus/main/io/scripts/install.ps1 iex Start node register PowerShell completions nexus start --node-id win-node-1 --bind 0.0.0.0 8080 nexus completions powershell Out-String Invoke-Expression Clone authoritative Aerea-Nexus repository git clone https //github.com/aereaco/aerea-nexus.git cd aerea-nexus Build Nexus-IO core or full Nexus-MCP Nexus-LSP cd io cargo build --release --no-default-features --features full ops-mcp ops-lsp Run Nexus-UX tests benchmark local web shell Deno cd .. deno task test deno run -A scripts/bench-ux.ts deno task serve csr"
+  },
+  {
+    "id": "platform-nexus-db",
+    "route": "/platform/nexus-db",
+    "path": "/_pages/platform/nexus-db.html",
+    "title": "Nexus-DB Engine",
+    "category": "Platform",
+    "keywords": [
+      "nexus-db",
+      "database",
+      "surrealql",
+      "postgres",
+      "mysql",
+      "graph",
+      "vector",
+      "hnsw",
+      "wal",
+      "replication",
+      "sharding"
+    ],
+    "content": "Nexus-DB Engine Unified Multi-Model Database Engine Nexus-DB The single native persistent ACID database embedded inside every Nexus-IO node. Stores key-value documents relational tables graph edges full-text search HNSW vectors and live queries on one atomic redb transaction log with term-fenced binary WAL replication and namespace sharding. Verified Capabilities Technical Spec One Engine Every Data Model Wire Protocol Query the same underlying records via SurrealQL PostgreSQL v3 MySQL v10 Graph Vector or Live SSE. SurrealQL Graph HNSW Vector PG v3 MySQL v10 Live SSE RYW -- Native documents first-class graph edges in one ACID commit CREATE workspace aerea SET region us-east tier sovereign RELATE user alice- operates- workspace aerea SET role admin SELECT - operates- workspace.region FROM user alice -- Native HNSW vector index full-text search without an external vector DB DEFINE INDEX idx_doc_vec ON docs FIELDS embedding HNSW DIMENSION 384 DIST COSINE SELECT id title vector distance knn AS dist FROM docs WHERE embedding 5 40 q -- Connect standard drivers directly to Nexus-DB wire listeners PostgreSQL v3 Extended Query Parse / Bind / Describe / Execute / Sync typed OIDs MySQL v10 Prepared Statements COM_STMT_PREPARE / COM_STMT_EXECUTE / COM_STMT_CLOSE -- Lossless SSE reconnect replay Last-Event-ID Read-Your-Writes barriers GET /api/v1/db/live ns nexus db main table orders Header Last-Event-ID group term lsn POST /api/v1/db/query Header X-Nexus-Min-Commit-Pos group term lsn Sin"
+  },
+  {
+    "id": "platform-nexus-iam",
+    "route": "/platform/nexus-iam",
+    "path": "/_pages/platform/nexus-iam.html",
+    "title": "Nexus-IAM &amp; Security",
+    "category": "Platform",
+    "keywords": [
+      "nexus-iam",
+      "oauth",
+      "oidc",
+      "webauthn",
+      "passkeys",
+      "scim",
+      "saml",
+      "post-quantum",
+      "ml-kem",
+      "ml-dsa",
+      "argon2id"
+    ],
+    "content": "Nexus-IAM Security Sovereign Identity Post-Quantum Security Nexus-IAM Standards-based identity enterprise federation and hybrid post-quantum cryptography built natively into Aerea-Nexus eliminating external auth vendor lock-in while enforcing fail-closed capability ceilings across users organizations nodes plugins and physical hardware. Open Nexus-IAM Console Security Maturity Matrix Enterprise Identity Standards OAuth 2.1 / OIDC PKCE S256 EdDSA JWKS RFC 7519/8037 validation DB-atomic jti replay protection. WebAuthn / FIDO2 Passkeys W3C registration authentication ceremonies with strict origin and clone-counter checks. SCIM 2.0 Provisioning /scim/v2/Users /Groups /Bulk RFC 7644 filtering sorting pagination weak ETags If-Match 412. SAML 2.0 Federation SP metadata XML Exc-C14N canonicalization SHA-256 DigestValue RSA-SHA256 / ECDSA-P256 / Ed25519 SignedInfo verification. Hybrid Post-Quantum Baseline Password KDF Argon2id Vault / Object AEAD XChaCha20-Poly1305 256-bit Hybrid Key Agreement X25519 ML-KEM-768 / 1024 Digital Signatures Ed25519 ML-DSA-65 / 87 Artifact CAS Hashing BLAKE3 Verified"
+  },
+  {
+    "id": "platform-nexus-io",
+    "route": "/platform/nexus-io",
+    "path": "/_pages/platform/nexus-io.html",
+    "title": "Nexus-IO Runtime",
+    "category": "Platform",
+    "keywords": [
+      "nexus-io",
+      "wireguard",
+      "openraft",
+      "mesh",
+      "gpu",
+      "wasm",
+      "container",
+      "vm",
+      "hardware",
+      "android",
+      "ios"
+    ],
+    "content": "Nexus-IO Runtime Distributed Infrastructure Device Runtime Nexus-IO One authoritative Rust runtime connecting cloud servers desktops mobile devices Android/iOS and embedded Linux hardware into a sovereign peer-to-peer mesh. Keeps compact OpenRaft CFT coordination strictly separated from zero-copy binary data planes. Install Nexus-IO Architecture Spec Maturity Matrix 1. Control Plane OpenRaft CFT Consensus 1-RTT leadership dynamic voter/learner membership monotonic fencing epochs security key registry and compact binary NXRE / NXRR framing over persistent TCP with clean restart teardown. 2. Encrypted Mesh Plane Peer-to-Peer WireGuard PQ Direct encrypted nexus0 tunnels plus Android VpnService and iOS NEPacketTunnelProvider with organization-level IPv6 ULA prefixes and X-Wing/ML-KEM post-quantum PSK rotation. 3. Compute Hardware Plane CPU/GPU Cells Peripherals Unified ExecutionManager Wasmtime Containers VMs vendor-neutral wgpu GPU sharding BLAKE3 CAS storage with bit-rot scrub and consent-gated NXDF v1 hardware streaming. Modular Cargo Feature Profiles Compile only the capabilities a node requires optional runtimes never pollute core . Core Fabric Full Compute Mobile HW Lean consensus WireGuard mesh Nexus-DB CAS IAM node strictly excludes Wasmtime/GUI/MCP/LSP cargo build --release --no-default-features --features core Full node with Wasmtime Containers/VMs wgpu GPU sharding Nexus-MCP Nexus-LSP cargo build --release --no-default-features --features full ops-mcp ops-lsp Android c"
+  },
+  {
+    "id": "platform-nexus-ux",
+    "route": "/platform/nexus-ux",
+    "path": "/_pages/platform/nexus-ux.html",
+    "title": "Nexus-UX Framework",
+    "category": "Platform",
+    "keywords": [
+      "nexus-ux",
+      "html-first",
+      "reactive",
+      "zczs",
+      "tailwind",
+      "directives",
+      "signals",
+      "readonly",
+      "labs"
+    ],
+    "content": "Nexus-UX Framework Reactive HTML-First Application Runtime Nexus-UX The client-side runtime of Aerea-Nexus. Coordinates declarative HTML directives directly with modern Web APIs Constructable Stylesheets Tailwind v4 JIT and Zero-Copy Zero-Serialization ZCZS reactive readonly proxies running natively in browsers and desktop/mobile WebViews with zero build step. Open 65 Interactive Labs Flow Canvas Demo Specification Live Reactive State 1 Reset 30 Directives data-signal data-bind data-for data-if data-flow data-drag data-router and more. 1 Observer Single universal MutationObserver with deterministic element-bound effect teardown. ZCZS Proxies WeakMap -cached reactive readonly shallowReadonly and SignalHeap . 75 KB .br Self-contained minified bundle verified in CI with Playwright smoke tests and scripts/bench-ux.ts . Attributes Labs rarr Interactive sandboxes for all 30 HTML directives. Modifiers Labs rarr Event pipelines debounce throttle outside keys morph. Scopes Labs rarr Contextual media container auth os native . Sprites Labs rarr Injected runtime utilities animate drag mcp sql ."
+  },
+  {
+    "id": "platform-tooling",
+    "route": "/platform/tooling",
+    "path": "/_pages/platform/tooling.html",
+    "title": "Nexus-MCP &amp; Nexus-LSP",
+    "category": "Platform",
+    "keywords": [
+      "nexus-mcp",
+      "nexus-lsp",
+      "ide",
+      "vscode",
+      "antigravity",
+      "neovim",
+      "zed",
+      "jetbrains",
+      "ai",
+      "agent",
+      "completions"
+    ],
+    "content": "Nexus-MCP Nexus-LSP Native Rust AI Agent Multi-IDE Tooling Nexus-MCP Nexus-LSP First-class developer and AI agent infrastructure built directly in Rust and shipped as optional feature-gated crates strictly excluded from the lean core profile . Inspect live clusters safely over MCP and get real-time schema-backed diagnostics in every modern editor. MCP 2025-03-26 Nexus-MCP Server Exposes 19 native tools covering cluster health peer mesh status Nexus-DB queries CAS blobs hardware leases and plugin verification over stdio or Streamable HTTP/SSE /mcp . Enforces read-only by default mutating tools require explicit --allow-mutations . LSP 3.17 Nexus-LSP Language Server Uses the real Rust toml parser nexus-db SurrealQL parser and canonical Nexus-UX directive schemas to provide live diagnostics hover docs and autocomplete across nexus.toml .surql and HTML templates. Connect Your Editor or AI Agent Antigravity VS Code Neovim Zed / JetBrains Generate Antigravity MCP config or load plugins/aerea-nexus/ nexus mcp init-config --client antigravity nexus mcp serve --stdio Compiled extension included in editors/vscode/ canonical HTML/JSON schemas in schemas/ cd editors/vscode npm install npm run compile nexus lsp serve --stdio -- Drop-in Neovim native LSP config at editors/neovim/nexus.lua vim.lsp.config nexus cmd nexus lsp serve --stdio vim.lsp.enable nexus Zed config in editors/zed/settings.json JetBrains LSP4IJ guide in editors/jetbrains/README.md lsp nexus-lsp binary path nexus arguments"
   },
   {
     "id": "drag",
@@ -1052,13 +1174,22 @@
     "content": "--- id doc-license title License route /docs/license icon material-symbols-light verified-user-outline order 5 category Docs --- MIT License Copyright c 2026 Nexus-UX Authors Permission is hereby granted free of charge to any person obtaining a copy of this software and associated documentation files the Software to deal in the Software without restriction including without limitation the rights to use copy modify merge publish distribute sublicense and/or sell copies of the Software and to permit persons to whom the Software is furnished to do so subject to the following conditions The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED AS IS WITHOUT WARRANTY OF ANY KIND EXPRESS OR IMPLIED INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM DAMAGES OR OTHER LIABILITY WHETHER IN AN ACTION OF CONTRACT TORT OR OTHERWISE ARISING FROM OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."
   },
   {
+    "id": "maturity-matrix",
+    "route": "/maturity-matrix",
+    "path": "/_pages/docs/maturity-matrix.md",
+    "title": "Aerea-Nexus Per-Capability Maturity Matrix",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Aerea-Nexus Per-Capability Maturity Matrix Policy Maturity labels apply to individual capabilities never entire subsystems so documentation never claims more than the code and automated tests actually guarantee. Capability Maturity Verified Guarantees Known Remaining Limitations --- --- --- --- NEXUS-ID-v1 Identity Key Rotation interoperable Self-certifying BLAKE3 IDs canonical length-prefixed Ed25519 genesis rotation chains compromise replay rejection. Hardware HSM/YubiKey root-key storage not yet integrated. Nexus-IAM OIDC / OAuth 2.1 PKCE S256 EdDSA JWKS interoperable GET / POST /oauth/v2/authorize form/Basic/JSON /oauth/v2/token RFC 7519/8037 validator DB-atomic jti replay protection. Live external third-party OIDC RP/OP interop test suite pending. Nexus-IAM WebAuthn / FIDO2 Passkeys interoperable W3C registration/authentication ceremonies via webauthn-rs 0.6.2 iam-webauthn exact origin clone-counter checks. Requires real browser authenticator E2E suite. Nexus-IAM Sessions Cross-Instance Revocation interoperable IdentityWide vs. Organization isolation persist-before-publish ZCZS cache DB-transactional sys_iam_revocation_epoch with fail-closed session validation. Multi-node cluster revocation latency benchmarks pending. Nexus-IAM SCIM 2.0 Provisioning interoperable /scim/v2/Users /scim/v2/Groups /scim/v2/Bulk ServiceProviderConfig RFC 7644 filtering sortBy / sortOrder startIndex / count pagination weak ETags W/ ... If-Match 412 optimistic concurrency and fail-closed member"
+  },
+  {
     "id": "doc-readme",
     "route": "/docs/readme",
     "path": "/_pages/docs/readme.md",
-    "title": "README",
+    "title": "Overview",
     "category": "Docs",
     "keywords": [],
-    "content": "--- id doc-readme title README route /docs/readme icon material-symbols-light info-outline order 4 category Docs --- Nexus-UX Signal-Driven Universal Reactivity. High-Fidelity Tailwind JIT. Omni-State DOM-as-State Framework. Nexus-UX is a reactive framework designed for developers who demand absolute performance granular control and a zero-build experience. It collapses the traditional frontend stack by treating the DOM as a queryable reactive state graph while achieving 100 functional parity with Tailwind v4 . --- The Five Pillars 1. Omni-State DOM-as-State We assert that the DOM _is_ the primary state graph. No phantom Virtual DOM. No reconciliation tax. The HTML attributes are the declaration source while the binary signal heap is the runtime truth. 2. Native JIT Engine Tailwind v4 Nexus-UX achieves 1 1 bit-for-bit parity with the official Tailwind v4 CDN. It compiles utility classes into a high-performance Unified Adopted StyleSheets Registry in real-time. 3. Zero-DOM Pollution Using CSSStyleSheet.replaceSync Nexus-UX eliminates all legacy and tag pollution. Styles automatically penetrate Shadow DOM boundaries without duplicative parsing. 4. ZCZS Zero-Copy Zero-Serialization A value-pooling reactive core designed for 120fps animations. Data flows from kernel to DOM via binary signal heaps bypassing JSON serialization. 5. Agentic Readiness Built for Machine Reasoning Efficiency . Built-in Resolution Beacons report missing selectors and failed expressions back to Agentic Ho"
+    "content": "--- id doc-readme title Overview route /docs/readme icon material-symbols-light info-outline order 4 category Docs --- Aerea-Nexus Platform Overview Open-Source Distributed Application and Cloud Platform Aerea-Nexus unifies Nexus-IO Nexus-DB Nexus-UX Nexus-IAM Nexus-MCP and Nexus-LSP into one cohesive open-source ecosystem designed around Zero-Copy Zero-Serialization ZCZS execution and post-quantum security. --- Core Runtimes Components Component Role Key Capabilities --- --- --- Nexus-IO Distributed Infrastructure Device Runtime OpenRaft CFT consensus peer-to-peer WireGuard mesh with PQ PSK CPU wgpu GPU compute fabric unified Wasmtime/Container/VM ExecutionManager BLAKE3 CAS storage distributed hardware fabric NXDF v1 / NXHB v1 desktop mobile hosts. Nexus-DB Unified Multi-Model Database Engine Single persistent redb ACID store WAL per node KV Document Relational Graph RELATE Full-Text HNSW Vector LIVE SELECT PG v3 Extended Query MySQL v10 Prepared Statements fail-closed voter-only WAL quorum namespace sharding. Nexus-UX Reactive HTML-First Client Runtime 30 declarative HTML directives 15 event modifiers WeakMap -cached ZCZS reactive / readonly / shallowReadonly proxies SignalHeap Tailwind v4 JIT via Constructable Stylesheets and a single MutationObserver . Nexus-IAM Sovereign Identity Federation OAuth 2.1 / OIDC PKCE S256 EdDSA JWKS WebAuthn/FIDO2 Passkeys SCIM 2.0 /Bulk weak ETags sorting/pagination SAML 2.0 XML-DSig Exc-C14N Argon2id XChaCha20-Poly1305 ML-KEM/ML-DSA. Nexus"
   },
   {
     "id": "doc-reference",
@@ -1077,5 +1208,222 @@
     "category": "Docs",
     "keywords": [],
     "content": "--- id doc-spec title Architecture Spec route /docs/spec icon material-symbols-light architecture order 2 category Docs --- Nexus-UX The Definitive Technical Specification Signal-Driven Universal Reactivity The Unified Signal Graph The best state management is Universal Reactivity. --- Table of Contents 1. Chapter 1 Philosophy Vision chapter-1-philosophy--vision 2. Chapter 2 The Language NEG Grammar Selectors chapter-2-the-language-neg-grammar--selectors 3. Chapter 3 Unified Architecture ESSL chapter-3-unified-architecture--essl 4. Chapter 4 Systemic Coordination The Handshake Logic chapter-4-systemic-coordination-the-handshake-logic 5. Chapter 5 The Engine Mechanics The Brain chapter-5-the-engine-mechanics-the-brain 6. Chapter 6 Security Persistence chapter-6-security--persistence 7. Chapter 7 Project Anatomy Ecosystem chapter-7-project-anatomy--ecosystem 8. Chapter 8 AI Strategy Agentic Support chapter-8-ai-strategy--agentic-support 9. Chapter 9 Validation Migration Real-World Proof chapter-9-validation-migration--real-world-proof 10. Chapter 10 Community Sponsorship chapter-10-community--sponsorship --- Chapter 1 Philosophy Vision Nexus-UX is more than a library it is a strategic response to the excessive abstraction of the modern web. This chapter outlines the philosophy of the Omni-State DOM-as-State and our vision for an AI-native web development experience. 1.1. The Call of the Nexus Reclaiming the Web s Soul The web is evolving. The era of monolithic JavaScript-heavy "
+  },
+  {
+    "id": "adr-001-fabric-and-profiles",
+    "route": "/io/adr-001-fabric-and-profiles",
+    "path": "/_pages/docs/io/adr-001-fabric-and-profiles.md",
+    "title": "ADR-001: Fabric-First Core Boundary, Node Profiles, and Verified Cargo Feature Isolation",
+    "category": "Docs",
+    "keywords": [],
+    "content": "ADR-001 Fabric-First Core Boundary Node Profiles and Verified Cargo Feature Isolation Status Accepted Phase 0 Freeze Date 2026-12-03 Supersedes Prior framing of Nexus-IO as a Wasmtime-mandatory microkernel Related implementation-plan.md file ///c /Users/verno/Development/aerea-nexus/docs/io/implementation-plan.md adr-002-cell-and-execution-contract.md file ///c /Users/verno/Development/aerea-nexus/docs/io/adr-002-cell-and-execution-contract.md --- Context Previously io/Cargo.toml defined core runtime-wasm db-auth db-cbor which pulled wasmtime wasmtime-wasi and Cranelift into every Nexus-IO node build. That created an implicit architectural assumption that every node in the Nexus mesh must execute WebAssembly workloads. Nexus-IO s target architecture is a unified distributed computing fabric in which storage providers GPU providers consensus voters network relays edge endpoints workstations and servers all participate under one coordination and security model regardless of whether a given node hosts application workloads. Decision 1. Fabric-First Core - The Nexus-IO core profile represents pure fabric participation cryptographic identity IAM membership consensus fencing io/src/mesh/ authoritative capacity accounting NodeCapacityAuthority embedded nexus-db db-auth db-cbor CasStore / BlobBridge abstractions observability and secure peer/gateway transport. - No application execution runtime is mandatory in core . 2. Optional Composable Execution Feature Flags - Execution backends"
+  },
+  {
+    "id": "adr-002-cell-and-execution-contract",
+    "route": "/io/adr-002-cell-and-execution-contract",
+    "path": "/_pages/docs/io/adr-002-cell-and-execution-contract.md",
+    "title": "ADR-002: Cell Identity, State Domains, and Versioned Execution Backend Contract",
+    "category": "Docs",
+    "keywords": [],
+    "content": "ADR-002 Cell Identity State Domains and Versioned Execution Backend Contract Status Accepted Phase 0 Freeze Date 2026-12-03 Related implementation-plan.md file ///c /Users/verno/Development/aerea-nexus/docs/io/implementation-plan.md adr-001-fabric-and-profiles.md file ///c /Users/verno/Development/aerea-nexus/docs/io/adr-001-fabric-and-profiles.md --- Context In the current repository cell management lives under io/src/js/cell.rs assumes Wasmtime implicitly and couples logical workload identity closely to concrete runtime execution state. To support heterogeneous execution environments WASM OCI containers VMs and future backends under one coordination model without creating a leaky lowest-common-denominator abstraction the Cell boundary and the backend contract must be formally separated. Decision 1. Dependency Direction Cell Deployment Layer backend-neutral identity lifecycle desired state coordination Versioned ExecutionBackend Contract typed capability extensions WASM Backend Container Manager VM Manager Wasmtime OCI host runtime Hypervisor integration Nexus Computing Fabric Identity Membership Consensus Capacity Storage Networking Security Wasmtime is an optional execution backend implementing the contract never the foundation of the Cell system. 2. Six Distinct Identity and State Domains Nexus-IO must keep the following six domains separate and never collapse them into a single identifier or state record 1. Cell identity Stable logical workload identity persisting across"
+  },
+  {
+    "id": "adr-003-oci-artifact-boundary",
+    "route": "/io/adr-003-oci-artifact-boundary",
+    "path": "/_pages/docs/io/adr-003-oci-artifact-boundary.md",
+    "title": "ADR-003: OCI Artifact Architecture, Digest Boundary, and CAS Integration",
+    "category": "Docs",
+    "keywords": [],
+    "content": "ADR-003 OCI Artifact Architecture Digest Boundary and CAS Integration Status Accepted Phase 0 Freeze Date 2026-12-03 Related implementation-plan.md file ///c /Users/verno/Development/aerea-nexus/docs/io/implementation-plan.md adr-002-cell-and-execution-contract.md file ///c /Users/verno/Development/aerea-nexus/docs/io/adr-002-cell-and-execution-contract.md --- Context Nexus-IO needs a single interoperable software delivery mechanism capable of packaging and distributing WebAssembly modules/components Linux container images VM disk/boot artifacts versioned configuration packages deployment definitions and Nexus s own modular components without building a proprietary package format or confusing artifact distribution with workload orchestration or execution. Decision Nexus-IO adopts OCI as its standard interoperable artifact packaging and distribution interface. All executable workloads deployment definitions configuration packages component bundles and infrastructure artifacts may be represented as OCI artifacts using appropriate media types. Nexus retains ownership of application semantics dependency resolution authorization secret management scheduling resource authority execution reconciliation and lifecycle. OCI artifacts are immutable delivery inputs not mutable operational state or deployment authority. 1. Explicit Separation of Responsibilities Layer Authority --- --- Application Deployment Model Nexus Deployment Specification nexus.io/v1 evolving io/src/compute/manifest"
+  },
+  {
+    "id": "architecture",
+    "route": "/io/architecture",
+    "path": "/_pages/docs/io/architecture.md",
+    "title": "Nexus-IO Architecture Specification — Wasmtime Microkernel",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus-IO Architecture Specification Wasmtime Microkernel 1. Core Thesis Nexus-IO replaces both full VMs and OS-level containers with a single 100 MIT-licensed Rust microkernel that runs only the exact compiled Wasm binary required by each workload strictly isolated by declarative policy. Wasmtime 51 WASI is the sole guest execution substrate. JavaScript TypeScript PHP Python Go Rust and pluggable guest database engines SQLite PostgreSQL/PGlite DuckDB SurrealDB Wasm all run inside the same zero-ambient-authority sandbox rather than linking competing native interpreters or compilers into the host binary. text ----------------------------------------------------------------------- Declarative Policy Layer CellPolicy Pinned Elastic CellDbConfig IAM / Capability ----------------------------------------------------------------------- Installable Guest Wasm Modules AOT .cwasm quickjs.wasm JS ts-compiler.wasm php-cgi.wasm DB Wasm Guests ------------------------- nexus_host Syscall ABI -------------------- Nexus-IO Sovereign Microkernel core CrystalEngine Wasmtime 51 Nexus-DB CasStore UxGateway IAM ----------------------------------------------------------------------- 2. Host Primitives vs. Installable Guest Capabilities Layer Provided By Examples --- --- --- Host Microkernel core Compiled directly into nexus 422 crates 15.87 MB stripped Wasmtime 51 WASI runtime-wasm nexus-db db-auth db-cbor BlobBridge CasStore UxGateway Salvo HTTP/WS IamMiddleware CapabilitySet NexusMetrics Optional"
+  },
+  {
+    "id": "benchmarks",
+    "route": "/io/benchmarks",
+    "path": "/_pages/docs/io/benchmarks.md",
+    "title": "Nexus-IO Empirical Deployment Density & Runtime Benchmarks",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus-IO Empirical Deployment Density Runtime Benchmarks All results below were measured directly in --release mode on the real Nexus-IO core microkernel 422 unique crates Wasmtime 51 WASI Preview 1 embedded nexus-db BlobBridge CasStore and NexusSharedArena SPSC rings . Test Environment Reproducibility - OS / Arch Windows x86_64 - Profile --release --no-default-features --features core 422 unique crates 0 extra benchmark crates - Exact Command powershell cd io cargo test --release --test density_benchmark --no-default-features --features core -- --nocapture --test-threads 1 - Source io/tests/density_benchmark.rs ../tests/density_benchmark.rs - Memory Safety Verification enforced_store_limits_block_runaway_guest_memory_growth PASSED guest attempting 4 MiB memory.grow under 1 MiB StoreLimits hard-traps cleanly without OOMing host . --- 1. Wasmtime Memory Reservation A/B Comparison 200 Warm AOT Executions Each Shared CrystalEngine cached Linker AOT .cwasm module Density Profile Engine Init AOT Compile Cold First Run Warm p50 Warm p95 Warm p99 Measured RSS Delta --- --- --- --- --- --- --- --- Standard Wasmtime default 285 s 2 405 s 533 s 65 s 86 s 115 s 916 KiB HighDensity 4 MiB res / 2 MiB growth / 64 KiB guard 299 s 2 962 s 299 s 42 s 55 s 88 s 100 KiB UltraCompact 1 MiB res / 512 KiB growth / 64 KiB guard 305 s 2 458 s 211 s 41 s 57 s 103 s 0 KiB Key Finding HighDensity cuts cold AOT instantiation by 44 533 s 299 s warm p50 by 35 65 s 42 s and process RSS delta by 89 916 KiB "
+  },
+  {
+    "id": "implementation-plan",
+    "route": "/io/implementation-plan",
+    "path": "/_pages/docs/io/implementation-plan.md",
+    "title": "Nexus-IO: Unified Distributed Computing Architecture",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus-IO Unified Distributed Computing Architecture Architecture and Implementation Plan Status Phase 0 Architecture Freeze Approved with Path B CFT First BFT Deferred Date 2026-12-03 Scope Nexus-IO platform architecture and phased implementation direction Audience Aerea-Nexus architecture and engineering Document Authority This document defines the intended architecture and phased implementation roadmap . Individual architectural decisions are recorded in adr-001 through adr-003 . Actual current repository status is recorded separately in phase0-codebase-audit.md which observes code reality and never redefines architecture . --- 1. Executive Summary Nexus-IO is developed as a unified distributed computing architecture not as a WASM platform container platform virtual-machine platform or single application runtime. Its purpose is to allow heterogeneous devices and systems to participate in one secure distributed computing fabric from a single node to a network of millions of nodes. Nodes may contribute compute memory storage networking or other capabilities without being required to execute application workloads. The platform standardizes how nodes identify themselves discover one another coordinate resources enforce security represent workloads manage lifecycle distribute artifacts and recover from failures. It remains flexible about the technologies used to execute workloads. Governing principles One computing architecture. One coordination model. Multiple execution environ"
+  },
+  {
+    "id": "nexus-io-spec",
+    "route": "/io/nexus-io-spec",
+    "path": "/_pages/docs/io/nexus-io-spec.md",
+    "title": "Nexus-IO Specification (v2026.11.24)",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus-IO Specification v2026.11.24 The Universal System Runtime Single-Process Shared-Memory Infrastructure with Native Cross-Platform Parity celld Compatibility The best infrastructure is invisible. The best runtime feels inevitable. --- Table of Contents 1. Running Changelog 1-running-changelog 2. Vision Core Architectural Thesis 2-vision--core-architectural-thesis 3. Foundational Design Rules 3-foundational-design-rules 4. System Architecture The Unified Kernel 4-system-architecture-the-unified-kernel - 4.1. Data Plane SurrealDB 4.0 BlobBridge s3s iroh-blobs 41-data-plane-surrealdb-40--blobbridge-s3s--iroh-blobs - 4.2. Logic Plane Nushell OXC QuickJS-NG Tiered Execution 42-logic-plane-nushell-oxc--quickjs-ng-tiered-execution - 4.3. Presentation Ingress Plane Salvo Nexus-UX 43-presentation--ingress-plane-salvo--nexus-ux - 4.4. Security Fabric GuardedCommand IAM Kernel 44-security-fabric-guardedcommand-iam-kernel - 4.5. Zero-Trust Mesh boringtun wintun iroh QUIC 45-zero-trust-mesh-boringtun-wintun--iroh-quic 5. Unified Policy Model pinned vs elastic celld Compatibility 5-unified-policy-model-pinned-vs-elastic--celld-compatibility - 5.1. Why One Unified Policy Model Beats Both Pure celld and a Two-Tier Split 51-why-one-unified-policy-model-beats-both-pure-celld-and-a-two-tier-split - 5.2. Cell Lifecycle CAS Leases Hibernation 52-cell-lifecycle-cas-leases--hibernation - 5.3. Dual Storage Surface ctx.storage.sql ctx.storage.surreal 53-dual-storage-surface-ctxstoragesql--ctxstor"
+  },
+  {
+    "id": "phase0-codebase-audit",
+    "route": "/io/phase0-codebase-audit",
+    "path": "/_pages/docs/io/phase0-codebase-audit.md",
+    "title": "Phase 0 Source-Level Codebase Audit (`aerea-nexus/io`)",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Phase 0 Source-Level Codebase Audit aerea-nexus/io Status Phase 0 Observational Baseline Date 2026-12-03 Audited Commit 46d1ee445bd6fe7050318286d9686b2fd5855ead aereaco/aerea-nexus main Document Authority This audit records what the repository source code actually implements today and maps existing modules against the target contracts in implementation-plan.md file ///c /Users/verno/Development/aerea-nexus/docs/io/implementation-plan.md and adr-001 through adr-003 . This audit does not redefine the architecture where current code conflicts with an accepted ADR the gap is recorded for future phased remediation. --- 1. Current Phase 1 Coordination Status Important Verification Qualification - Milestones 1 3 0893af22 Signed off after independent source review CFT durable membership transitions Paxos adoption dual-quorum activation WAN quorum-eager client Iroh/QUIC behind storage-p2p fail-closed ClockSkewPolicy linearizable voter-authorized lease install fail-closed ExecLocalNow . - Milestone 4.1.1 46d1ee44 mirror nexus-io 3a4d183 Implemented in io/src/mesh/ consensus resources transport .rs with 9/9 local verification gates passing core 422 unique crates 0 new dependencies . Status Awaiting independent source-level verification and sign-off. Reported test passes are not treated as equivalent to independent source sign-off. - Milestone 5 BftSigned Deferred under Path B until multi-organization federation or an explicitly Byzantine threat model requires it. Current mesh coordinati"
+  },
+  {
+    "id": "nexus-ai-spec",
+    "route": "/legacy/nexus-ai-spec",
+    "path": "/_pages/docs/legacy/nexus-ai-spec.md",
+    "title": "Nexus-AI Specification: The Intelligence Layer",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus-AI Specification The Intelligence Layer 1. Introduction Motivation Nexus-AI represents the intelligence layer of the Aerea Nexus platform integrating advanced Large Language Models LLMs to provide context-aware privacy-preserving assistance for developers and users. By leveraging local open-source LLMs forked from leading models like Llama 3 and Mistral Nexus-AI enables Vibe Coding a collaborative development approach where AI understands the entire enterprise codebase and platform specifications to provide intelligent contextually relevant suggestions. 1.1. Core Objectives - Privacy-First All AI processing occurs locally ensuring sensitive code and data never leaves the user s environment. - Context Awareness Models are trained or fine-tuned on the Aerea Nexus codebase and specifications for domain-specific assistance. - Seamless Integration AI capabilities are woven into the development workflow through Nexus-CLI and Nexus-UX interfaces. - Performance Optimized Utilizes consumer hardware capabilities through optimized inference engines. 1.2. Key Benefits - Accelerated Development AI-assisted code generation debugging and refactoring. - Knowledge Preservation Institutional knowledge embedded in models for consistent coding practices. - Real-Time Assistance Contextual suggestions during coding sessions. - Offline Capability Full functionality without internet dependency. 2. Core Design Principles 2.1. Local-First Architecture All AI inference occurs on the user s machin"
+  },
+  {
+    "id": "nexus-assessment-20260131",
+    "route": "/legacy/nexus-assessment-20260131",
+    "path": "/_pages/docs/legacy/nexus-assessment-20260131.md",
+    "title": "Nexus Platform Comprehensive Assessment Report",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus Platform Comprehensive Assessment Report Complete Technical Business Analysis v2026.01.31 Prepared for Aerea Co. Leadership Strategic Partners Investors Developers Enterprise Evaluators and Crypto Prospectors Assessment Date January 31 2026 Documents Reviewed 5 complete specifications 1 485 total lines - nexus-io-spec_20260131.md 268 lines - nexus-ux-spec_20260131.md 454 lines - nexus-ux-reference_20260131.md 456 lines - nexus-forcast_20260131.md 125 lines - nexus-monetization_20260131.md 185 lines Founder Verification Vernon Young 20 years enterprise IT verified credentials Company Status Illinois Corporation Active SAM.gov Registration federal contract eligible Overall Rating 9.2/10 --- Executive Summary The Nexus Platform represents a fundamental architectural reconception of enterprise computing infrastructure collapsing database runtime communication and application layers into a single federated Universal System Runtime USR . This assessment conducted through comprehensive technical analysis of all v2026.01.31 specifications combined with verification of founder credentials and company status concludes that Nexus presents an exceptional investment and partnership opportunity with a realistic path to 10B valuation within 7 years. Key Findings at a Glance Dimension Rating Commentary ----------- -------- ------------ Technical Vision Exceptional architectural insight clear innovation Technical Feasibility Leveraging OSS mitigates complexity integration manageable Fou"
+  },
+  {
+    "id": "nexus-forcast.20260204",
+    "route": "/legacy/nexus-forcast.20260204",
+    "path": "/_pages/docs/legacy/nexus-forcast.20260204.md",
+    "title": "Nexus Platform Strategic Forecast (v2026.02.04)",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus Platform Strategic Forecast v2026.02.04 The Zenith Vision Reclaiming the Digital Fabric The future of software isn t cloud-based. It s sovereign . --- Executive Summary The End of the Complexity Tax Modern software is trapped in a fragmentation crisis . To build a single application today developers must stitch together a dozen incompatible services each with its own API authentication model and failure mode. This Complexity Tax doesn t just drain budgets it kills innovation . The cost - 2 000-10 000/month in cloud fees for mid-sized apps - 50-200ms latency for simple database queries network hops serialization - Weeks of DevOps to deploy a single feature Docker Kubernetes CI/CD - Vendor lock-in try migrating off AWS without rewriting half your app The Nexus Solution A single indestructible binary that collapses your entire backend stack into a federated Universal System Runtime USR . Traditional Stack Nexus Stack PostgreSQL Redis Node.js/Python Single Nexus Binary S3 SurrealDB Nushell QuickJS Lambda Garage WireGuard Auth0 The impact - 10-100x faster Shared memory no network jumps between code and data - 10x cheaper Self-hosted infrastructure no per-service cloud markups - 10x simpler One binary to deploy one process to monitor This isn t incremental improvement. It s a paradigm shift . --- Implementation Timeline 2026-2028 2026 Q1-Q2 Foundation Phase 60 Complete What We re Building The kernel that makes everything else possible. Completed - Core Infrastructure - Surrea"
+  },
+  {
+    "id": "nexus-io-assessment-202606",
+    "route": "/legacy/nexus-io-assessment-202606",
+    "path": "/_pages/docs/legacy/nexus-io-assessment-202606.md",
+    "title": "Nexus-IO Framework: Universal System Runtime Assessment",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus-IO Framework Universal System Runtime Assessment Core Revelation The Semantic Operating System Architecture Nexus-IO represents an ambitious attempt to create a Semantic Operating System a runtime where human-readable documentation system design metadata and executable code coexist in .md files. The documentation is the running application. This isn t merely infrastructure as code but executable prose that spans from frontend reactivity Nexus-UX to backend orchestration Nexus-IO . --- Architecture Overview The Three-Layer Stack Per Implementation Plan Layer Technology Purpose ------- ------------ --------- Mind SurrealDB State management IAM projection live query subscriptions Nerves Nushell Logic execution shell commands structured data pipelines Trampoline QuickJS OXC JavaScript/TypeScript execution with zero-copy heap integration The Binary Architecture Rust Core The nexus-io binary integrates - SurrealDB embedded KV or remote - State plane - QuickJS Rust embed - JS/TS sandbox with OXC AST parser - Garage RPC - Distributed object storage S3-compatible - boringtun - WireGuard VPN mesh for secure node communication - salvo - HTTP/WebSocket gateway port 8080/443 with ACME support --- Key System Components From Implementation Plan 1. Zero-Allocation SystemNode Backend Mirror Per implementation-20260523.md the SystemNode is a zero-allocation alternative to HTMLElement for the backend Logical System Tree typescript // From implementation plan src/engine/system-node.ts expo"
+  },
+  {
+    "id": "nexus-io-spec.20260204",
+    "route": "/legacy/nexus-io-spec.20260204",
+    "path": "/_pages/docs/legacy/nexus-io-spec.20260204.md",
+    "title": "Nexus-IO Specification (v2026.02.04)",
+    "category": "Docs",
+    "keywords": [
+      "invoice",
+      "pdf",
+      "todo",
+      "app"
+    ],
+    "content": "Nexus-IO Specification v2026.02.04 The Universal System Runtime Where Applications Become Infrastructure The best infrastructure is invisible. The best runtime feels inevitable. Table of Contents 1. Quick Start What Is Nexus-IO 1-quick-start-what-is-nexus-io 2. Architecture The Three-Plane Kernel 2-architecture-the-three-plane-kernel 3. Implementation Status 3-implementation-status 4. The Path Forward 4-the-path-forward --- 1. Quick Start What Is Nexus-IO Nexus-IO is a single binary that replaces your entire backend stack. It s not a framework you learn it s infrastructure you deploy. The Problem We Solve Building a modern application requires stitching together dozens of fragmented tools - PostgreSQL for the database - Redis for caching - Node.js/Python/Go for business logic - Docker for containerization - Kubernetes for orchestration - AWS S3 for file storage - OpenAI API for intelligence - Stripe for payments Each layer adds latency complexity and cost. Most crucially your data and logic live in different processes forcing constant serialization and network hops. The Nexus Solution Nexus-IO collapses the stack into a unified kernel where Database Logic Storage Compute Single Process What you get - SurrealDB multi-model database with graph document relational capabilities - Nushell structured data scripting engine - QuickJS AOT-compiled JavaScript/TypeScript runtime - Garage distributed object storage with S3 API - WireGuard zero-trust mesh networking - InferMesh/Ballista/L"
+  },
+  {
+    "id": "nexus-io-spec.20261118",
+    "route": "/legacy/nexus-io-spec.20261118",
+    "path": "/_pages/docs/legacy/nexus-io-spec.20261118.md",
+    "title": "Nexus-IO Specification (v2026.11.18)",
+    "category": "Docs",
+    "keywords": [
+      "invoice",
+      "pdf",
+      "todo",
+      "app"
+    ],
+    "content": "Nexus-IO Specification v2026.11.18 The Universal System Runtime Where Applications Become Infrastructure The best infrastructure is invisible. The best runtime feels inevitable. Refined from v2026.02.04 with first-class native Windows Linux parity s3s iroh-blobs distributed storage the Unified Policy Model pinned vs elastic for celld compatibility and updated upstream versions. Table of Contents 0. Changelog changelog 1. Quick Start What Is Nexus-IO 1-quick-start-what-is-nexus-io 2. Architecture The Three-Plane Kernel 2-architecture-the-three-plane-kernel 3. Universal Deployment 3-universal-deployment 4. Implementation Status 4-implementation-status 5. Appendix Technical Deep Dives appendix-technical-deep-dives --- Changelog v2026.11.18 Architectural Refinement Native Windows Parity First-Class Native Windows Linux macOS Parity Removed Unix-only garage_ dependency replaced with pure-Rust s3s 0.17.0 iroh 1.0.3 iroh-blobs 0.104.1 HRW Rendezvous Hashing placement and background anti-entropy repair . Paired boringtun with wintun-bindings 0.7.6 on cfg windows while keeping device on cfg unix . Unified Policy Model pinned vs elastic celld Compatibility Added lifecycle policies on SurrealDB Namespace Database scopes pinned for always-hot shared state elastic for hibernating celld -compatible Durable Objects with CAS leases and iroh-blobs snapshots . Added sqlparser SQLiteDialect AST SurrealQL facade ctx.storage.sql alongside ctx.storage.surreal . Refined Section 2.6 Distributed Comp"
+  },
+  {
+    "id": "nexus-io-spec.20261124",
+    "route": "/legacy/nexus-io-spec.20261124",
+    "path": "/_pages/docs/legacy/nexus-io-spec.20261124.md",
+    "title": "Nexus-IO Specification (v2026.11.24)",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus-IO Specification v2026.11.24 The Universal System Runtime Single-Process Shared-Memory Infrastructure with Native Cross-Platform Parity celld Compatibility The best infrastructure is invisible. The best runtime feels inevitable. --- Table of Contents 1. Running Changelog 1-running-changelog 2. Vision Core Architectural Thesis 2-vision--core-architectural-thesis 3. Foundational Design Rules 3-foundational-design-rules 4. System Architecture The Unified Kernel 4-system-architecture-the-unified-kernel - 4.1. Data Plane SurrealDB 4.0 BlobBridge s3s iroh-blobs 41-data-plane-surrealdb-40--blobbridge-s3s--iroh-blobs - 4.2. Logic Plane Nushell OXC QuickJS-NG Tiered Execution 42-logic-plane-nushell-oxc--quickjs-ng-tiered-execution - 4.3. Presentation Ingress Plane Salvo Nexus-UX 43-presentation--ingress-plane-salvo--nexus-ux - 4.4. Security Fabric GuardedCommand IAM Kernel 44-security-fabric-guardedcommand-iam-kernel - 4.5. Zero-Trust Mesh boringtun wintun iroh QUIC 45-zero-trust-mesh-boringtun-wintun--iroh-quic 5. Unified Policy Model pinned vs elastic celld Compatibility 5-unified-policy-model-pinned-vs-elastic--celld-compatibility - 5.1. Why One Unified Policy Model Beats Both Pure celld and a Two-Tier Split 51-why-one-unified-policy-model-beats-both-pure-celld-and-a-two-tier-split - 5.2. Cell Lifecycle CAS Leases Hibernation 52-cell-lifecycle-cas-leases--hibernation - 5.3. Dual Storage Surface ctx.storage.sql ctx.storage.surreal 53-dual-storage-surface-ctxstoragesql--ctxstor"
+  },
+  {
+    "id": "nexus-monetization.20260204",
+    "route": "/legacy/nexus-monetization.20260204",
+    "path": "/_pages/docs/legacy/nexus-monetization.20260204.md",
+    "title": "Nexus Monetization Strategy (v2026.02.04)",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus Monetization Strategy v2026.02.04 The Grounded Cooperative Economy From Rent-Seeking to Sovereignty The best business model doesn t extract value it creates it. --- Quick Summary What Makes This Different Traditional SaaS operates on artificial scarcity - Charge per user 10-30/month even though marginal cost is 0.10 - Lock data in proprietary clouds - Extract rent indefinitely Nexus operates on abundance - Users own the infrastructure self-hosted or managed - Revenue from value creation not vendor lock-in - Transparent algorithmic pricing no hidden markups The result A sustainable economy where providers earn fair returns and users reclaim sovereignty. --- Implementation Status As of 2026-02-04 Current Phase Foundation Pre-Commercial Technical Infrastructure - Core Runtime SurrealDB kernel Nushell bus QuickJS AOT - IAM Kernel ABAC security GuardedCommand pattern - Distributed Storage Garage DHT WireGuard mesh Phases 13-15 Target 2026 Q2 - Distributed Compute InferMesh/Ballista/Lunatic research Integration 2026 Q3 - SaaS Applications Nexus Locker/Suite/AI/ERP/Voice Phases 16-23 2026 Q3-2027 Q4 Revenue Infrastructure 2026-2027 Activation - Service contracts Sovereign/Utility/Fluid tiers - Profit-sharing fabric 0.5/64.5/35 split enforcement in kernel - ZA Token Zenith Asset with Cluster Value anchoring - Payment integration fn pay with Stripe/PayPal/Adyen - Phase 23 - Fiat-to-ZA onramp Marketplace Features 2027-2028 Launch - Logic Marketplace fn function royalties - Signal"
+  },
+  {
+    "id": "nexus-nushell-strategic-analysis",
+    "route": "/legacy/nexus-nushell-strategic-analysis",
+    "path": "/_pages/docs/legacy/nexus-nushell-strategic-analysis.md",
+    "title": "Nexus-IO: Nushell-Native Architecture Strategy",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus-IO Nushell-Native Architecture Strategy Executive Summary Nexus-IO is a Nushell distribution integrating best-in-class upstream components with zero-copy zero-serialization patterns. Core Philosophy - All Upstream Dependencies Nushell QuickJS-NG SurrealDB - no forks - Zero-Copy Integration direct memory access no serialization overhead - Overlay-Based Design core features as Nushell overlays - Nushell Guidelines adhere to Nu s implementation patterns --- Architecture Upstream Integration Model Nexus-IO Distribution Integration Layer Only Branded config prompt theme completions Zero-copy overlay implementations Plugin registry and installer Upstream Core Optional Plugins Unmodified Nu Plugin API Nushell nexus_storage QuickJS-NG nexus_compute SurrealDB nexus_iam nexus_economy Zero-copy community/ overlays Upstream Dependencies No Modifications All core components are upstream 1. Nushell - Shell runtime and orchestration engine 2. QuickJS-NG - JavaScript/TypeScript runtime with Porffor AOT 3. SurrealDB - Multimodel database with SurrealKV embedded mode Nexus-IO maintains - Overlay implementations zero-copy wrappers - Configuration and branding - Plugin ecosystem - Distribution packaging Value Proposition - Zero maintenance of core runtimes - Benefit from all upstream improvements - Small integration layer span Span // ... other types Zero-Copy Principle Data stays in native Rust types wrapped in Value enum. No JSON serialization between components. Integration Patterns 1. "
+  },
+  {
+    "id": "nexus-platform-assessment-v6-feb2026",
+    "route": "/legacy/nexus-platform-assessment-v6-feb2026",
+    "path": "/_pages/docs/legacy/nexus-platform-assessment-v6-feb2026.md",
+    "title": "Nexus Platform Comprehensive Assessment (February 2026 Update)",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus Platform Comprehensive Assessment February 2026 Update Strategic Analysis Following Working Prototype Demonstration Assessment Date February 4 2026 Document Version 6.0 Post-Prototype Milestone Prepared For Aerea Co. Leadership Investors Strategic Partners Developer Community Classification Strategic Assessment Confidential --- Executive Summary The Game Has Changed The Nexus Platform has crossed a critical threshold the core infrastructure is no longer theoretical . With 60 of the foundation phase complete and working prototypes demonstrating core capabilities the platform has transitioned from ambitious vision to execution in progress. Core Achievement The Working Foundation The platform now has - Operational USR Kernel SurrealDB Nushell QuickJS AOT functioning as unified runtime - IAM Security GuardedCommand pattern preventing privilege escalation - TypeScript Support OXC transformer enabling zero-dependency compilation - Binary Performance 23MB footprint Result impl GuardedCommand pub async fn execute self ctx AuthContext - Result // 1. Check IAM policy if self.validator ctx args return Err Error PermissionDenied // 2. Validate against SurrealDB rules let allowed db.query SELECT FROM capability WHERE user auth.id ... // 3. Execute with privilege self.run_privileged args .await Assessment This security architecture is more sophisticated than most production systems. The fact that it s operational at this stage indicates exceptional engineering discipline. Binary Stat"
+  },
+  {
+    "id": "nexus-saas-spec.20260204",
+    "route": "/legacy/nexus-saas-spec.20260204",
+    "path": "/_pages/docs/legacy/nexus-saas-spec.20260204.md",
+    "title": "Nexus SaaS Application Strategy (v2026.02.04)",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus SaaS Application Strategy v2026.02.04 Reference Implementations Standing on the Shoulders of Giants Good artists copy. Great engineers adapt. --- Quick Summary The Reverse-Engineering Strategy Instead of building SaaS applications from scratch we reverse-engineer proven open-source platforms and adapt them to Nexus-IO s architecture. Why this works - Battle-tested UX ProtonMail Webiny Flowise Mautic have millions of users - Known patterns Email threading CMS workflows AI orchestration are solved problems - Faster development AI-assisted code conversion TypeScript Nexus-UX PHP SurrealDB - Production quality We inherit years of bug fixes and edge case handling The Nexus advantage - SurrealDB multi-model Replace AWS Lambda DynamoDB Redis with one database - Native multitenancy Built-in namespace isolation no custom tenant logic - Graph relations Contacts campaigns workflows modeled naturally - Real-time everything Live queries replace polling/webhooks --- Implementation Status As of 2026-02-04 Current Phase Research Planning Dependencies Phases 13-15 Distributed Storage must complete first Reason SaaS apps require Garage for file storage WireGuard for secure mesh Reference Platform Analysis - ProtonMail WebClients - 8 apps monorepo Mail/Calendar/Drive/VPN/Pass/Wallet - Webiny - Headless CMS with serverless GraphQL architecture - Flowise - Visual LLM workflow builder LangChain orchestration - Mautic - Marketing automation contacts/campaigns/forms - Odoo/ERPNext - ERP system"
+  },
+  {
+    "id": "nexus-spec",
+    "route": "/legacy/nexus-spec",
+    "path": "/_pages/docs/legacy/nexus-spec.md",
+    "title": "nexus-spec",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Aerea Nexus The Master Specification 1 . The Manifesto Reclaiming the Web s Soul -------------------------------------------- Aerea Nexus is a comprehensive integrated development stack designed to rediscover the web s true power. We advocate for an HTML-Centric Renaissance moving away from the self-inflicted wounds of modern web development hydration rituals build-tool fatigue and the unnecessary re-invention of native browser APIs in JavaScript. 1.1. The SPA Presentation Design Pattern We define the Single Page Application SPA not merely as a technical choice but as the Presentation Design Pattern gold standard for modern software. This pattern represents the ideal user experience a persistent fluid and stateful interface that eliminates page-load friction. Aerea Nexus delivers this presentation standard through a Native-SPA approach leveraging Browser-Native APIs Web Components https //developer.mozilla.org/en-US/docs/Web/API/Web_components null Shadow DOM and the dataset API. The Universal Client The browser is the first truly unified cross-platform client. Tauri https //tauri.app/ null bridges this client to native OS features allowing the SPA presentation to feel like a first-class native application. Universal Design Language HTML/CSS/JS is the world s first and only universal design language capable of outperforming any proprietary SDK in delivering the SPA pattern. 2 . The Integrated Stack Modular Lineage ----------------------------------------- Aerea Nexus is built"
+  },
+  {
+    "id": "nexus-ui-spec",
+    "route": "/legacy/nexus-ui-spec",
+    "path": "/_pages/docs/legacy/nexus-ui-spec.md",
+    "title": "Nexus-UI Specification: The Visual Layer",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus-UI Specification The Visual Layer 1. Introduction Motivation Nexus-UI represents the visual layer of the Aerea Nexus platform providing a comprehensive semantic and accessible component library built entirely with CSS. Inspired by DaisyUI s revolutionary approach to utility-class-free component design Nexus-UI delivers beautiful consistent and highly customizable UI components without requiring a single line of component-specific JavaScript. 1.1. Core Philosophy - Zero-JS Components Pure CSS implementations that work without JavaScript dependencies. - Semantic Design Components based on semantic HTML and meaningful class names. - Accessibility First WCAG 2.1 AA compliant by default with comprehensive ARIA support. - Design System Consistency Unified visual language across all components. - Performance Optimized Minimal CSS footprint with efficient selectors and properties. 1.2. Key Benefits - Rapid Prototyping Pre-built components accelerate UI development. - Consistent UX Standardized components ensure cohesive user experiences. - Accessibility Compliance Built-in accessibility features reduce development overhead. - Framework Agnostic Works with any HTML/CSS setup including Nexus-UX. - Customizable Extensive theming and customization options. 2. Core Design Principles 2.1. Semantic HTML Foundation All components built on semantic HTML elements - Meaningful Structure Uses etc. instead of generic s. - Accessibility Built-in Semantic elements provide natural keyboard nav"
+  },
+  {
+    "id": "nexus-ux-reference",
+    "route": "/ux/nexus-ux-reference",
+    "path": "/_pages/docs/ux/nexus-ux-reference.md",
+    "title": "My Nexus App",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus-UX The Exhaustive Technical Reference The Practical Manual From Syntax to Practice Theory is knowing how it works. Practice is making it work. This document bridges both. This guide is the definitive practical reference for developers and AI agents building with Nexus-UX. It is the core Toolkit for rapid development focused on outcomes and practical implementation patterns. Built on the Omni-State DOM-as-State philosophy it demonstrates how to use Nexus-UX as the Functional Soul for modern web components. IMPORTANT Contributing Compliance All development on Nexus-UX by human contributors and AI agents alike must adhere to the workspace directives defined in .agent/rules/directives.md . This includes the ZCZS mandate ownership tracking patterns the engine-vs-module architectural contract MutationObserver policy DDD workflow and granular version control. See Spec 1B nexus-ux-spec.md chapter-1b-architecture-contract--development-compliance for the full contract. --- Table of Contents 1. Preface Quick Start preface-quick-start 2. Chapter 1 The Language NEG Grammar Fundamentals chapter-1-the-language-neg-grammar--fundamentals 3. Chapter 2 Essential Directives State Binding chapter-2-essential-directives-state--binding 4. Chapter 3 Control Flow Rendering chapter-3-control-flow--rendering 5. Chapter 4 Events Behavioral Pipelines chapter-4-events--behavioral-pipelines 6. Chapter 5 Styling Classes Dynamic Theming chapter-5-styling-classes--dynamic-theming 7. Chapter 6 Advanced O"
+  },
+  {
+    "id": "nexus-ux-spec",
+    "route": "/ux/nexus-ux-spec",
+    "path": "/_pages/docs/ux/nexus-ux-spec.md",
+    "title": "Nexus Todo App",
+    "category": "Docs",
+    "keywords": [],
+    "content": "Nexus-UX The Definitive Technical Specification Signal-Driven Universal Reactivity The Unified Signal Graph The best state management is Universal Reactivity. --- Table of Contents 1. Chapter 1 Philosophy Vision chapter-1-philosophy--vision 2. Chapter 2 The Language NEG Grammar Selectors chapter-2-the-language-neg-grammar--selectors 3. Chapter 3 Unified Architecture ESSL chapter-3-unified-architecture--essl 4. Chapter 4 Systemic Coordination The Handshake Logic chapter-4-systemic-coordination-the-handshake-logic 5. Chapter 5 The Engine Mechanics The Brain chapter-5-the-engine-mechanics-the-brain 6. Chapter 6 Security Persistence chapter-6-security--persistence 7. Chapter 7 Project Anatomy Ecosystem chapter-7-project-anatomy--ecosystem 8. Chapter 8 AI Strategy Agentic Support chapter-8-ai-strategy--agentic-support 9. Chapter 9 Validation Migration Real-World Proof chapter-9-validation-migration--real-world-proof 10. Chapter 10 Community Sponsorship chapter-10-community--sponsorship --- Chapter 1 Philosophy Vision Nexus-UX is more than a library it is a strategic response to the excessive abstraction of the modern web. This chapter outlines the philosophy of the Omni-State DOM-as-State and our vision for an AI-native web development experience. 1.1. The Call of the Nexus Reclaiming the Web s Soul The web is evolving. The era of monolithic JavaScript-heavy frameworks is yielding to a new paradigm one where the browser s native power is reclaimed and AI acts as a first-class co-c"
   }
 ]

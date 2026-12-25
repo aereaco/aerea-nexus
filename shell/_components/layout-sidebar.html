@@ -219,9 +219,10 @@
     "
     data-signal="{
       categories: [
+        { id: 'Platform', name: 'Platform', itemsDraggable: false, icon: 'material-symbols-light:hub-outline' },
+        { id: 'Apps', name: 'Apps', itemsDraggable: true, icon: 'material-symbols-light:apps' },
         { id: 'Docs', name: 'Docs', itemsDraggable: false, icon: 'material-symbols-light:menu-book-outline' },
-        { id: 'Labs', name: 'Labs', itemsDraggable: false, icon: 'material-symbols-light:science-outline' },
-        { id: 'Apps', name: 'Apps', itemsDraggable: true, icon: 'material-symbols-light:apps' }
+        { id: 'Labs', name: 'Labs', itemsDraggable: false, icon: 'material-symbols-light:science-outline' }
       ],
       catPages: function(catName) {
         return (router.pages || []).filter(function(p) { return (p.category || p.meta?.category) === catName; });

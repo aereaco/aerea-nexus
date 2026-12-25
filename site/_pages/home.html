@@ -47,29 +47,29 @@
 
         <!-- Primary Platform Actions -->
         <div class="flex flex-wrap items-center gap-3 pt-2">
-          <a href="/io/architecture" data-tab-title="Nexus-IO Architecture"
+          <a href="/platform/nexus-io" data-tab-title="Nexus-IO Runtime"
             data-tab-icon="material-symbols-light:hub-outline"
             class="btn btn-primary btn-md gap-2 shadow-lg shadow-primary/25 hover:scale-105 transition-transform">
             <iconify-icon icon="material-symbols-light:hub-outline" class="text-xl"></iconify-icon>
-            Platform Architecture
+            Explore Nexus-IO
+          </a>
+          <a href="/platform/download" data-tab-title="Install & Quickstart"
+            data-tab-icon="material-symbols-light:download"
+            class="btn btn-outline btn-secondary btn-md gap-2 hover:scale-105 transition-transform">
+            <iconify-icon icon="material-symbols-light:download" class="text-xl"></iconify-icon>
+            Install &amp; Quickstart
+          </a>
+          <a href="/platform/nexus-db" data-tab-title="Nexus-DB Engine"
+            data-tab-icon="material-symbols-light:database-outline"
+            class="btn btn-outline btn-accent btn-md gap-2 hover:scale-105 transition-transform">
+            <iconify-icon icon="material-symbols-light:database-outline" class="text-xl"></iconify-icon>
+            Nexus-DB
           </a>
           <a href="/maturity-matrix" data-tab-title="Maturity Matrix"
             data-tab-icon="material-symbols-light:verified-outline"
-            class="btn btn-outline btn-secondary btn-md gap-2 hover:scale-105 transition-transform">
-            <iconify-icon icon="material-symbols-light:verified-outline" class="text-xl"></iconify-icon>
-            Capability Matrix
-          </a>
-          <a href="/labs/attributes/signal" data-tab-title="data-signal"
-            data-tab-icon="material-symbols-light:science-outline"
-            class="btn btn-outline btn-accent btn-md gap-2 hover:scale-105 transition-transform">
-            <iconify-icon icon="material-symbols-light:science-outline" class="text-xl"></iconify-icon>
-            Nexus-UX Labs
-          </a>
-          <a href="/docs/readme" data-tab-title="Documentation"
-            data-tab-icon="material-symbols-light:menu-book-outline"
             class="btn btn-ghost btn-md gap-2 hover:bg-base-content/10">
-            <iconify-icon icon="material-symbols-light:description-outline" class="text-xl"></iconify-icon>
-            Docs &amp; Specs
+            <iconify-icon icon="material-symbols-light:verified-outline" class="text-xl"></iconify-icon>
+            Maturity Matrix
           </a>
         </div>
       </div>
@@ -315,7 +315,7 @@
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
 
       <!-- 1. Nexus-IO Mesh & Consensus -->
-      <div class="card bg-base-200/50 hover:bg-base-200/80 border border-base-content/10 hover:border-primary/40 transition-all duration-300 shadow-md rounded-2xl p-6 space-y-3">
+      <a href="/platform/nexus-io" data-tab-title="Nexus-IO Runtime" class="card bg-base-200/50 hover:bg-base-200/80 border border-base-content/10 hover:border-primary/40 transition-all duration-300 shadow-md rounded-2xl p-6 space-y-3">
         <div class="flex items-center gap-3">
           <div class="w-11 h-11 rounded-xl bg-primary/15 text-primary flex items-center justify-center text-2xl border border-primary/20">
             <iconify-icon icon="material-symbols-light:hub-outline"></iconify-icon>
@@ -329,10 +329,10 @@
           Peer-to-peer encrypted WireGuard tunnels across cloud, desktop, and mobile nodes with 1-RTT OpenRaft CFT
           consensus, dynamic voter/learner membership, and autonomous workload healing.
         </p>
-      </div>
+      </a>
 
       <!-- 2. Nexus-DB Multi-Model -->
-      <div class="card bg-base-200/50 hover:bg-base-200/80 border border-base-content/10 hover:border-secondary/40 transition-all duration-300 shadow-md rounded-2xl p-6 space-y-3">
+      <a href="/platform/nexus-db" data-tab-title="Nexus-DB Engine" class="card bg-base-200/50 hover:bg-base-200/80 border border-base-content/10 hover:border-secondary/40 transition-all duration-300 shadow-md rounded-2xl p-6 space-y-3">
         <div class="flex items-center gap-3">
           <div class="w-11 h-11 rounded-xl bg-secondary/15 text-secondary flex items-center justify-center text-2xl border border-secondary/20">
             <iconify-icon icon="material-symbols-light:database-outline"></iconify-icon>
@@ -346,10 +346,10 @@
           One embedded persistent ACID database engine per node with term-fenced binary WAL replication, fail-closed
           voter-only quorum, PG v3 &amp; MySQL v10 wire protocols, and namespace sharding.
         </p>
-      </div>
+      </a>
 
       <!-- 3. Nexus-UX HTML-First -->
-      <div class="card bg-base-200/50 hover:bg-base-200/80 border border-base-content/10 hover:border-accent/40 transition-all duration-300 shadow-md rounded-2xl p-6 space-y-3">
+      <a href="/platform/nexus-ux" data-tab-title="Nexus-UX Framework" class="card bg-base-200/50 hover:bg-base-200/80 border border-base-content/10 hover:border-accent/40 transition-all duration-300 shadow-md rounded-2xl p-6 space-y-3">
         <div class="flex items-center gap-3">
           <div class="w-11 h-11 rounded-xl bg-accent/15 text-accent flex items-center justify-center text-2xl border border-accent/20">
             <iconify-icon icon="material-symbols-light:bolt"></iconify-icon>
@@ -363,10 +363,10 @@
           30 declarative HTML directives, 15 event modifiers, <code>WeakMap</code>-cached reactive and readonly proxies,
           single <code>MutationObserver</code>, and 4-phase frame scheduling with zero build step.
         </p>
-      </div>
+      </a>
 
       <!-- 4. Compute & Hardware Fabric -->
-      <div class="card bg-base-200/50 hover:bg-base-200/80 border border-base-content/10 hover:border-info/40 transition-all duration-300 shadow-md rounded-2xl p-6 space-y-3">
+      <a href="/platform/nexus-io" data-tab-title="Nexus-IO Runtime" class="card bg-base-200/50 hover:bg-base-200/80 border border-base-content/10 hover:border-info/40 transition-all duration-300 shadow-md rounded-2xl p-6 space-y-3">
         <div class="flex items-center gap-3">
           <div class="w-11 h-11 rounded-xl bg-info/15 text-info flex items-center justify-center text-2xl border border-info/20">
             <iconify-icon icon="material-symbols-light:memory"></iconify-icon>
@@ -380,10 +380,10 @@
           First-class CPU and vendor-neutral <code>wgpu</code> GPU sharding, unified Wasmtime/Container/VM cell
           lifecycle, hard OS isolation, and consent-gated distributed peripheral leases.
         </p>
-      </div>
+      </a>
 
       <!-- 5. Nexus-IAM & PQ Security -->
-      <div class="card bg-base-200/50 hover:bg-base-200/80 border border-base-content/10 hover:border-success/40 transition-all duration-300 shadow-md rounded-2xl p-6 space-y-3">
+      <a href="/platform/nexus-iam" data-tab-title="Nexus-IAM & Security" class="card bg-base-200/50 hover:bg-base-200/80 border border-base-content/10 hover:border-success/40 transition-all duration-300 shadow-md rounded-2xl p-6 space-y-3">
         <div class="flex items-center gap-3">
           <div class="w-11 h-11 rounded-xl bg-success/15 text-success flex items-center justify-center text-2xl border border-success/20">
             <iconify-icon icon="material-symbols-light:shield-lock-outline"></iconify-icon>
@@ -397,10 +397,10 @@
           Sovereign identity with OAuth 2.1, WebAuthn Passkeys, SCIM 2.0, SAML 2.0 Exc-C14N XML-DSig, Argon2id +
           XChaCha20-Poly1305, and hybrid ML-KEM / ML-DSA post-quantum agility.
         </p>
-      </div>
+      </a>
 
       <!-- 6. Nexus-MCP & Nexus-LSP -->
-      <div class="card bg-base-200/50 hover:bg-base-200/80 border border-base-content/10 hover:border-warning/40 transition-all duration-300 shadow-md rounded-2xl p-6 space-y-3">
+      <a href="/platform/tooling" data-tab-title="Nexus-MCP & Nexus-LSP" class="card bg-base-200/50 hover:bg-base-200/80 border border-base-content/10 hover:border-warning/40 transition-all duration-300 shadow-md rounded-2xl p-6 space-y-3">
         <div class="flex items-center gap-3">
           <div class="w-11 h-11 rounded-xl bg-warning/15 text-warning flex items-center justify-center text-2xl border border-warning/20">
             <iconify-icon icon="material-symbols-light:code"></iconify-icon>
@@ -414,7 +414,7 @@
           Native Rust MCP server (19 tools, read-only default) and LSP 3.17 language server validating
           <code>nexus.toml</code>, SurrealQL, and Nexus-UX HTML directives across modern IDEs.
         </p>
-      </div>
+      </a>
 
     </div>
   </div>
@@ -480,7 +480,7 @@
         <span class="text-xs font-mono text-base-content/70">index.html — Zero-Build Nexus-UX App</span>
         <button type="button" class="btn btn-xs btn-ghost gap-1 font-mono text-[11px]"
           data-on-click="
-            const code = `\x3C!DOCTYPE html>\n<html lang=\x22en\x22>\n<head>\n  <title>Aerea-Nexus App</title>\n  <script type=\x22module\x22 src=\x22https://cdn.jsdelivr.net/gh/aereaco/nexus-ux@main/dist/nexus-ux.min.js\x22><\/script>\n<\/head>\n<body class=\x22p-8\x22>\n  <div data-signal=\x22{ count: 0, title: 'Hello Aerea-Nexus' }\x22>\n    <h1 class=\x22text-2xl font-bold\x22 data-bind=\x22title\x22></h1>\n    <input type=\x22text\x22 data-bind=\x22title\x22 class=\x22input input-bordered mt-2\x22 />\n    <button data-on-click=\x22count++\x22 class=\x22btn btn-primary mt-4\x22>\n      Clicks: <span data-bind=\x22count\x22></span>\n    </button>\n  </div>\n<\/body>\n<\/html>`;
+            const code = `\x3C!DOCTYPE html>\n<html lang=\x22en\x22>\n<head>\n  <title>Aerea-Nexus App</title>\n  <script type=\x22module\x22 src=\x22https://nexus.aerea.co/dist/nexus-ux.min.js\x22><\/script>\n<\/head>\n<body class=\x22p-8\x22>\n  <div data-signal=\x22{ count: 0, title: 'Hello Aerea-Nexus' }\x22>\n    <h1 class=\x22text-2xl font-bold\x22 data-bind=\x22title\x22></h1>\n    <input type=\x22text\x22 data-bind=\x22title\x22 class=\x22input input-bordered mt-2\x22 />\n    <button data-on-click=\x22count++\x22 class=\x22btn btn-primary mt-4\x22>\n      Clicks: <span data-bind=\x22count\x22></span>\n    </button>\n  </div>\n<\/body>\n<\/html>`;
             navigator.clipboard?.writeText(code);
             copiedKey = 'ux';
             setTimeout(() => { if (copiedKey === 'ux') copiedKey = ''; }, 2000);
@@ -494,7 +494,7 @@
       <div class="p-5 font-mono text-xs overflow-x-auto leading-relaxed text-base-content/90">
         <div class="text-base-content/50">&lt;!DOCTYPE html&gt;</div>
         <div class="text-base-content/50">&lt;html lang="en"&gt;</div>
-        <div class="pl-4 text-primary font-semibold">&lt;script type="module" src="https://cdn.jsdelivr.net/gh/aereaco/nexus-ux@main/dist/nexus-ux.min.js"&gt;&lt;/script&gt;</div>
+        <div class="pl-4 text-primary font-semibold">&lt;script type="module" src="https://nexus.aerea.co/dist/nexus-ux.min.js"&gt;&lt;/script&gt;</div>
         <div class="pl-4 text-secondary font-semibold">&lt;div data-signal="{ count: 0, title: 'Hello Aerea-Nexus' }"&gt;</div>
         <div class="pl-8">&lt;h1 class="text-2xl font-bold" <span class="text-accent font-semibold">data-bind="title"</span>&gt;&lt;/h1&gt;</div>
         <div class="pl-8">&lt;input type="text" <span class="text-accent font-semibold">data-bind="title"</span> class="input input-bordered mt-2" /&gt;</div>
