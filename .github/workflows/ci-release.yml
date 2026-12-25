@@ -118,7 +118,7 @@ jobs:
         working-directory: io
         shell: bash
         run: |
-          cargo build --release --locked --no-default-features --features "core,exec-wasm,hw-all" --bin nexus --lib
+          cargo build --release --locked --no-default-features --features "core,exec-wasm,hw-all,ops-mcp,ops-lsp" --bin nexus --lib
       - name: Stage Package, C ABI Header, Docs & CycloneDX SBOM Metadata
         shell: bash
         run: |

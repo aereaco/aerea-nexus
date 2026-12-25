@@ -63,7 +63,13 @@ jobs:
           workspaces: io -> target
       - name: Verify Modular Profiles, NexusDb Sharding & Distributed Hardware Fabric
         shell: bash
-        run: bash io/scripts/ci/verify-profiles.sh
+        run: |
+          set -o pipefail
+          if ! bash io/scripts/ci/verify-profiles.sh 2>&1 | tee /tmp/verify-profiles.log; then
+            TAIL="$(tail -n 25 /tmp/verify-profiles.log | tr '\n' ' ' | cut -c1-1800 || true)"
+            echo "::error::verify-profiles.sh failed: ${TAIL}"
+            exit 1
+          fi
       - name: Install Vulkan Lavapipe ICD for Headless Linux GPU Compute Acceptance
         shell: bash
         run: |
