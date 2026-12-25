@@ -425,7 +425,7 @@
     "id": "doc-readme",
     "route": "/docs/readme",
     "path": "/_pages/docs/readme.md",
-    "title": "README",
+    "title": "Overview",
     "icon": "material-symbols-light:info-outline",
     "order": 4,
     "parent": null,

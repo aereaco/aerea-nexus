@@ -353,11 +353,26 @@ export function trigger(target: object, key: string | symbol) {
 }
 
 const reactiveMap = new WeakMap<object, any>();
+const shallowReactiveMap = new WeakMap<object, any>();
+const readonlyMap = new WeakMap<object, any>();
+const shallowReadonlyMap = new WeakMap<object, any>();
 const rawMap = new WeakMap<object, any>();
+const readonlyProxySet = new WeakSet<object>();
 
-export function isReactive(value: unknown): boolean { return rawMap.has(value as object); }
-export function isProxy(value: unknown): boolean { return isReactive(value); }
-export function isReadonly(_value: unknown): boolean { return false; }
+export function isReactive(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  if (readonlyProxySet.has(value as object)) {
+    return isReactive((value as any).__v_raw);
+  }
+  return rawMap.has(value as object) && !readonlyProxySet.has(value as object);
+}
+export function isReadonly(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  return readonlyProxySet.has(value as object) || (value as any).__v_isReadonly === true;
+}
+export function isProxy(value: unknown): boolean {
+  return isReactive(value) || isReadonly(value);
+}
 export function toRaw<T>(observed: T): T {
   const raw = (observed as any)?.__v_raw;
   return raw ? toRaw(raw) : observed;
@@ -374,7 +389,16 @@ export function canObserve(value: unknown): boolean {
   return true;
 }
 
-const shallowReactiveMap = new WeakMap<object, any>();
+function canWrapReadonly(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  if ((value as any).__v_skip) return false;
+  if (readonlyProxySet.has(value as object)) return false;
+  if (typeof Node !== 'undefined' && value instanceof Node) return false;
+  if (typeof Window !== 'undefined' && value instanceof Window) return false;
+  if (typeof Event !== 'undefined' && value instanceof Event) return false;
+  if ((value as any).nodeType !== undefined) return false;
+  return true;
+}
 
 function createReactive<T extends object>(target: T, isShallow: boolean, map: WeakMap<object, any>): T {
   if (!canObserve(target)) return target;
@@ -387,6 +411,7 @@ function createReactive<T extends object>(target: T, isShallow: boolean, map: We
     get(t, key, receiver) {
       if (key === '__v_raw') return t;
       if (key === '__v_isReactive') return true;
+      if (key === '__v_isReadonly') return false;
       if (isShallow && key === '__v_isShallow') return true;
       track(t, key);
       const res = Reflect.get(t, key, receiver);
@@ -429,6 +454,58 @@ function createReactive<T extends object>(target: T, isShallow: boolean, map: We
   return proxy;
 }
 
+function createReadonly<T extends object>(target: T, isShallow: boolean, map: WeakMap<object, any>): Readonly<T> {
+  if (!canWrapReadonly(target)) return target;
+  if (isShallow && (target as any).__v_isShallow && (target as any).__v_isReadonly) return target;
+
+  let proxy = map.get(target);
+  if (proxy) return proxy;
+
+  const rawTarget = toRaw(target) as object;
+
+  proxy = new Proxy(target, {
+    get(t, key, receiver) {
+      if (key === '__v_raw') return t;
+      if (key === '__v_isReadonly') return true;
+      if (key === '__v_isReactive') return isReactive(t);
+      if (isShallow && key === '__v_isShallow') return true;
+      // Track reads on the canonical raw target so reactive effects re-run when underlying mutable state changes
+      track(rawTarget, key);
+      const res = Reflect.get(t, key, receiver);
+      if (!isShallow && res !== null && typeof res === 'object' && canWrapReadonly(res)) {
+        return readonly(res as object);
+      }
+      return res;
+    },
+    set(_t, _key, _value) {
+      // Strict-mode writes throw TypeError; sloppy-mode writes are blocked without mutating state
+      return false;
+    },
+    deleteProperty(_t, _key) {
+      return false;
+    },
+    defineProperty(_t, _key, _descriptor) {
+      return false;
+    },
+    setPrototypeOf(_t, _proto) {
+      return false;
+    },
+    has(t, key) {
+      track(rawTarget, key);
+      return Reflect.has(t, key);
+    },
+    ownKeys(t) {
+      track(rawTarget, Array.isArray(rawTarget) ? 'length' : ITERATE_KEY);
+      return Reflect.ownKeys(t);
+    }
+  });
+
+  map.set(target, proxy);
+  rawMap.set(proxy, target);
+  readonlyProxySet.add(proxy);
+  return proxy;
+}
+
 export function reactive<T extends object>(target: T): T {
   return createReactive(target, false, reactiveMap);
 }
@@ -436,8 +513,12 @@ export function reactive<T extends object>(target: T): T {
 export function shallowReactive<T extends object>(target: T): T {
   return createReactive(target, true, shallowReactiveMap);
 }
-export function readonly<T extends object>(target: T): T { return reactive(target); }
-export function shallowReadonly<T extends object>(target: T): T { return reactive(target); }
+export function readonly<T extends object>(target: T): Readonly<T> {
+  return createReadonly(target, false, readonlyMap);
+}
+export function shallowReadonly<T extends object>(target: T): Readonly<T> {
+  return createReadonly(target, true, shallowReadonlyMap);
+}
 
 export function effect<T = any>(fn: () => T, options?: ReactiveEffectOptions): ReactiveEffectRunner {
   const effectRunner: ActiveEffect = {

@@ -53,11 +53,17 @@ try {
   await assertRoute('Home shell (/)', async () => {
     await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForFunction(
-      () => document.documentElement.classList.contains('ux-ready') || document.body.innerText.includes('Modern HTML-First'),
+      () => document.body.innerText.includes('One Sovereign Runtime From Cloud to Device'),
       { timeout: 15000 },
     );
-    const hasHeading = await page.evaluate(() => document.body.innerText.includes('Modern HTML-First'));
-    if (!hasHeading) throw new Error('Home heading did not render');
+    const hasHeading = await page.evaluate(
+      () =>
+        document.body.innerText.includes('Aerea-Nexus') &&
+        document.body.innerText.includes('Nexus-IO') &&
+        document.body.innerText.includes('Nexus-DB') &&
+        document.body.innerText.includes('Nexus-UX'),
+    );
+    if (!hasHeading) throw new Error('Aerea-Nexus platform home heading did not render');
   });
 
   // 2. SPA navigation to /io/architecture

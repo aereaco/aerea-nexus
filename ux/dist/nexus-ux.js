@@ -952,15 +952,26 @@ ${suggestion}`);
     }
   }
   var reactiveMap = /* @__PURE__ */ new WeakMap();
+  var shallowReactiveMap = /* @__PURE__ */ new WeakMap();
+  var readonlyMap = /* @__PURE__ */ new WeakMap();
+  var shallowReadonlyMap = /* @__PURE__ */ new WeakMap();
   var rawMap = /* @__PURE__ */ new WeakMap();
+  var readonlyProxySet = /* @__PURE__ */ new WeakSet();
   function isReactive(value) {
-    return rawMap.has(value);
+    if (!value || typeof value !== "object")
+      return false;
+    if (readonlyProxySet.has(value)) {
+      return isReactive(value.__v_raw);
+    }
+    return rawMap.has(value) && !readonlyProxySet.has(value);
+  }
+  function isReadonly(value) {
+    if (!value || typeof value !== "object")
+      return false;
+    return readonlyProxySet.has(value) || value.__v_isReadonly === true;
   }
   function isProxy(value) {
-    return isReactive(value);
-  }
-  function isReadonly(_value) {
-    return false;
+    return isReactive(value) || isReadonly(value);
   }
   function toRaw(observed) {
     const raw = observed?.__v_raw;
@@ -983,7 +994,23 @@ ${suggestion}`);
       return false;
     return true;
   }
-  var shallowReactiveMap = /* @__PURE__ */ new WeakMap();
+  function canWrapReadonly(value) {
+    if (!value || typeof value !== "object")
+      return false;
+    if (value.__v_skip)
+      return false;
+    if (readonlyProxySet.has(value))
+      return false;
+    if (typeof Node !== "undefined" && value instanceof Node)
+      return false;
+    if (typeof Window !== "undefined" && value instanceof Window)
+      return false;
+    if (typeof Event !== "undefined" && value instanceof Event)
+      return false;
+    if (value.nodeType !== void 0)
+      return false;
+    return true;
+  }
   function createReactive(target, isShallow, map) {
     if (!canObserve(target))
       return target;
@@ -998,6 +1025,8 @@ ${suggestion}`);
           return t;
         if (key === "__v_isReactive")
           return true;
+        if (key === "__v_isReadonly")
+          return false;
         if (isShallow && key === "__v_isShallow")
           return true;
         track(t, key);
@@ -1041,6 +1070,58 @@ ${suggestion}`);
     rawMap.set(proxy, target);
     return proxy;
   }
+  function createReadonly(target, isShallow, map) {
+    if (!canWrapReadonly(target))
+      return target;
+    if (isShallow && target.__v_isShallow && target.__v_isReadonly)
+      return target;
+    let proxy = map.get(target);
+    if (proxy)
+      return proxy;
+    const rawTarget = toRaw(target);
+    proxy = new Proxy(target, {
+      get(t, key, receiver) {
+        if (key === "__v_raw")
+          return t;
+        if (key === "__v_isReadonly")
+          return true;
+        if (key === "__v_isReactive")
+          return isReactive(t);
+        if (isShallow && key === "__v_isShallow")
+          return true;
+        track(rawTarget, key);
+        const res = Reflect.get(t, key, receiver);
+        if (!isShallow && res !== null && typeof res === "object" && canWrapReadonly(res)) {
+          return readonly(res);
+        }
+        return res;
+      },
+      set(_t, _key, _value) {
+        return false;
+      },
+      deleteProperty(_t, _key) {
+        return false;
+      },
+      defineProperty(_t, _key, _descriptor) {
+        return false;
+      },
+      setPrototypeOf(_t, _proto) {
+        return false;
+      },
+      has(t, key) {
+        track(rawTarget, key);
+        return Reflect.has(t, key);
+      },
+      ownKeys(t) {
+        track(rawTarget, Array.isArray(rawTarget) ? "length" : ITERATE_KEY);
+        return Reflect.ownKeys(t);
+      }
+    });
+    map.set(target, proxy);
+    rawMap.set(proxy, target);
+    readonlyProxySet.add(proxy);
+    return proxy;
+  }
   function reactive(target) {
     return createReactive(target, false, reactiveMap);
   }
@@ -1048,10 +1129,10 @@ ${suggestion}`);
     return createReactive(target, true, shallowReactiveMap);
   }
   function readonly(target) {
-    return reactive(target);
+    return createReadonly(target, false, readonlyMap);
   }
   function shallowReadonly(target) {
-    return reactive(target);
+    return createReadonly(target, true, shallowReadonlyMap);
   }
   function effect(fn, options) {
     const effectRunner = {

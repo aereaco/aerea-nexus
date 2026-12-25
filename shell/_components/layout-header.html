@@ -21,101 +21,79 @@
 
   </div>
   <div class="navbar-center flex-1 flex justify-start" data-show="shellConfig?.showMegamenu !== false">
-    <div class="megamenu max-md:megamenu-vertical megamenu-wide  w-full flex justify-center" id="my-megamenu-4"
+    <div class="megamenu max-md:megamenu-vertical megamenu-wide w-full flex justify-center" id="my-megamenu-4"
       popover>
       <span class="megamenu-active"></span>
-      <button popovertarget="d1">One</button>
+      <button popovertarget="d1">Platform</button>
       <div id="d1" popover>
         <div class="flex max-sm:flex-col items-start">
           <ul class="menu w-full md:menu-horizontal">
             <li>
-              <a>Enterprise</a>
+              <a href="/" data-tab-title="Home">Core Runtimes</a>
               <ul>
-                <li><a>CRM software</a></li>
-                <li><a>Marketing management</a></li>
-                <li><a>Security</a></li>
-                <li><a>Consulting</a></li>
+                <li><a href="/io/architecture" data-tab-title="Nexus-IO Architecture">Nexus-IO Distributed Runtime</a></li>
+                <li><a href="/io/nexus-io-spec" data-tab-title="Nexus-IO Spec">Nexus-DB Multi-Model Engine</a></li>
+                <li><a href="/labs/attributes/signal" data-tab-title="data-signal">Nexus-UX HTML-First Runtime</a></li>
+                <li><a href="/iam" data-tab-title="Nexus-IAM">Nexus-IAM Sovereign Identity</a></li>
               </ul>
             </li>
             <li>
-              <a>Company</a>
+              <a href="/maturity-matrix" data-tab-title="Maturity Matrix">Engineering &amp; Tooling</a>
               <ul>
-                <li><a>About us</a></li>
-                <li><a>Contact us</a></li>
-                <li><a>Privacy policy</a></li>
-                <li><a>Press kit</a></li>
+                <li><a href="/maturity-matrix" data-tab-title="Maturity Matrix">Capability Maturity Matrix</a></li>
+                <li><a href="/io/benchmarks" data-tab-title="Benchmarks">Runtime Benchmarks</a></li>
+                <li><a href="/docs/readme" data-tab-title="Overview">Nexus-MCP &amp; Nexus-LSP</a></li>
+                <li><a href="/docs/changelog" data-tab-title="Changelog">Release Changelog</a></li>
               </ul>
             </li>
           </ul>
-          <img src="https://img.daisyui.com/images/stock/photo-1559181567-c3190ca9959b.webp"
-            class="md:max-w-sm max-md:hidden" alt="Tailwind CSS megamenu">
         </div>
       </div>
-      <button popovertarget="d2">Two</button>
+      <button popovertarget="d2">Apps &amp; Demos</button>
       <div id="d2" popover>
         <div class="flex max-sm:flex-col items-start">
           <ul class="menu w-full md:menu-horizontal">
             <li>
-              <a>Enterprise</a>
+              <a href="/erp" data-tab-title="ERP Operations">Platform Applications</a>
               <ul>
-                <li><a>CRM software</a></li>
-                <li><a>Marketing management</a></li>
-                <li><a>Security</a></li>
-                <li><a>Consulting</a></li>
-                <li><a>Privacy policy</a></li>
-                <li><a>Press kit</a></li>
+                <li><a href="/erp" data-tab-title="ERP Operations">ERP Operations Console</a></li>
+                <li><a href="/iam" data-tab-title="Nexus-IAM">Nexus-IAM Control Plane</a></li>
+                <li><a href="/flow" data-tab-title="Flow Canvas">Visual Flow Node Graph</a></li>
+                <li><a href="/builder" data-tab-title="Visual Builder">Visual App Builder</a></li>
               </ul>
             </li>
             <li>
-              <a>Products</a>
+              <a href="/labs/attributes" data-tab-title="Attributes Labs">Interactive Labs</a>
               <ul>
-                <li><a>UI Kit</a></li>
-                <li><a>WordPress themes</a></li>
-                <li><a>WordPress plugins</a></li>
-                <li><a>Color picker app</a></li>
-                <li><a>About us</a></li>
-                <li><a>Contact us</a></li>
+                <li><a href="/labs/attributes" data-tab-title="Attributes Labs">30 Attribute Directives</a></li>
+                <li><a href="/labs/modifiers" data-tab-title="Modifiers Labs">15 Event Modifiers</a></li>
+                <li><a href="/labs/sprites" data-tab-title="Sprites Labs">Injected Runtime Sprites</a></li>
+                <li><a href="/drag" data-tab-title="Drag & Drop">FLIP Drag &amp; Drop</a></li>
+                <li><a href="/todo" data-tab-title="Todo List">Reactive Todo App</a></li>
               </ul>
             </li>
           </ul>
-          <img src="https://img.daisyui.com/images/stock/photo-1572635148818-ef6fd45eb394.webp"
-            class="md:max-w-sm max-md:hidden" alt="Tailwind CSS megamenu component">
         </div>
       </div>
-      <button popovertarget="d3">Three</button>
+      <button popovertarget="d3">Docs &amp; Specs</button>
       <div id="d3" popover>
         <div class="flex max-sm:flex-col items-start">
           <ul class="menu w-full md:menu-horizontal">
             <li>
-              <a>Solutions</a>
+              <a href="/docs/readme" data-tab-title="Overview">Aerea-Nexus Docs</a>
               <ul>
-                <li><a>Design</a></li>
-                <li><a>Development</a></li>
-                <li><a>Hosting</a></li>
-                <li><a>Domain register</a></li>
+                <li><a href="/docs/readme" data-tab-title="Overview">Platform Overview</a></li>
+                <li><a href="/docs/spec" data-tab-title="Architecture Spec">Architecture Specification</a></li>
+                <li><a href="/docs/reference" data-tab-title="Technical Reference">Technical Reference</a></li>
+                <li><a href="/docs/license" data-tab-title="License">Open-Source License</a></li>
               </ul>
             </li>
             <li>
-              <a>Products</a>
+              <a href="/io/architecture" data-tab-title="Nexus-IO Architecture">Nexus-IO ADRs</a>
               <ul>
-                <li><a>UI Kit</a></li>
-                <li>
-                  <a>Open source</a>
-                  <ul>
-                    <li><a>Auth management system</a></li>
-                    <li><a>VScode theme</a></li>
-                    <li><a>Color picker app</a></li>
-                  </ul>
-                </li>
-              </ul>
-            </li>
-            <li>
-              <a>Company</a>
-              <ul>
-                <li><a>About us</a></li>
-                <li><a>Contact us</a></li>
-                <li><a>Privacy policy</a></li>
-                <li><a>Press kit</a></li>
+                <li><a href="/io/adr-001-fabric-and-profiles" data-tab-title="ADR-001">ADR-001: Core &amp; Profiles</a></li>
+                <li><a href="/io/adr-002-cell-and-execution-contract" data-tab-title="ADR-002">ADR-002: Cell &amp; Execution</a></li>
+                <li><a href="/io/adr-003-oci-artifact-boundary" data-tab-title="ADR-003">ADR-003: OCI &amp; CAS Boundary</a></li>
               </ul>
             </li>
           </ul>
@@ -288,15 +266,17 @@
     </div>
 
     <!-- GitHub Link -->
-    <a href="https://github.com/aereaco/nexus-ux" aria-label="GitHub" title="GitHub" rel="noopener noreferrer"
-      target="_blank" class="btn btn-ghost group btn-lg gap-1 px-2"><svg class="size-4"
-        xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <a href="https://github.com/aereaco/aerea-nexus" aria-label="Aerea-Nexus on GitHub"
+      title="Aerea-Nexus on GitHub" rel="noopener noreferrer" target="_blank"
+      class="btn btn-ghost group btn-sm gap-1.5 px-2.5">
+      <svg class="size-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
         <g stroke-linejoin="round" stroke-linecap="round" stroke-width="1.5" fill="none" stroke="currentColor">
           <path
             d="M9 19c-4.3 1.4 -4.3 -2.5 -6 -3m12 5v-3.5c0 -1 .1 -1.4 -.5 -2c2.8 -.3 5.5 -1.4 5.5 -6a4.6 4.6 0 0 0 -1.3 -3.2a4.2 4.2 0 0 0 -.1 -3.2s-1.1 -.3 -3.5 1.3a12.3 12.3 0 0 0 -6.2 0c-2.4 -1.6 -3.5 -1.3 -3.5 -1.3a4.2 4.2 0 0 0 -.1 3.2a4.6 4.6 0 0 0 -1.3 3.2c0 4.6 2.7 5.7 5.5 6c-.6 .6 -.6 1.2 -.5 2v3.5">
           </path>
         </g>
-      </svg> <!--[0--><span
-        class="text-[0.625rem] font-normal font-mono tabular-nums max-sm:hidden">41k</span><!--]--></a>
+      </svg>
+      <span class="text-xs font-medium max-sm:hidden">GitHub</span>
+    </a>
   </div>
 </nav>
