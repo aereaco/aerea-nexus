@@ -1,0 +1,51 @@
+<head>
+  <title>Search & Highlight Engine</title>
+  <meta name="id" content="platform-nexus-shell-search">
+  <meta name="route" content="/platform/nexus-shell/search">
+  <meta name="icon" content="material-symbols-light:search">
+  <meta name="order" content="4">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-shell">
+  <meta name="keywords" content="search, ctrl+k, highlight, css custom highlight api, search-index, ticks">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="badge badge-info badge-sm font-mono uppercase">Nexus-Shell • Instant Full-Text Search &amp; CSS Highlights</span>
+      <a href="/labs/nexus-shell/theme-search" data-tab-title="Lab: Themes & Highlight" class="btn btn-xs btn-outline btn-info gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> Try Search &amp; Highlight Lab &rarr;
+      </a>
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Search &amp; Native Highlight Engine</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      Press <code>Ctrl+K</code> (or <code>Cmd+K</code>) anywhere in Nexus-Shell to query every platform page, app,
+      document, and lab instantaneously — with zero DOM-wrapping <code>&lt;mark&gt;</code> mutations.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-info">Pre-Compiled <code>search-index.json</code></h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Generated automatically by <code>scripts/git/manifest.ts</code> from page titles, keywords, lab metadata, and
+        stripped text content — delivering sub-millisecond client-side ranking with zero backend round-trips.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-primary">CSS Custom Highlight API</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Uses native browser <code>CSS.highlights</code> (<code>::highlight(search-match)</code> and
+        <code>::highlight(page-match)</code>) via <code>Intl.Segmenter</code> tokenization — painting highlights
+        without mutating text nodes or breaking reactive bindings.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-secondary">Scrollbar Match Ticks</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        <code>layout-search-highlights.html</code> computes normalized vertical match positions and renders clickable
+        jump ticks along the viewport edge, scrolling smoothly directly to any match inside the active tab.
+      </p>
+    </div>
+  </div>
+</div>

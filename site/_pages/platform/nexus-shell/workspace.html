@@ -1,0 +1,51 @@
+<head>
+  <title>Workspace Tabs & Bookmarks</title>
+  <meta name="id" content="platform-nexus-shell-workspace">
+  <meta name="route" content="/platform/nexus-shell/workspace">
+  <meta name="icon" content="material-symbols-light:tab-group-outline">
+  <meta name="order" content="3">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-shell">
+  <meta name="keywords" content="tabs, workspace, router, bookmarks, favorites, context menu, tab-new">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="badge badge-accent badge-sm font-mono uppercase">Nexus-Shell • Multi-Tab SPA Workspace</span>
+      <a href="/labs/nexus-shell/workspace-router" data-tab-title="Lab: Workspace Tabs & Router" class="btn btn-xs btn-outline btn-accent gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> Open Workspace Tabs Lab &rarr;
+      </a>
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Workspace Tabs, Bookmarks &amp; Context Menus</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      Nexus-Shell turns any web application into an IDE-grade multi-tab workspace where each tab retains its own live
+      DOM state, scroll position, and reactive signals without reloading when you switch between tasks.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-primary"><code>layout-tabs.html</code> &amp; <code>tab-new.html</code></h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Backed by <code>#router.pageTabs</code>. Links annotated with <code>data-tab-title</code> and
+        <code>data-tab-icon</code> open or focus rich tabs, with a dedicated New Tab launcher (<code>+</code>) and
+        independent per-tab scroll containers.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-secondary"><code>layout-floating-bookmarks.html</code> &amp; Modal</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Edge-docked hover bookmark tab and <code>layout-favorites-modal.html</code> let users bookmark any route into
+        grouped collections persisted directly via reactive <code>localStorage</code> proxies.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-accent"><code>layout-context-menu.html</code></h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Right-clicking any sidebar link, favorite card, or workspace tab opens a contextual menu for opening in a new
+        tab, pinning/editing favorites, closing other tabs, or copying links.
+      </p>
+    </div>
+  </div>
+</div>

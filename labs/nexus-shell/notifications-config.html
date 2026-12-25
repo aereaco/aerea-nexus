@@ -1,0 +1,29 @@
+<head>
+  <title>shellConfig & Toasts</title>
+  <meta name="id" content="lab-shell-notifications-config">
+  <meta name="route" content="/labs/nexus-shell/notifications-config">
+  <meta name="icon" content="material-symbols-light:notifications-active-outline">
+  <meta name="order" content="1">
+  <meta name="category" content="Labs">
+  <meta name="parent" content="/labs/nexus-shell">
+</head>
+
+<div class="w-full h-full flex-1 flex flex-col min-h-0" data-signal="{
+    doc: {
+      Title: 'shellConfig & Global notify() Toasts',
+      Category: 'Nexus-Shell',
+      Icon: 'material-symbols-light:notifications-active-outline',
+      Description: 'Trigger real live notifications via Nexus-Shell\'s global &lt;code&gt;notify()&lt;/code&gt; helper and inspect &lt;code&gt;shellConfig&lt;/code&gt; feature flags.',
+      Syntax: 'notify(title, message, \'success\' | \'info\' | \'warning\' | \'error\', priority, durationMs)',
+      Params: [
+        { name: 'notify()', type: 'Global Action', default: '7000ms', description: 'Pushes both a live animated toast and an unread notification record into layout-dropdowns.' },
+        { name: 'shellConfig', type: 'Global Signal', default: 'all true', description: 'Toggles header/workspace surfaces (showMegamenu, showTerminal, showSearch, showChatbar, etc.).' }
+      ],
+      SourceModule: '/shell/_components/layout.html',
+      SnippetModule: '/_pages/labs/nexus-shell/notifications-config.html',
+      Extensibility: '&lt;p class=&quot;opacity-80&quot;&gt;Defined in &lt;code&gt;shell/_components/layout.html&lt;/code&gt; and rendered by &lt;code&gt;shell/_components/layout-toasts.html&lt;/code&gt;.&lt;/p&gt;',
+      Snippet: '&lt;div data-signal=&quot;{ title: \'Deployment Ready\', msg: \'Nexus-Shell toast dispatched live!\', kind: \'success\' }&quot; class=&quot;space-y-4&quot;&gt;\n  &lt;div class=&quot;grid grid-cols-1 sm:grid-cols-2 gap-2&quot;&gt;\n    &lt;input type=&quot;text&quot; data-bind-value=&quot;title&quot; class=&quot;input input-xs input-bordered font-mono&quot; /&gt;\n    &lt;select data-bind=&quot;kind&quot; class=&quot;select select-xs select-bordered font-mono&quot;&gt;\n      &lt;option value=&quot;success&quot;&gt;success&lt;/option&gt;\n      &lt;option value=&quot;info&quot;&gt;info&lt;/option&gt;\n      &lt;option value=&quot;warning&quot;&gt;warning&lt;/option&gt;\n      &lt;option value=&quot;error&quot;&gt;error&lt;/option&gt;\n    &lt;/select&gt;\n  &lt;/div&gt;\n  &lt;input type=&quot;text&quot; data-bind-value=&quot;msg&quot; class=&quot;input input-xs input-bordered w-full font-mono&quot; /&gt;\n  &lt;button class=&quot;btn btn-xs btn-primary&quot; data-on-click=&quot;notify(title, msg, kind)&quot;&gt;Fire Live Shell Toast&lt;/button&gt;\n&lt;/div&gt;'
+    }
+  }">
+  <div data-component="'_components/lab-viewer.html'" class="w-full h-full flex-1 flex flex-col min-h-0"></div>
+</div>

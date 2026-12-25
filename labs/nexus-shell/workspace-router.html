@@ -1,0 +1,29 @@
+<head>
+  <title>Workspace Tabs & Router</title>
+  <meta name="id" content="lab-shell-workspace-router">
+  <meta name="route" content="/labs/nexus-shell/workspace-router">
+  <meta name="icon" content="material-symbols-light:tab-group-outline">
+  <meta name="order" content="2">
+  <meta name="category" content="Labs">
+  <meta name="parent" content="/labs/nexus-shell">
+</head>
+
+<div class="w-full h-full flex-1 flex flex-col min-h-0" data-signal="{
+    doc: {
+      Title: 'Multi-Tab Workspace & #router State',
+      Category: 'Nexus-Shell',
+      Icon: 'material-symbols-light:tab-group-outline',
+      Description: 'Inspect live &lt;code&gt;router.pageTabs&lt;/code&gt; state and launch new workspace tabs programmatically from inside any Nexus-Shell app.',
+      Syntax: 'router.pageTabs.length\n&lt;a href=&quot;/platform/nexus-io&quot; data-tab-title=&quot;Nexus-IO&quot;&gt;Open Tab&lt;/a&gt;',
+      Params: [
+        { name: 'router.pageTabs', type: 'Reactive Array', default: '[]', description: 'Live list of open workspace tabs with independent DOM & scroll containers.' },
+        { name: 'data-tab-title / data-tab-icon', type: 'Link Attributes', default: 'auto', description: 'Sets the tab title and Iconify icon when opening a route in the tab bar.' }
+      ],
+      SourceModule: '/shell/_components/layout-tabs.html',
+      SnippetModule: '/_pages/labs/nexus-shell/workspace-router.html',
+      Extensibility: '&lt;p class=&quot;opacity-80&quot;&gt;Managed by &lt;code&gt;shell/_components/layout-tabs.html&lt;/code&gt; and the Nexus-UX hybrid router directive.&lt;/p&gt;',
+      Snippet: '&lt;div class=&quot;space-y-4&quot;&gt;\n  &lt;div class=&quot;p-3 rounded-xl bg-base-200 font-mono text-xs&quot; data-bind=&quot;\'Open Workspace Tabs: \' + (router.pageTabs?.length || 0) + \' • Active Route: \' + (router.activePageTab?.route || router.path)&quot;&gt;&lt;/div&gt;\n  &lt;div class=&quot;flex flex-wrap gap-2&quot;&gt;\n    &lt;a href=&quot;/platform/nexus-io&quot; data-tab-title=&quot;Nexus-IO&quot; class=&quot;btn btn-xs btn-primary&quot;&gt;Open Nexus-IO Tab&lt;/a&gt;\n    &lt;a href=&quot;/platform/nexus-ux&quot; data-tab-title=&quot;Nexus-UX&quot; class=&quot;btn btn-xs btn-secondary&quot;&gt;Open Nexus-UX Tab&lt;/a&gt;\n    &lt;a href=&quot;/platform/nexus-shell/app-dev-guide&quot; data-tab-title=&quot;App Dev Guide&quot; class=&quot;btn btn-xs btn-accent&quot;&gt;Open App Dev Guide&lt;/a&gt;\n  &lt;/div&gt;\n&lt;/div&gt;'
+    }
+  }">
+  <div data-component="'_components/lab-viewer.html'" class="w-full h-full flex-1 flex flex-col min-h-0"></div>
+</div>

@@ -1,0 +1,46 @@
+<head>
+  <title>Sidebar, Header & Navigation</title>
+  <meta name="id" content="platform-nexus-shell-navigation">
+  <meta name="route" content="/platform/nexus-shell/navigation">
+  <meta name="icon" content="material-symbols-light:dock-to-right-outline">
+  <meta name="order" content="2">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-shell">
+  <meta name="keywords" content="sidebar, header, megamenu, breadcrumbs, footer, themes, favorites, navigation">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="badge badge-secondary badge-sm font-mono uppercase">Nexus-Shell • Sidebar, Header, Breadcrumbs &amp; Footer</span>
+      <a href="/labs/nexus-shell/theme-search" data-tab-title="Lab: Themes & Highlight" class="btn btn-xs btn-outline btn-secondary gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> Open Theme &amp; Nav Lab &rarr;
+      </a>
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Sidebar, Header &amp; Navigation Chrome</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      Manifest-driven recursive navigation with zero hardcoded sidebar routes — adding a page anywhere under
+      <code>site/_pages/</code>, <code>apps/</code>, <code>labs/</code>, or <code>docs/</code> automatically wires it
+      into the sidebar tree and breadcrumb trail.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2.5">
+      <h2 class="font-bold text-base text-primary"><code>layout-sidebar.html</code> (3-Panel Rail)</h2>
+      <ul class="text-xs text-base-content/80 space-y-1.5 list-disc list-inside">
+        <li><strong>Tab 1 — Menu Tree:</strong> Collapsible icon rail with hover expand, recursive arbitrary-depth folders, marquee label scrolling, and draggable category ordering.</li>
+        <li><strong>Tab 2 — Favorites:</strong> Dual List/Grid view with draggable custom groups, inline edit/delete, and right-click pinning.</li>
+        <li><strong>Tab 3 — Panel Preferences:</strong> Live switcher across 32 DaisyUI themes, sidebar glass opacity/darkness/text-lightness sliders, RTL toggle, and global font zoom.</li>
+      </ul>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2.5">
+      <h2 class="font-bold text-base text-secondary"><code>layout-header.html</code>, Breadcrumbs &amp; Footer</h2>
+      <ul class="text-xs text-base-content/80 space-y-1.5 list-disc list-inside">
+        <li><strong>Header Navbar:</strong> Native Popover API megamenus (<code>Platform</code>, <code>Apps &amp; Demos</code>, <code>Docs &amp; Specs</code>), Terminal HUD button, <code>Ctrl+K</code> Search, Theme Switcher, Mail/Cart/Notification/Profile dropdowns, Language selector, and GitHub link.</li>
+        <li><strong><code>layout-breadcrumbs.html</code>:</strong> Live hierarchical trail matching the active workspace tab with Page Tabs visibility toggle.</li>
+        <li><strong><code>layout-footer.html</code>:</strong> Sticky/inline diagnostic strip showing viewport width, mobile state, sidebar state, active route, zoom level, and open tab count.</li>
+      </ul>
+    </div>
+  </div>
+</div>

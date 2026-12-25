@@ -1,0 +1,57 @@
+<head>
+  <title>Terminal, Chatbar & Panels</title>
+  <meta name="id" content="platform-nexus-shell-panels">
+  <meta name="route" content="/platform/nexus-shell/panels">
+  <meta name="icon" content="material-symbols-light:terminal">
+  <meta name="order" content="5">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-shell">
+  <meta name="keywords" content="terminal, chatbar, copilot, dropdowns, notifications, mail, cart, profile, toasts, notify">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="badge badge-warning badge-sm font-mono uppercase">Nexus-Shell • Interactive Workspace Panels</span>
+      <a href="/labs/nexus-shell/notifications-config" data-tab-title="Lab: shellConfig & Toasts" class="btn btn-xs btn-outline btn-warning gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> Try Live Toasts &amp; Panels Lab &rarr;
+      </a>
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Terminal HUD, Chatbar &amp; Workspace Panels</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      Built-in developer and collaboration surfaces mounted inside <code>platform/_components/</code> and
+      <code>shell/_components/</code> — all driven reactively through global signals without page reloads.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-primary"><code>layout-terminal.html</code> (<code>Ctrl+`</code> HUD)</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Slide-out command HUD toggled via <code>Ctrl+`</code> or the header terminal icon for running diagnostics,
+        inspecting live routes, and interacting with connected Nexus-IO nodes.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-secondary"><code>layout-chatbar.html</code> &amp; <code>layout-chat-fab.html</code></h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Dockable right-hand collaboration and AI Copilot drawer (<code>chatbarDocked</code> / <code>chatbarOpen</code>)
+        supporting multi-channel threads, agent mentions, and Lab Copilot handoff (<code>askCopilot()</code>).
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-accent"><code>layout-dropdowns.html</code> (Notifications, Mail, Cart, Profile)</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Unified top-right dropdown switcher backed by live computed unread/item counters
+        (<code>unreadMailCount</code>, <code>cartItemCount</code>, <code>unreadNotificationCount</code>).
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-info"><code>layout-toasts.html</code> &amp; Global <code>notify()</code></h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Call <code>notify(title, message, type)</code> from any page or app to push both an animated auto-dismissing
+        toast and an entry into the Notifications center simultaneously.
+      </p>
+    </div>
+  </div>
+</div>

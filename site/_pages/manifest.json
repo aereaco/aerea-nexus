@@ -56,6 +56,28 @@
     ]
   },
   {
+    "id": "platform-nexus-shell-overview",
+    "route": "/platform/nexus-shell/overview",
+    "path": "/_pages/platform/nexus-shell/overview.html",
+    "title": "Shell Overview & Layout",
+    "icon": "material-symbols-light:dashboard-customize-outline",
+    "order": 1,
+    "parent": "/platform/nexus-shell",
+    "category": "Platform",
+    "keywords": [
+      "nexus-shell",
+      "layout",
+      "shellconfig",
+      "pwa",
+      "sw.js",
+      "fouc",
+      "rtl",
+      "zoom",
+      "9-domain",
+      "overlay"
+    ]
+  },
+  {
     "id": "platform-nexus-ux-overview",
     "route": "/platform/nexus-ux/overview",
     "path": "/_pages/platform/nexus-ux/overview.html",
@@ -149,6 +171,20 @@
     ]
   },
   {
+    "id": "lab-shell-notifications-config",
+    "route": "/labs/nexus-shell/notifications-config",
+    "path": "/_pages/labs/nexus-shell/notifications-config.html",
+    "title": "shellConfig & Toasts",
+    "icon": "material-symbols-light:notifications-active-outline",
+    "order": 1,
+    "parent": "/labs/nexus-shell",
+    "category": "Labs",
+    "keywords": [
+      "notify",
+      "shellconfig"
+    ]
+  },
+  {
     "id": "lab-scope-media",
     "route": "/labs/scopes/media",
     "path": "/_pages/labs/scopes/media.html",
@@ -209,6 +245,26 @@
       "wal",
       "replication",
       "sharding"
+    ]
+  },
+  {
+    "id": "platform-nexus-shell-navigation",
+    "route": "/platform/nexus-shell/navigation",
+    "path": "/_pages/platform/nexus-shell/navigation.html",
+    "title": "Sidebar, Header & Navigation",
+    "icon": "material-symbols-light:dock-to-right-outline",
+    "order": 2,
+    "parent": "/platform/nexus-shell",
+    "category": "Platform",
+    "keywords": [
+      "sidebar",
+      "header",
+      "megamenu",
+      "breadcrumbs",
+      "footer",
+      "themes",
+      "favorites",
+      "navigation"
     ]
   },
   {
@@ -351,6 +407,22 @@
     ]
   },
   {
+    "id": "lab-shell-workspace-router",
+    "route": "/labs/nexus-shell/workspace-router",
+    "path": "/_pages/labs/nexus-shell/workspace-router.html",
+    "title": "Workspace Tabs & Router",
+    "icon": "material-symbols-light:tab-group-outline",
+    "order": 2,
+    "parent": "/labs/nexus-shell",
+    "category": "Labs",
+    "keywords": [
+      "router",
+      "pagetabs",
+      "data-tab-title",
+      "data-tab-icon"
+    ]
+  },
+  {
     "id": "lab-scope-container",
     "route": "/labs/scopes/container",
     "path": "/_pages/labs/scopes/container.html",
@@ -410,6 +482,49 @@
       "vault",
       "e2ee",
       "xchacha20"
+    ]
+  },
+  {
+    "id": "platform-nexus-shell",
+    "route": "/platform/nexus-shell",
+    "path": "/_pages/platform/nexus-shell/index.html",
+    "title": "Nexus-Shell",
+    "icon": "material-symbols-light:web-asset-outline",
+    "order": 3,
+    "parent": null,
+    "category": "Platform",
+    "keywords": [
+      "nexus-shell",
+      "workspace",
+      "tabs",
+      "sidebar",
+      "search",
+      "terminal",
+      "chatbar",
+      "pwa",
+      "app",
+      "development",
+      "tutorials"
+    ]
+  },
+  {
+    "id": "platform-nexus-shell-workspace",
+    "route": "/platform/nexus-shell/workspace",
+    "path": "/_pages/platform/nexus-shell/workspace.html",
+    "title": "Workspace Tabs & Bookmarks",
+    "icon": "material-symbols-light:tab-group-outline",
+    "order": 3,
+    "parent": "/platform/nexus-shell",
+    "category": "Platform",
+    "keywords": [
+      "tabs",
+      "workspace",
+      "router",
+      "bookmarks",
+      "favorites",
+      "context",
+      "menu",
+      "tab-new"
     ]
   },
   {
@@ -496,6 +611,21 @@
     ]
   },
   {
+    "id": "lab-shell-theme-search",
+    "route": "/labs/nexus-shell/theme-search",
+    "path": "/_pages/labs/nexus-shell/theme-search.html",
+    "title": "Themes & Search Highlight",
+    "icon": "material-symbols-light:palette-outline",
+    "order": 3,
+    "parent": "/labs/nexus-shell",
+    "category": "Labs",
+    "keywords": [
+      "theme",
+      "current",
+      "searchopen"
+    ]
+  },
+  {
     "id": "lab-scope-auth",
     "route": "/labs/scopes/auth",
     "path": "/_pages/labs/scopes/auth.html",
@@ -564,6 +694,27 @@
       "placement",
       "healing",
       "pq-psk"
+    ]
+  },
+  {
+    "id": "platform-nexus-shell-search",
+    "route": "/platform/nexus-shell/search",
+    "path": "/_pages/platform/nexus-shell/search.html",
+    "title": "Search & Highlight Engine",
+    "icon": "material-symbols-light:search",
+    "order": 4,
+    "parent": "/platform/nexus-shell",
+    "category": "Platform",
+    "keywords": [
+      "search",
+      "ctrl+k",
+      "highlight",
+      "css",
+      "custom",
+      "highlight",
+      "api",
+      "search-index",
+      "ticks"
     ]
   },
   {
@@ -735,6 +886,28 @@
     ]
   },
   {
+    "id": "platform-nexus-shell-panels",
+    "route": "/platform/nexus-shell/panels",
+    "path": "/_pages/platform/nexus-shell/panels.html",
+    "title": "Terminal, Chatbar & Panels",
+    "icon": "material-symbols-light:terminal",
+    "order": 5,
+    "parent": "/platform/nexus-shell",
+    "category": "Platform",
+    "keywords": [
+      "terminal",
+      "chatbar",
+      "copilot",
+      "dropdowns",
+      "notifications",
+      "mail",
+      "cart",
+      "profile",
+      "toasts",
+      "notify"
+    ]
+  },
+  {
     "id": "iam-flows",
     "route": "/iam/flows",
     "path": "/_pages/apps/iam/flows.html",
@@ -856,6 +1029,28 @@
     ]
   },
   {
+    "id": "platform-nexus-shell-app-dev-guide",
+    "route": "/platform/nexus-shell/app-dev-guide",
+    "path": "/_pages/platform/nexus-shell/app-dev-guide.html",
+    "title": "App Development Guide",
+    "icon": "material-symbols-light:code",
+    "order": 6,
+    "parent": "/platform/nexus-shell",
+    "category": "Platform",
+    "keywords": [
+      "app",
+      "development",
+      "guide",
+      "app.toml",
+      "manifest",
+      "shellconfig",
+      "router",
+      "notify",
+      "nexus-shell",
+      "deploy"
+    ]
+  },
+  {
     "id": "iam-audit",
     "route": "/iam/audit",
     "path": "/_pages/apps/iam/audit.html",
@@ -922,6 +1117,16 @@
     ]
   },
   {
+    "id": "labs-nexus-shell",
+    "route": "/labs/nexus-shell",
+    "path": "/_pages/labs/nexus-shell/index.html",
+    "title": "Nexus-Shell",
+    "icon": "material-symbols-light:web-asset-outline",
+    "order": 6,
+    "parent": null,
+    "category": "Labs"
+  },
+  {
     "id": "lab-scope-view",
     "route": "/labs/scopes/view",
     "path": "/_pages/labs/scopes/view.html",
@@ -976,6 +1181,28 @@
       "service",
       "settlement",
       "accounting"
+    ]
+  },
+  {
+    "id": "platform-nexus-shell-tutorials",
+    "route": "/platform/nexus-shell/tutorials",
+    "path": "/_pages/platform/nexus-shell/tutorials.html",
+    "title": "User Tutorials",
+    "icon": "material-symbols-light:school-outline",
+    "order": 7,
+    "parent": "/platform/nexus-shell",
+    "category": "Platform",
+    "keywords": [
+      "tutorials",
+      "shortcuts",
+      "ctrl+k",
+      "favorites",
+      "themes",
+      "tabs",
+      "pwa",
+      "guide",
+      "getting",
+      "started"
     ]
   },
   {

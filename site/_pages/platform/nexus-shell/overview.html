@@ -1,0 +1,53 @@
+<head>
+  <title>Shell Overview & Layout</title>
+  <meta name="id" content="platform-nexus-shell-overview">
+  <meta name="route" content="/platform/nexus-shell/overview">
+  <meta name="icon" content="material-symbols-light:dashboard-customize-outline">
+  <meta name="order" content="1">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-shell">
+  <meta name="keywords" content="nexus-shell, layout, shellConfig, pwa, sw.js, fouc, rtl, zoom, 9-domain overlay">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="badge badge-primary badge-sm font-mono uppercase">Nexus-Shell • shell/index.html &amp; layout.html</span>
+      <a href="/labs/nexus-shell/notifications-config" data-tab-title="Lab: shellConfig & Toasts" class="btn btn-xs btn-outline btn-primary gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> Open Shell Config Lab &rarr;
+      </a>
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Shell Overview &amp; Layout Architecture</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      <code>shell/index.html</code> boots Nexus-UX, DaisyUI 5, Iconify, the hybrid router, and the PWA service worker,
+      then mounts <code>shell/_components/layout.html</code> as a responsive CSS Grid orchestrating every workspace
+      panel.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-primary">Declarative FOUC Splash Guard</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        The shell keeps <code>&lt;main class="nx-main"&gt;</code> hidden until <code>jitReady</code> (Tailwind v4
+        CSSOM ready) and the active route tab finish loading, eliminating unstyled flashes and layout shifts.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-secondary">Configurable <code>shellConfig</code></h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Every major shell chrome feature (<code>showMegamenu</code>, <code>showTerminal</code>, <code>showSearch</code>,
+        <code>showChatbar</code>, <code>showMail</code>, <code>showCart</code>, <code>showNotifications</code>,
+        <code>showProfile</code>, <code>showLanguage</code>) can be toggled cleanly per deployment.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-accent">9-Domain Overlay &amp; PWA</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Composes <code>shell/</code>, <code>site/</code>, <code>platform/</code>, <code>apps/</code>, <code>labs/</code>,
+        <code>docs/</code>, and <code>ux/dist/</code> into one deployable static/edge bundle with offline-ready
+        <code>sw.js</code> caching, RTL mirroring, and live font zoom.
+      </p>
+    </div>
+  </div>
+</div>

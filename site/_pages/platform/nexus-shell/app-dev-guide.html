@@ -1,0 +1,102 @@
+<head>
+  <title>App Development Guide</title>
+  <meta name="id" content="platform-nexus-shell-app-dev-guide">
+  <meta name="route" content="/platform/nexus-shell/app-dev-guide">
+  <meta name="icon" content="material-symbols-light:code">
+  <meta name="order" content="6">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-shell">
+  <meta name="keywords" content="app development, guide, app.toml, manifest, shellConfig, router, notify, nexus-shell, deploy">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12" data-signal="{ stepTab: 'scaffold' }">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="badge badge-success badge-sm font-mono uppercase">Nexus-Shell • Developer Guide</span>
+      <a href="/labs/nexus-shell" data-tab-title="Nexus-Shell Labs" class="btn btn-xs btn-outline btn-success gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> Explore Shell Labs &rarr;
+      </a>
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">App Development Guide</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      Build modular applications that plug seamlessly into Nexus-Shell's router, sidebar, multi-tab workspace, search
+      index, notifications, and 32 themes — with zero JavaScript bundler required.
+    </p>
+  </div>
+
+  <!-- Interactive 4-Step Guide -->
+  <div class="rounded-2xl bg-base-200/40 border border-base-content/10 p-6 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 class="text-lg font-extrabold">4 Steps to Ship a Nexus-Shell App</h2>
+      <div class="flex flex-wrap gap-1.5">
+        <button type="button" class="btn btn-xs font-bold"
+          data-class="{ 'btn-primary': stepTab === 'scaffold', 'btn-ghost': stepTab !== 'scaffold' }"
+          data-on-click="stepTab = 'scaffold'">1. App Metadata</button>
+        <button type="button" class="btn btn-xs font-bold"
+          data-class="{ 'btn-secondary': stepTab === 'globals', 'btn-ghost': stepTab !== 'globals' }"
+          data-on-click="stepTab = 'globals'">2. Shell APIs</button>
+        <button type="button" class="btn btn-xs font-bold"
+          data-class="{ 'btn-accent': stepTab === 'config', 'btn-ghost': stepTab !== 'config' }"
+          data-on-click="stepTab = 'config'">3. shellConfig</button>
+        <button type="button" class="btn btn-xs font-bold"
+          data-class="{ 'btn-info': stepTab === 'deploy', 'btn-ghost': stepTab !== 'deploy' }"
+          data-on-click="stepTab = 'deploy'">4. Build &amp; Deploy</button>
+      </div>
+    </div>
+
+    <div data-show="stepTab === 'scaffold'" class="rounded-xl bg-base-300/80 p-5 font-mono text-xs space-y-1.5 overflow-x-auto">
+      <div class="text-base-content/50">&lt;!-- Place in apps/my-app/index.html (auto-discovered by scripts/git/manifest.ts) --&gt;</div>
+      <div class="text-primary">&lt;head&gt;</div>
+      <div class="pl-4">&lt;title&gt;Inventory Console&lt;/title&gt;</div>
+      <div class="pl-4">&lt;meta name="route" content="/inventory"&gt;</div>
+      <div class="pl-4">&lt;meta name="icon" content="material-symbols-light:inventory-2-outline"&gt;</div>
+      <div class="pl-4">&lt;meta name="category" content="Apps"&gt;</div>
+      <div class="pl-4">&lt;meta name="order" content="5"&gt;</div>
+      <div class="text-primary">&lt;/head&gt;</div>
+      <div class="text-secondary pt-2">&lt;div class="max-w-5xl mx-auto space-y-4" data-signal="{ items: [] }"&gt;...&lt;/div&gt;</div>
+    </div>
+
+    <div data-show="stepTab === 'globals'" class="rounded-xl bg-base-300/80 p-5 font-mono text-xs space-y-2 overflow-x-auto">
+      <div class="text-base-content/50">// Built-in reactive shell globals available in every app expression:</div>
+      <div class="text-primary">notify('Saved', 'Record persisted to Nexus-DB', 'success')</div>
+      <div class="text-secondary">router.navigate('/inventory/items')  // Opens or focuses workspace tab</div>
+      <div class="text-accent">$theme.current / $setTheme('dracula') / $switchTheme()</div>
+      <div class="text-info">localStorage.myPref = 'compact'      // Reactive ZCZS proxy with cross-tab sync</div>
+    </div>
+
+    <div data-show="stepTab === 'config'" class="rounded-xl bg-base-300/80 p-5 font-mono text-xs space-y-1.5 overflow-x-auto">
+      <div class="text-base-content/50">// Customize shell chrome per deployment before layout mounts:</div>
+      <div class="text-accent">shellConfig = { showMegamenu: true, showTerminal: true, showSearch: true, showChatbar: false, showCart: false }</div>
+      <div class="text-base-content/50 pt-2">// Note: Keep fragment pages free of literal full-document shell markers so component loading stays fast &amp; safe.</div>
+    </div>
+
+    <div data-show="stepTab === 'deploy'" class="rounded-xl bg-base-300/80 p-5 font-mono text-xs space-y-2 overflow-x-auto">
+      <div class="text-base-content/50"># 1. Regenerate route manifest &amp; search-index.json</div>
+      <div class="text-primary">deno run -A scripts/git/manifest.ts</div>
+      <div class="text-base-content/50"># 2. Serve locally in CSR / Island / SSR / Progressive mode</div>
+      <div class="text-secondary">deno task serve:csr</div>
+      <div class="text-base-content/50"># 3. Verify UX tests + bundle budgets and publish to Cloudflare Pages</div>
+      <div class="text-accent">deno run -A scripts/verify-ux.ts &amp;&amp; deno run -A scripts/build.ts --deploy-cf --project=aerea-nexus --branch=main</div>
+    </div>
+  </div>
+
+  <!-- Reference Real Built-In Apps -->
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <a href="/erp" data-tab-title="ERP Operations" class="p-4 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 text-xs space-y-1">
+      <div class="font-bold text-primary">Reference: ERP App &rarr;</div>
+      <p class="opacity-70"><code>apps/erp/index.html</code></p>
+    </a>
+    <a href="/iam" data-tab-title="Nexus-IAM Console" class="p-4 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 text-xs space-y-1">
+      <div class="font-bold text-secondary">Reference: Nexus-IAM &rarr;</div>
+      <p class="opacity-70"><code>platform/iam/index.html</code></p>
+    </a>
+    <a href="/flow" data-tab-title="Flow Canvas" class="p-4 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 text-xs space-y-1">
+      <div class="font-bold text-accent">Reference: Flow Canvas &rarr;</div>
+      <p class="opacity-70"><code>platform/flow/index.html</code></p>
+    </a>
+    <a href="/todo" data-tab-title="Todo List" class="p-4 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 text-xs space-y-1">
+      <div class="font-bold text-info">Reference: Todo App &rarr;</div>
+      <p class="opacity-70"><code>apps/todo/index.html</code></p>
+    </a>
+  </div>
+</div>

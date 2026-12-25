@@ -1,0 +1,89 @@
+<head>
+  <title>User Tutorials</title>
+  <meta name="id" content="platform-nexus-shell-tutorials">
+  <meta name="route" content="/platform/nexus-shell/tutorials">
+  <meta name="icon" content="material-symbols-light:school-outline">
+  <meta name="order" content="7">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-shell">
+  <meta name="keywords" content="tutorials, shortcuts, ctrl+k, favorites, themes, tabs, pwa, guide, getting started">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12" data-signal="{ activeTutorial: 'shortcuts' }">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <span class="badge badge-primary badge-sm font-mono uppercase">Nexus-Shell • End-User Tutorials</span>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Nexus-Shell User Tutorials</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      Master the Aerea-Nexus workspace in minutes — try every control live right inside the shell you are using now.
+    </p>
+  </div>
+
+  <!-- Interactive Tutorial Switcher -->
+  <div class="flex flex-wrap gap-2">
+    <button type="button" class="btn btn-sm"
+      data-class="{ 'btn-primary': activeTutorial === 'shortcuts', 'btn-ghost border border-base-content/15': activeTutorial !== 'shortcuts' }"
+      data-on-click="activeTutorial = 'shortcuts'">1. Shortcuts &amp; Search</button>
+    <button type="button" class="btn btn-sm"
+      data-class="{ 'btn-secondary': activeTutorial === 'tabs', 'btn-ghost border border-base-content/15': activeTutorial !== 'tabs' }"
+      data-on-click="activeTutorial = 'tabs'">2. Multi-Tab &amp; Favorites</button>
+    <button type="button" class="btn btn-sm"
+      data-class="{ 'btn-accent': activeTutorial === 'themes', 'btn-ghost border border-base-content/15': activeTutorial !== 'themes' }"
+      data-on-click="activeTutorial = 'themes'">3. Themes, Glass &amp; Zoom</button>
+    <button type="button" class="btn btn-sm"
+      data-class="{ 'btn-info': activeTutorial === 'panels', 'btn-ghost border border-base-content/15': activeTutorial !== 'panels' }"
+      data-on-click="activeTutorial = 'panels'">4. Chatbar, Terminal &amp; PWA</button>
+  </div>
+
+  <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-4">
+    <!-- Tutorial 1 -->
+    <div data-show="activeTutorial === 'shortcuts'" class="space-y-3">
+      <h2 class="text-xl font-extrabold text-primary">Keyboard Shortcuts &amp; Instant Search</h2>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+        <div class="p-4 rounded-xl bg-base-100/80 border border-base-content/10 space-y-1">
+          <div class="font-mono font-bold text-primary"><kbd class="kbd kbd-xs">Ctrl</kbd> + <kbd class="kbd kbd-xs">K</kbd></div>
+          <p class="opacity-80">Opens the instant global Search modal across all Platform pages, Docs, Apps, and Labs. Opening a result automatically highlights matching terms on the page with clickable scrollbar ticks.</p>
+        </div>
+        <div class="p-4 rounded-xl bg-base-100/80 border border-base-content/10 space-y-1">
+          <div class="font-mono font-bold text-secondary"><kbd class="kbd kbd-xs">Ctrl</kbd> + <kbd class="kbd kbd-xs">`</kbd></div>
+          <p class="opacity-80">Toggles the slide-out Terminal HUD from anywhere inside the workspace.</p>
+        </div>
+      </div>
+      <button type="button" class="btn btn-xs btn-primary" data-on-click="notify('Tutorial Tip', 'Press Ctrl+K now to test instant search & highlights!', 'info')">
+        Trigger Sample Notification Toast
+      </button>
+    </div>
+
+    <!-- Tutorial 2 -->
+    <div data-show="activeTutorial === 'tabs'" class="space-y-3">
+      <h2 class="text-xl font-extrabold text-secondary">Multi-Tab Workflows &amp; Organizing Favorites</h2>
+      <ol class="text-xs text-base-content/80 space-y-2 list-decimal list-inside">
+        <li>Click any link in the sidebar or header megamenu to open it as a persistent workspace tab. Click <strong>+</strong> in the tab bar to launch a New Tab.</li>
+        <li><strong>Right-click</strong> any sidebar item or tab to open the Context Menu — add it to Favorites, open in a new tab, or close sibling tabs.</li>
+        <li>Switch the bottom sidebar icon bar to the <strong>Star (Favorites)</strong> tab to toggle between <strong>List</strong> and <strong>Grid</strong> views and drag items or custom groups into your preferred order.</li>
+      </ol>
+    </div>
+
+    <!-- Tutorial 3 -->
+    <div data-show="activeTutorial === 'themes'" class="space-y-3">
+      <h2 class="text-xl font-extrabold text-accent">Personalizing Themes, Sidebar Glass, RTL &amp; Zoom</h2>
+      <ol class="text-xs text-base-content/80 space-y-2 list-decimal list-inside">
+        <li>Click the <strong>Theme Switcher</strong> icon in the top navbar to cycle System / Light / Dark modes instantly.</li>
+        <li>Open the sidebar's <strong>Preferences (sliders)</strong> tab at the bottom of the left rail to pick from <strong>32 DaisyUI themes</strong>, tune sidebar glass opacity/darkness, toggle RTL layout, or adjust global font zoom.</li>
+        <li>All preferences persist automatically via zero-copy reactive <code>localStorage</code> proxies and sync across open browser tabs.</li>
+      </ol>
+      <button type="button" class="btn btn-xs btn-accent" data-on-click="$switchTheme()">
+        Cycle Theme Mode Live
+      </button>
+    </div>
+
+    <!-- Tutorial 4 -->
+    <div data-show="activeTutorial === 'panels'" class="space-y-3">
+      <h2 class="text-xl font-extrabold text-info">Chatbar, Copilot, Terminal HUD &amp; PWA Install</h2>
+      <ol class="text-xs text-base-content/80 space-y-2 list-decimal list-inside">
+        <li>Click the floating <strong>Chat FAB</strong> in the bottom-right corner to open or dock the collaborative Team &amp; AI Copilot Chatbar alongside your active workspace tab.</li>
+        <li>Inside any Lab, click <strong>Ask Copilot</strong> to pre-fill a context-aware question in the Chatbar.</li>
+        <li>Nexus-Shell registers <code>/sw.js</code> as a Progressive Web App — use your browser's <strong>Install App</strong> icon in the address bar to run Aerea-Nexus as a standalone desktop or mobile app.</li>
+      </ol>
+    </div>
+  </div>
+</div>

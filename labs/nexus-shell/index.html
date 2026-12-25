@@ -1,0 +1,49 @@
+<title>Nexus-Shell</title>
+<meta name="id" content="labs-nexus-shell">
+<meta name="route" content="/labs/nexus-shell">
+<meta name="icon" content="material-symbols-light:web-asset-outline">
+<meta name="order" content="6">
+<meta name="category" content="Labs">
+
+<div class="p-6 max-w-5xl mx-auto space-y-6">
+  <div class="border-b border-base-content/10 pb-4">
+    <div class="flex items-center gap-2 mb-1">
+      <span class="badge badge-info badge-sm font-semibold uppercase tracking-wider">Labs Category</span>
+      <span class="badge badge-ghost badge-sm">3 Interactive Nexus-Shell Labs</span>
+    </div>
+    <h1 class="text-3xl font-extrabold tracking-tight text-base-content flex items-center gap-3">
+      <iconify-icon icon="material-symbols-light:web-asset-outline" class="text-info text-3xl"></iconify-icon>
+      Nexus-Shell Workspace Labs
+    </h1>
+    <p class="text-base text-base-content/70 mt-1 leading-relaxed">
+      Experiment directly with live Nexus-Shell APIs: global <code>notify()</code> toasts &amp; <code>shellConfig</code>,
+      multi-tab <code>#router</code> orchestration, and 32-theme switching + native CSS Highlight search.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <div class="card bg-base-100 border border-base-content/10 p-5 hover:border-primary/50 transition-all shadow-sm flex flex-col justify-between">
+      <div>
+        <div class="font-mono font-bold text-primary text-sm mb-2">shellConfig &amp; Toasts</div>
+        <p class="text-xs text-base-content/70 mb-4">Dispatch live <code>notify()</code> toasts into the active shell and toggle <code>shellConfig</code> flags.</p>
+      </div>
+      <a href="/labs/nexus-shell/notifications-config" class="btn btn-xs btn-outline btn-primary self-start">Open Lab &rarr;</a>
+    </div>
+
+    <div class="card bg-base-100 border border-base-content/10 p-5 hover:border-secondary/50 transition-all shadow-sm flex flex-col justify-between">
+      <div>
+        <div class="font-mono font-bold text-secondary text-sm mb-2">Workspace Tabs &amp; Router</div>
+        <p class="text-xs text-base-content/70 mb-4">Inspect live <code>router.pageTabs</code> state and open routes programmatically in new tabs.</p>
+      </div>
+      <a href="/labs/nexus-shell/workspace-router" class="btn btn-xs btn-outline btn-secondary self-start">Open Lab &rarr;</a>
+    </div>
+
+    <div class="card bg-base-100 border border-base-content/10 p-5 hover:border-accent/50 transition-all shadow-sm flex flex-col justify-between">
+      <div>
+        <div class="font-mono font-bold text-accent text-sm mb-2">Themes &amp; Search Highlight</div>
+        <p class="text-xs text-base-content/70 mb-4">Switch DaisyUI themes live via <code>$setTheme()</code> and test native CSS Highlight API matches.</p>
+      </div>
+      <a href="/labs/nexus-shell/theme-search" class="btn btn-xs btn-outline btn-accent self-start">Open Lab &rarr;</a>
+    </div>
+  </div>
+</div>

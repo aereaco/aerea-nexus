@@ -1,0 +1,29 @@
+<head>
+  <title>Themes & Search Highlight</title>
+  <meta name="id" content="lab-shell-theme-search">
+  <meta name="route" content="/labs/nexus-shell/theme-search">
+  <meta name="icon" content="material-symbols-light:palette-outline">
+  <meta name="order" content="3">
+  <meta name="category" content="Labs">
+  <meta name="parent" content="/labs/nexus-shell">
+</head>
+
+<div class="w-full h-full flex-1 flex flex-col min-h-0" data-signal="{
+    doc: {
+      Title: 'Live DaisyUI Themes & Native Search Controls',
+      Category: 'Nexus-Shell',
+      Icon: 'material-symbols-light:palette-outline',
+      Description: 'Control Nexus-Shell\'s 32 DaisyUI themes via &lt;code&gt;$setTheme()&lt;/code&gt; / &lt;code&gt;$switchTheme()&lt;/code&gt;, toggle RTL &amp; zoom, and trigger the &lt;code&gt;Ctrl+K&lt;/code&gt; search modal.',
+      Syntax: '$setTheme(\'nord\' | \'dracula\' | \'corporate\' | \'night\')\n$switchTheme()',
+      Params: [
+        { name: '$theme.current', type: 'Reactive Signal', default: 'auto', description: 'Active DaisyUI theme name synced across the shell without reload.' },
+        { name: 'searchOpen', type: 'Global Signal', default: 'false', description: 'Opens the Ctrl+K search modal using native CSS Custom Highlight API.' }
+      ],
+      SourceModule: '/shell/_components/layout-sidebar.html',
+      SnippetModule: '/_pages/labs/nexus-shell/theme-search.html',
+      Extensibility: '&lt;p class=&quot;opacity-80&quot;&gt;Controlled via &lt;code&gt;shell/_components/layout-sidebar.html&lt;/code&gt; and &lt;code&gt;layout-search-modal.html&lt;/code&gt;.&lt;/p&gt;',
+      Snippet: '&lt;div class=&quot;space-y-4&quot;&gt;\n  &lt;div class=&quot;p-3 rounded-xl bg-base-200 font-mono text-xs&quot; data-bind=&quot;\'Active Theme: \' + $theme.current + \' • Mode: \' + ($theme.isSystem ? \'system\' : $theme.mode)&quot;&gt;&lt;/div&gt;\n  &lt;div class=&quot;flex flex-wrap gap-2&quot;&gt;\n    &lt;button class=&quot;btn btn-xs btn-primary&quot; data-on-click=&quot;$setTheme(\'light\')&quot;&gt;Light&lt;/button&gt;\n    &lt;button class=&quot;btn btn-xs btn-secondary&quot; data-on-click=&quot;$setTheme(\'dark\')&quot;&gt;Dark&lt;/button&gt;\n    &lt;button class=&quot;btn btn-xs btn-accent&quot; data-on-click=&quot;$setTheme(\'nord\')&quot;&gt;Nord&lt;/button&gt;\n    &lt;button class=&quot;btn btn-xs btn-info&quot; data-on-click=&quot;$setTheme(\'dracula\')&quot;&gt;Dracula&lt;/button&gt;\n    &lt;button class=&quot;btn btn-xs btn-outline&quot; data-on-click=&quot;searchOpen = true&quot;&gt;Open Ctrl+K Search&lt;/button&gt;\n  &lt;/div&gt;\n&lt;/div&gt;'
+    }
+  }">
+  <div data-component="'_components/lab-viewer.html'" class="w-full h-full flex-1 flex flex-col min-h-0"></div>
+</div>

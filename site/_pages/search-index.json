@@ -6,7 +6,7 @@
     "title": "Home",
     "category": "General",
     "keywords": [],
-    "content": "Home Aerea-Nexus Open-Source Distributed Platform Aerea-Nexus One Sovereign Runtime From Cloud to Device The open-source distributed application and cloud platform uniting Nexus-IO distributed infrastructure device runtime Nexus-DB native multi-model database Nexus-UX reactive HTML-first client runtime Nexus-IAM sovereign identity and native Nexus-MCP / Nexus-LSP developer tooling engineered around Zero-Copy Zero-Serialization ZCZS and post-quantum security. Explore Nexus-IO Install Quickstart Nexus-DB Maturity Matrix Live Nexus-UX Dogfood LIVE Reactive Signal Binding Signal 1 Signal -1 This site runs live on Nexus-UX Zero build step Single observer How the Aerea-Nexus Architecture Fits Together Complementary runtimes with strict boundaries one Rust infrastructure kernel one native multi-model database one HTML-first reactive UX runtime and native AI/IDE developer tooling. Nexus-IO Nexus-DB Nexus-UX Nexus-IAM Nexus-MCP Nexus-LSP Distributed Infrastructure Device Runtime Nexus-IO Sovereign Mesh Compute Hardware A single authoritative Rust runtime connecting cloud servers desktops mobile devices Android/iOS and embedded hardware into a peer-to-peer encrypted mesh. Separates compact OpenRaft CFT control-plane coordination from zero-copy binary data planes. Peer-to-Peer WireGuard Overlay Live nexus0 / Android VpnService / iOS NEPacketTunnelProvider with post-quantum X-Wing/ML-KEM PSK rotation. Unified Workload Execution Backend-neutral ExecutionManager covering Wasmtime Container"
+    "content": "Home Aerea-Nexus Open-Source Distributed Platform Aerea-Nexus One Sovereign Runtime From Cloud to Device The open-source distributed application and cloud platform uniting Nexus-IO distributed infrastructure device runtime Nexus-DB native multi-model database Nexus-UX reactive HTML-first client runtime Nexus-Shell multi-tab application workspace Nexus-IAM sovereign identity and native Nexus-MCP / Nexus-LSP developer tooling engineered around Zero-Copy Zero-Serialization ZCZS and post-quantum security. Explore Nexus-IO Install Quickstart Nexus-DB Maturity Matrix Live Nexus-UX Dogfood LIVE Reactive Signal Binding Signal 1 Signal -1 This site runs live on Nexus-UX Zero build step Single observer How the Aerea-Nexus Architecture Fits Together Complementary runtimes with strict boundaries one Rust infrastructure kernel one native multi-model database one HTML-first reactive UX runtime and native AI/IDE developer tooling. Nexus-IO Nexus-DB Nexus-UX Nexus-Shell Nexus-IAM Nexus-MCP Nexus-LSP Distributed Infrastructure Device Runtime Nexus-IO Sovereign Mesh Compute Hardware A single authoritative Rust runtime connecting cloud servers desktops mobile devices Android/iOS and embedded hardware into a peer-to-peer encrypted mesh. Separates compact OpenRaft CFT control-plane coordination from zero-copy binary data planes. Peer-to-Peer WireGuard Overlay Live nexus0 / Android VpnService / iOS NEPacketTunnelProvider with post-quantum X-Wing/ML-KEM PSK rotation. Unified Workload Execution Back"
   },
   {
     "id": "platform-nexus-io-db",
@@ -220,6 +220,162 @@
       "agent"
     ],
     "content": "MCP LSP Nexus-IO Native Rust AI IDE Tooling Open MCP LSP Lab rarr Nexus-MCP Nexus-LSP Feature-gated Rust crates ops-mcp ops-lsp strictly excluded from core giving AI agents safe live cluster inspection and editors schema-backed diagnostics. MCP 2025-03-26 Nexus-MCP Server 19 Tools Runs over stdio or Streamable HTTP/SSE /mcp with Origin check . Enforces read-only by default mutating operations require explicit --allow-mutations . LSP 3.17 Nexus-LSP Language Server Validates nexus.toml nexus-db SurrealQL queries and Nexus-UX HTML directives using the real Rust parsers and canonical schemas under schemas/ . Multi-IDE Setup Antigravity VS Code Neovim Zed / JetBrains nexus mcp init-config --client antigravity nexus mcp serve --stdio cd editors/vscode npm install npm run compile nexus lsp serve --stdio vim.lsp.config nexus cmd nexus lsp serve --stdio vim.lsp.enable nexus lsp nexus-lsp binary path nexus arguments lsp serve --stdio"
+  },
+  {
+    "id": "platform-nexus-shell-app-dev-guide",
+    "route": "/platform/nexus-shell/app-dev-guide",
+    "path": "/_pages/platform/nexus-shell/app-dev-guide.html",
+    "title": "App Development Guide",
+    "category": "Platform",
+    "keywords": [
+      "app",
+      "development",
+      "guide",
+      "app.toml",
+      "manifest",
+      "shellconfig",
+      "router",
+      "notify",
+      "nexus-shell",
+      "deploy"
+    ],
+    "content": "App Development Guide Nexus-Shell Developer Guide Explore Shell Labs rarr App Development Guide Build modular applications that plug seamlessly into Nexus-Shell s router sidebar multi-tab workspace search index notifications and 32 themes with zero JavaScript bundler required. 4 Steps to Ship a Nexus-Shell App 1. App Metadata 2. Shell APIs 3. shellConfig 4. Build Deploy -- Place in apps/my-app/index.html auto-discovered by scripts/git/manifest.ts -- head title Inventory Console /title meta name route c meta name icon c meta name category c meta name order c /head div class max-w-5xl mx-auto space-y-4 ... /div // Built-in reactive shell globals available in every app expression notify Saved Record persisted to Nexus-DB success router.navigate /inventory/items // Opens or focuses workspace tab theme.current / setTheme dracula / switchTheme localStorage.myPref compact // Reactive ZCZS proxy with cross-tab sync // Customize shell chrome per deployment before layout mounts shellConfig showMegamenu true showTerminal true showSearch true showChatbar false showCart false // Note Keep fragment pages free of literal full-document shell markers so component loading stays fast safe. 1. Regenerate route manifest search-index.json deno run -A scripts/git/manifest.ts 2. Serve locally in CSR / Island / SSR / Progressive mode deno task serve csr 3. Verify UX tests bundle budgets and publish to Cloudflare Pages deno run -A scripts/verify-ux.ts deno run -A scripts/build.ts --deploy-cf --project"
+  },
+  {
+    "id": "platform-nexus-shell",
+    "route": "/platform/nexus-shell",
+    "path": "/_pages/platform/nexus-shell/index.html",
+    "title": "Nexus-Shell",
+    "category": "Platform",
+    "keywords": [
+      "nexus-shell",
+      "workspace",
+      "tabs",
+      "sidebar",
+      "search",
+      "terminal",
+      "chatbar",
+      "pwa",
+      "app",
+      "development",
+      "tutorials"
+    ],
+    "content": "Nexus-Shell Unified Multi-Tab Workspace Application Shell Nexus-Shell The composable application shell powering Aerea-Nexus. Built natively on Nexus-UX and Tailwind v4 / DaisyUI 5 it provides multi-tab SPA workspaces collapsible hover-rail navigation instant Ctrl K full-text search with native CSS Custom Highlights a dockable AI Copilot team Chatbar a Ctrl Terminal HUD 32 live themes and zero-config app discovery. App Development Guide User Tutorials Interactive Shell Labs 1. Shell Overview Layout rarr index.html layout.html shellConfig toggles FOUC splash guard PWA sw.js 9-domain overlay. 2. Sidebar Header Navigation rarr Collapsible hover rail recursive route trees Favorites groups 32 DaisyUI themes megamenu breadcrumbs footer. 3. Workspace Tabs Bookmarks rarr Multi-tab outlets independent scroll state floating bookmarks favorites modal right-click context menus. 4. Search Highlight Engine rarr Ctrl K instant search over search-index.json native CSS Custom Highlight API scrollbar match ticks. 5. Terminal Chatbar Panels rarr Ctrl Terminal HUD dockable Copilot/Team Chatbar Notifications/Mail/Cart/Profile dropdowns notify toasts. 6. App Development Guide rarr Build register theme and deploy modular apps inside Nexus-Shell with zero bundler friction. 7. User Tutorials rarr Hands-on guides for keyboard shortcuts multi-tab workflows Favorites visual theming and PWA install."
+  },
+  {
+    "id": "platform-nexus-shell-navigation",
+    "route": "/platform/nexus-shell/navigation",
+    "path": "/_pages/platform/nexus-shell/navigation.html",
+    "title": "Sidebar, Header & Navigation",
+    "category": "Platform",
+    "keywords": [
+      "sidebar",
+      "header",
+      "megamenu",
+      "breadcrumbs",
+      "footer",
+      "themes",
+      "favorites",
+      "navigation"
+    ],
+    "content": "Sidebar Header Navigation Nexus-Shell Sidebar Header Breadcrumbs Footer Open Theme Nav Lab rarr Sidebar Header Navigation Chrome Manifest-driven recursive navigation with zero hardcoded sidebar routes adding a page anywhere under site/_pages/ apps/ labs/ or docs/ automatically wires it into the sidebar tree and breadcrumb trail. layout-sidebar.html 3-Panel Rail Tab 1 Menu Tree Collapsible icon rail with hover expand recursive arbitrary-depth folders marquee label scrolling and draggable category ordering. Tab 2 Favorites Dual List/Grid view with draggable custom groups inline edit/delete and right-click pinning. Tab 3 Panel Preferences Live switcher across 32 DaisyUI themes sidebar glass opacity/darkness/text-lightness sliders RTL toggle and global font zoom. layout-header.html Breadcrumbs Footer Header Navbar Native Popover API megamenus Platform Apps Demos Docs Specs Terminal HUD button Ctrl K Search Theme Switcher Mail/Cart/Notification/Profile dropdowns Language selector and GitHub link. layout-breadcrumbs.html Live hierarchical trail matching the active workspace tab with Page Tabs visibility toggle. layout-footer.html Sticky/inline diagnostic strip showing viewport width mobile state sidebar state active route zoom level and open tab count."
+  },
+  {
+    "id": "platform-nexus-shell-overview",
+    "route": "/platform/nexus-shell/overview",
+    "path": "/_pages/platform/nexus-shell/overview.html",
+    "title": "Shell Overview & Layout",
+    "category": "Platform",
+    "keywords": [
+      "nexus-shell",
+      "layout",
+      "shellconfig",
+      "pwa",
+      "sw.js",
+      "fouc",
+      "rtl",
+      "zoom",
+      "9-domain",
+      "overlay"
+    ],
+    "content": "Shell Overview Layout Nexus-Shell shell/index.html layout.html Open Shell Config Lab rarr Shell Overview Layout Architecture shell/index.html boots Nexus-UX DaisyUI 5 Iconify the hybrid router and the PWA service worker then mounts shell/_components/layout.html as a responsive CSS Grid orchestrating every workspace panel. Declarative FOUC Splash Guard The shell keeps main class nx-main hidden until jitReady Tailwind v4 CSSOM ready and the active route tab finish loading eliminating unstyled flashes and layout shifts. Configurable shellConfig Every major shell chrome feature showMegamenu showTerminal showSearch showChatbar showMail showCart showNotifications showProfile showLanguage can be toggled cleanly per deployment. 9-Domain Overlay PWA Composes shell/ site/ platform/ apps/ labs/ docs/ and ux/dist/ into one deployable static/edge bundle with offline-ready sw.js caching RTL mirroring and live font zoom."
+  },
+  {
+    "id": "platform-nexus-shell-panels",
+    "route": "/platform/nexus-shell/panels",
+    "path": "/_pages/platform/nexus-shell/panels.html",
+    "title": "Terminal, Chatbar & Panels",
+    "category": "Platform",
+    "keywords": [
+      "terminal",
+      "chatbar",
+      "copilot",
+      "dropdowns",
+      "notifications",
+      "mail",
+      "cart",
+      "profile",
+      "toasts",
+      "notify"
+    ],
+    "content": "Terminal Chatbar Panels Nexus-Shell Interactive Workspace Panels Try Live Toasts Panels Lab rarr Terminal HUD Chatbar Workspace Panels Built-in developer and collaboration surfaces mounted inside platform/_components/ and shell/_components/ all driven reactively through global signals without page reloads. layout-terminal.html Ctrl HUD Slide-out command HUD toggled via Ctrl or the header terminal icon for running diagnostics inspecting live routes and interacting with connected Nexus-IO nodes. layout-chatbar.html layout-chat-fab.html Dockable right-hand collaboration and AI Copilot drawer chatbarDocked / chatbarOpen supporting multi-channel threads agent mentions and Lab Copilot handoff askCopilot . layout-dropdowns.html Notifications Mail Cart Profile Unified top-right dropdown switcher backed by live computed unread/item counters unreadMailCount cartItemCount unreadNotificationCount . layout-toasts.html Global notify Call notify title message type from any page or app to push both an animated auto-dismissing toast and an entry into the Notifications center simultaneously."
+  },
+  {
+    "id": "platform-nexus-shell-search",
+    "route": "/platform/nexus-shell/search",
+    "path": "/_pages/platform/nexus-shell/search.html",
+    "title": "Search & Highlight Engine",
+    "category": "Platform",
+    "keywords": [
+      "search",
+      "ctrl+k",
+      "highlight",
+      "css",
+      "custom",
+      "highlight",
+      "api",
+      "search-index",
+      "ticks"
+    ],
+    "content": "Search Highlight Engine Nexus-Shell Instant Full-Text Search CSS Highlights Try Search Highlight Lab rarr Search Native Highlight Engine Press Ctrl K or Cmd K anywhere in Nexus-Shell to query every platform page app document and lab instantaneously with zero DOM-wrapping mark mutations. Pre-Compiled search-index.json Generated automatically by scripts/git/manifest.ts from page titles keywords lab metadata and stripped text content delivering sub-millisecond client-side ranking with zero backend round-trips. CSS Custom Highlight API Uses native browser CSS.highlights highlight search-match and highlight page-match via Intl.Segmenter tokenization painting highlights without mutating text nodes or breaking reactive bindings. Scrollbar Match Ticks layout-search-highlights.html computes normalized vertical match positions and renders clickable jump ticks along the viewport edge scrolling smoothly directly to any match inside the active tab."
+  },
+  {
+    "id": "platform-nexus-shell-tutorials",
+    "route": "/platform/nexus-shell/tutorials",
+    "path": "/_pages/platform/nexus-shell/tutorials.html",
+    "title": "User Tutorials",
+    "category": "Platform",
+    "keywords": [
+      "tutorials",
+      "shortcuts",
+      "ctrl+k",
+      "favorites",
+      "themes",
+      "tabs",
+      "pwa",
+      "guide",
+      "getting",
+      "started"
+    ],
+    "content": "User Tutorials Nexus-Shell End-User Tutorials Nexus-Shell User Tutorials Master the Aerea-Nexus workspace in minutes try every control live right inside the shell you are using now. 1. Shortcuts Search 2. Multi-Tab Favorites 3. Themes Glass Zoom 4. Chatbar Terminal PWA Keyboard Shortcuts Instant Search Ctrl K Opens the instant global Search modal across all Platform pages Docs Apps and Labs. Opening a result automatically highlights matching terms on the page with clickable scrollbar ticks. Ctrl Toggles the slide-out Terminal HUD from anywhere inside the workspace. Trigger Sample Notification Toast Multi-Tab Workflows Organizing Favorites Click any link in the sidebar or header megamenu to open it as a persistent workspace tab. Click in the tab bar to launch a New Tab. Right-click any sidebar item or tab to open the Context Menu add it to Favorites open in a new tab or close sibling tabs. Switch the bottom sidebar icon bar to the Star Favorites tab to toggle between List and Grid views and drag items or custom groups into your preferred order. Personalizing Themes Sidebar Glass RTL Zoom Click the Theme Switcher icon in the top navbar to cycle System / Light / Dark modes instantly. Open the sidebar s Preferences sliders tab at the bottom of the left rail to pick from 32 DaisyUI themes tune sidebar glass opacity/darkness toggle RTL layout or adjust global font zoom. All preferences persist automatically via zero-copy reactive localStorage proxies and sync across open browser ta"
+  },
+  {
+    "id": "platform-nexus-shell-workspace",
+    "route": "/platform/nexus-shell/workspace",
+    "path": "/_pages/platform/nexus-shell/workspace.html",
+    "title": "Workspace Tabs & Bookmarks",
+    "category": "Platform",
+    "keywords": [
+      "tabs",
+      "workspace",
+      "router",
+      "bookmarks",
+      "favorites",
+      "context",
+      "menu",
+      "tab-new"
+    ],
+    "content": "Workspace Tabs Bookmarks Nexus-Shell Multi-Tab SPA Workspace Open Workspace Tabs Lab rarr Workspace Tabs Bookmarks Context Menus Nexus-Shell turns any web application into an IDE-grade multi-tab workspace where each tab retains its own live DOM state scroll position and reactive signals without reloading when you switch between tasks. layout-tabs.html tab-new.html Backed by router.pageTabs . Links annotated with data-tab-title and data-tab-icon open or focus rich tabs with a dedicated New Tab launcher and independent per-tab scroll containers. layout-floating-bookmarks.html Modal Edge-docked hover bookmark tab and layout-favorites-modal.html let users bookmark any route into grouped collections persisted directly via reactive localStorage proxies. layout-context-menu.html Right-clicking any sidebar link favorite card or workspace tab opens a contextual menu for opening in a new tab pinning/editing favorites closing other tabs or copying links."
   },
   {
     "id": "platform-nexus-ux-engine",
@@ -1167,6 +1323,54 @@
       "scrub_and_repair_bucket"
     ],
     "content": "Storage BLAKE3 CAS Explore BLAKE3 content-addressed storage code CasStore /code HRW placement tamper detection anti-entropy peer healing and Argon2id XChaCha20-Poly1305 vaults. CasStore scrub_and_repair_bucket bucket peer_fetcher CID scrub_and_repair_bucket p class opacity-80 Binary blobs move over raw zero-copy HTTP/mesh routes code /mesh/v1/blobs/ /code outside OpenRaft. /p"
+  },
+  {
+    "id": "labs-nexus-shell",
+    "route": "/labs/nexus-shell",
+    "path": "/_pages/labs/nexus-shell/index.html",
+    "title": "Nexus-Shell",
+    "category": "Labs",
+    "keywords": [],
+    "content": "Nexus-Shell Labs Category 3 Interactive Nexus-Shell Labs Nexus-Shell Workspace Labs Experiment directly with live Nexus-Shell APIs global notify toasts shellConfig multi-tab router orchestration and 32-theme switching native CSS Highlight search. shellConfig Toasts Dispatch live notify toasts into the active shell and toggle shellConfig flags. Open Lab rarr Workspace Tabs Router Inspect live router.pageTabs state and open routes programmatically in new tabs. Open Lab rarr Themes Search Highlight Switch DaisyUI themes live via setTheme and test native CSS Highlight API matches. Open Lab rarr"
+  },
+  {
+    "id": "lab-shell-notifications-config",
+    "route": "/labs/nexus-shell/notifications-config",
+    "path": "/_pages/labs/nexus-shell/notifications-config.html",
+    "title": "shellConfig & Toasts",
+    "category": "Labs",
+    "keywords": [
+      "notify",
+      "shellconfig"
+    ],
+    "content": "shellConfig Toasts Trigger real live notifications via Nexus-Shell s global code notify /code helper and inspect code shellConfig /code feature flags. notify title message success info warning error priority durationMs notify shellConfig p class opacity-80 Defined in code shell/_components/layout.html /code and rendered by code shell/_components/layout-toasts.html /code . /p"
+  },
+  {
+    "id": "lab-shell-theme-search",
+    "route": "/labs/nexus-shell/theme-search",
+    "path": "/_pages/labs/nexus-shell/theme-search.html",
+    "title": "Themes & Search Highlight",
+    "category": "Labs",
+    "keywords": [
+      "theme",
+      "current",
+      "searchopen"
+    ],
+    "content": "Themes Search Highlight Control Nexus-Shell s 32 DaisyUI themes via code setTheme /code / code switchTheme /code toggle RTL zoom and trigger the code Ctrl K /code search modal. setTheme nord dracula corporate night n switchTheme theme.current searchOpen p class opacity-80 Controlled via code shell/_components/layout-sidebar.html /code and code layout-search-modal.html /code . /p"
+  },
+  {
+    "id": "lab-shell-workspace-router",
+    "route": "/labs/nexus-shell/workspace-router",
+    "path": "/_pages/labs/nexus-shell/workspace-router.html",
+    "title": "Workspace Tabs & Router",
+    "category": "Labs",
+    "keywords": [
+      "router",
+      "pagetabs",
+      "data-tab-title",
+      "data-tab-icon"
+    ],
+    "content": "Workspace Tabs Router Inspect live code router.pageTabs /code state and launch new workspace tabs programmatically from inside any Nexus-Shell app. router.pageTabs.length n a href /platform/nexus-io data-tab-title Nexus-IO Open Tab /a router.pageTabs data-tab-title / data-tab-icon p class opacity-80 Managed by code shell/_components/layout-tabs.html /code and the Nexus-UX hybrid router directive. /p"
   },
   {
     "id": "lab-scope-auth",

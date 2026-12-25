@@ -88,10 +88,10 @@
                 $el._snippetEditor = null;
             }
 
-            // Fetch framework/runtime module source (local /src in dev for UX, authoritative aerea-nexus GitHub raw in prod & for /io/*)
+            // Fetch framework/runtime module source (local /src in dev for UX, authoritative aerea-nexus GitHub raw in prod & for /io/* or /shell/*)
             const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname) || location.hostname.endsWith('.local');
-            const isIoSource = doc.SourceModule.startsWith('/io/');
-            const sourceUrl = isIoSource
+            const isRepoRootSource = doc.SourceModule.startsWith('/io/') || doc.SourceModule.startsWith('/shell/');
+            const sourceUrl = isRepoRootSource
                 ? 'https://raw.githubusercontent.com/aereaco/aerea-nexus/main' + doc.SourceModule
                 : (isLocal ? '/src' : 'https://raw.githubusercontent.com/aereaco/aerea-nexus/main/ux/src') + doc.SourceModule;
             window.fetch(sourceUrl)

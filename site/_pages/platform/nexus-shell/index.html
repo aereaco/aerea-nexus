@@ -1,0 +1,72 @@
+<head>
+  <title>Nexus-Shell</title>
+  <meta name="id" content="platform-nexus-shell">
+  <meta name="route" content="/platform/nexus-shell">
+  <meta name="icon" content="material-symbols-light:web-asset-outline">
+  <meta name="order" content="3">
+  <meta name="category" content="Platform">
+  <meta name="keywords" content="nexus-shell, workspace, tabs, sidebar, search, terminal, chatbar, pwa, app development, tutorials">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-10 pb-12">
+  <!-- Hero -->
+  <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 md:p-10 border border-base-content/10 shadow-xl">
+    <div class="absolute -top-24 -right-24 w-80 h-80 bg-info/15 rounded-full blur-3xl pointer-events-none"></div>
+    <div class="relative z-10 max-w-3xl space-y-4">
+      <div class="badge badge-info badge-sm font-mono uppercase">Unified Multi-Tab Workspace &amp; Application Shell</div>
+      <h1 class="text-3xl sm:text-5xl font-black tracking-tight">Nexus-Shell</h1>
+      <p class="text-base text-base-content/80 leading-relaxed">
+        The composable application shell powering Aerea-Nexus. Built natively on <strong>Nexus-UX</strong> and
+        Tailwind v4 / DaisyUI 5, it provides multi-tab SPA workspaces, collapsible hover-rail navigation, instant
+        <code>Ctrl+K</code> full-text search with native CSS Custom Highlights, a dockable AI Copilot &amp; team
+        Chatbar, a <code>Ctrl+`</code> Terminal HUD, 32 live themes, and zero-config app discovery.
+      </p>
+      <div class="flex flex-wrap gap-3 pt-1">
+        <a href="/platform/nexus-shell/app-dev-guide" data-tab-title="App Development Guide" class="btn btn-info btn-sm gap-1.5">
+          <iconify-icon icon="material-symbols-light:code" class="text-lg"></iconify-icon>
+          App Development Guide
+        </a>
+        <a href="/platform/nexus-shell/tutorials" data-tab-title="User Tutorials" class="btn btn-outline btn-primary btn-sm gap-1.5">
+          <iconify-icon icon="material-symbols-light:school-outline" class="text-lg"></iconify-icon>
+          User Tutorials
+        </a>
+        <a href="/labs/nexus-shell" data-tab-title="Nexus-Shell Labs" class="btn btn-ghost btn-sm gap-1.5">
+          <iconify-icon icon="material-symbols-light:science-outline" class="text-lg"></iconify-icon>
+          Interactive Shell Labs
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- 7 Sub-Sections Grid -->
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+    <a href="/platform/nexus-shell/overview" data-tab-title="Shell Overview & Layout" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-primary/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-primary">1. Shell Overview &amp; Layout &rarr;</div>
+      <p class="text-xs text-base-content/75"><code>index.html</code>, <code>layout.html</code>, <code>shellConfig</code> toggles, FOUC splash guard, PWA <code>sw.js</code> &amp; 9-domain overlay.</p>
+    </a>
+    <a href="/platform/nexus-shell/navigation" data-tab-title="Sidebar, Header & Navigation" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-secondary/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-secondary">2. Sidebar, Header &amp; Navigation &rarr;</div>
+      <p class="text-xs text-base-content/75">Collapsible hover rail, recursive route trees, Favorites groups, 32 DaisyUI themes, megamenu, breadcrumbs &amp; footer.</p>
+    </a>
+    <a href="/platform/nexus-shell/workspace" data-tab-title="Workspace Tabs & Bookmarks" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-accent/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-accent">3. Workspace Tabs &amp; Bookmarks &rarr;</div>
+      <p class="text-xs text-base-content/75">Multi-tab outlets, independent scroll state, floating bookmarks, favorites modal &amp; right-click context menus.</p>
+    </a>
+    <a href="/platform/nexus-shell/search" data-tab-title="Search & Highlight Engine" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-info/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-info">4. Search &amp; Highlight Engine &rarr;</div>
+      <p class="text-xs text-base-content/75"><code>Ctrl+K</code> instant search over <code>search-index.json</code>, native CSS Custom Highlight API &amp; scrollbar match ticks.</p>
+    </a>
+    <a href="/platform/nexus-shell/panels" data-tab-title="Terminal, Chatbar & Panels" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-warning/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-warning">5. Terminal, Chatbar &amp; Panels &rarr;</div>
+      <p class="text-xs text-base-content/75"><code>Ctrl+`</code> Terminal HUD, dockable Copilot/Team Chatbar, Notifications/Mail/Cart/Profile dropdowns &amp; <code>notify()</code> toasts.</p>
+    </a>
+    <a href="/platform/nexus-shell/app-dev-guide" data-tab-title="App Development Guide" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-success/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-success">6. App Development Guide &rarr;</div>
+      <p class="text-xs text-base-content/75">Build, register, theme, and deploy modular apps inside Nexus-Shell with zero bundler friction.</p>
+    </a>
+    <a href="/platform/nexus-shell/tutorials" data-tab-title="User Tutorials" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-primary/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-primary">7. User Tutorials &rarr;</div>
+      <p class="text-xs text-base-content/75">Hands-on guides for keyboard shortcuts, multi-tab workflows, Favorites, visual theming, and PWA install.</p>
+    </a>
+  </div>
+</div>
