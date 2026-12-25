@@ -10,7 +10,10 @@ const minBundleBytes = USE_PROD_MIN ? readFileSync(minBundlePath) : null;
 
 const errors = [];
 
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({
+  headless: true,
+  ...(process.env.SMOKE_CHANNEL ? { channel: process.env.SMOKE_CHANNEL } : {}),
+});
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const page = await context.newPage();
 
@@ -116,12 +119,20 @@ try {
   // 7. Search (Ctrl+K) + native data-highlight
   await assertRoute('Search & data-highlight (Ctrl+K)', async () => {
     await page.keyboard.press('Control+k');
-    const searchInput = page.locator('input[type="search"]:visible, input[placeholder*="Search" i]:visible').first();
+    const searchInput = page.locator('#search-modal-input');
     await searchInput.waitFor({ state: 'visible', timeout: 10000 });
     await searchInput.fill('architecture');
-    await page.waitForTimeout(300);
-    const hasResults = await page.evaluate(() => document.body.innerText.toLowerCase().includes('architecture'));
-    if (!hasResults) throw new Error('Search did not return architecture matches');
+    await page.waitForFunction(
+      () => {
+        const vp = document.querySelector('#search-results-viewport');
+        return !!vp && vp.innerText.toLowerCase().includes('architecture');
+      },
+      { timeout: 10000 },
+    );
+    await page.waitForFunction(
+      () => typeof CSS !== 'undefined' && !!CSS.highlights?.has('search-match'),
+      { timeout: 5000 },
+    );
   });
 
   if (errors.length > 0) {
