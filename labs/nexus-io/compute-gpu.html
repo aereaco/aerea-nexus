@@ -1,0 +1,29 @@
+<head>
+  <title>CPU/GPU & SHM Arena</title>
+  <meta name="id" content="lab-io-compute-gpu">
+  <meta name="route" content="/labs/nexus-io/compute-gpu">
+  <meta name="icon" content="material-symbols-light:memory">
+  <meta name="order" content="5">
+  <meta name="category" content="Labs">
+  <meta name="parent" content="/labs/nexus-io">
+</head>
+
+<div class="w-full h-full flex-1 flex flex-col min-h-0" data-signal="{
+    doc: {
+      Title: 'CPU/GPU Compute Sharding & SHM Arena v2',
+      Category: 'Nexus-IO',
+      Icon: 'material-symbols-light:memory',
+      Description: 'Plan multi-node &lt;code&gt;wgpu&lt;/code&gt; shader sharding (bounded to 64 shards / 32 MiB / 30s per shard) and explore cross-process SPSC ABI v2 &lt;code&gt;NexusSharedArena&lt;/code&gt; zero-copy frame consumption.',
+      Syntax: 'POST /mesh/v1/compute/run-shard  (raw binary payload)\narena.try_with_next_frame(|seg1, seg2| -> FrameAction::Commit | Retain)',
+      Params: [
+        { name: 'max_shards', type: 'usize', default: '64', description: 'Hard upper bound on concurrent GPU map shards per dispatch.' },
+        { name: 'SHM_RING_VERSION', type: 'u32', default: '2', description: 'Process-shared atomic ring header layout; rejects incompatible v1 mappings.' }
+      ],
+      SourceModule: '/io/src/arena.rs',
+      SnippetModule: '/_pages/labs/nexus-io/compute-gpu.html',
+      Extensibility: '&lt;p class=&quot;opacity-80&quot;&gt;Implemented in &lt;code&gt;io/src/compute/gpu_compute.rs&lt;/code&gt; and &lt;code&gt;io/src/arena.rs&lt;/code&gt;.&lt;/p&gt;',
+      Snippet: '&lt;div data-signal=&quot;{ shards: 4, mb: 8 }&quot; class=&quot;space-y-4&quot;&gt;\n  &lt;div class=&quot;flex flex-wrap gap-4 items-center text-xs&quot;&gt;\n    &lt;label&gt;Shards: &lt;input type=&quot;number&quot; min=&quot;1&quot; max=&quot;128&quot; data-bind-value=&quot;shards&quot; class=&quot;input input-xs input-bordered w-20 font-mono&quot; /&gt;&lt;/label&gt;\n    &lt;label&gt;Aggregate MiB: &lt;input type=&quot;number&quot; min=&quot;1&quot; max=&quot;64&quot; data-bind-value=&quot;mb&quot; class=&quot;input input-xs input-bordered w-20 font-mono&quot; /&gt;&lt;/label&gt;\n  &lt;/div&gt;\n  &lt;div class=&quot;p-3 rounded-xl bg-base-200 font-mono text-xs&quot; data-bind=&quot;(Number(shards) &lt;= 64 &amp;&amp; Number(mb) &lt;= 32) ? (\'ACCEPTED: Dispatching \' + shards + \' concurrent wgpu shards (\' + mb + \' MiB) over raw binary /mesh/v1/compute/run-shard\') : \'REJECTED (Fail-Closed): Exceeds safety ceiling (max 64 shards / 32 MiB)\'&quot;&gt;&lt;/div&gt;\n&lt;/div&gt;'
+    }
+  }">
+  <div data-component="'_components/lab-viewer.html'" class="w-full h-full flex-1 flex flex-col min-h-0"></div>
+</div>

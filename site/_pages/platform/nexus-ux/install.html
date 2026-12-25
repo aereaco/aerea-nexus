@@ -1,0 +1,52 @@
+<head>
+  <title>Install & Quickstart</title>
+  <meta name="id" content="platform-nexus-ux-install">
+  <meta name="route" content="/platform/nexus-ux/install">
+  <meta name="icon" content="material-symbols-light:rocket-launch">
+  <meta name="order" content="4">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-ux">
+  <meta name="keywords" content="nexus-ux, install, quickstart, zero-build, deno, html, bundle, benchmark">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12" data-signal="{ modeTab: 'html' }">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <span class="badge badge-accent badge-sm font-mono uppercase">Nexus-UX • Zero-Build HTML &amp; Deno Tooling</span>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Install &amp; Quickstart (Nexus-UX)</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      Drop a single ESM module into plain HTML with zero build step, or use the Deno-native CLI to run tests,
+      benchmarks, and custom tree-shaken bundles.
+    </p>
+  </div>
+
+  <div class="rounded-2xl bg-base-200/40 border border-base-content/10 p-6 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 class="text-base font-extrabold">Choose Workflow</h2>
+      <div class="join bg-base-300 p-1 rounded-xl">
+        <button type="button" class="join-item btn btn-xs font-bold"
+          data-class="{ 'btn-accent': modeTab === 'html', 'btn-ghost': modeTab !== 'html' }"
+          data-on-click="modeTab = 'html'">Zero-Build HTML</button>
+        <button type="button" class="join-item btn btn-xs font-bold"
+          data-class="{ 'btn-primary': modeTab === 'deno', 'btn-ghost': modeTab !== 'deno' }"
+          data-on-click="modeTab = 'deno'">Deno Dev &amp; Tests</button>
+      </div>
+    </div>
+
+    <div data-show="modeTab === 'html'" class="rounded-xl bg-base-300/80 p-5 font-mono text-xs space-y-1.5">
+      <div class="text-base-content/50">&lt;!-- Drop straight into any HTML page (no npm, no bundler) --&gt;</div>
+      <div class="text-primary">&lt;script type="module" src="https://nexus.aerea.co/dist/nexus-ux.min.js"&gt;&lt;/script&gt;</div>
+      <div class="text-secondary">&lt;div data-signal="{ count: 0, msg: 'Hello Nexus-UX' }"&gt;</div>
+      <div class="pl-4">&lt;h1 data-bind="msg"&gt;&lt;/h1&gt;</div>
+      <div class="pl-4">&lt;button data-on-click="count++"&gt;Count: &lt;span data-bind="count"&gt;&lt;/span&gt;&lt;/button&gt;</div>
+      <div class="text-secondary">&lt;/div&gt;</div>
+    </div>
+
+    <div data-show="modeTab === 'deno'" class="rounded-xl bg-base-300/80 p-5 font-mono text-xs space-y-2">
+      <div class="text-base-content/50"># Run Nexus-UX tests, benchmark, verification &amp; local server</div>
+      <div class="text-primary">deno task test</div>
+      <div class="text-secondary">deno run -A scripts/bench-ux.ts</div>
+      <div class="text-accent">deno run -A scripts/verify-ux.ts</div>
+      <div class="text-info">deno task serve:csr</div>
+    </div>
+  </div>
+</div>

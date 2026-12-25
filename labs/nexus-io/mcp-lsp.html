@@ -1,0 +1,29 @@
+<head>
+  <title>Nexus-MCP & Nexus-LSP</title>
+  <meta name="id" content="lab-io-mcp-lsp">
+  <meta name="route" content="/labs/nexus-io/mcp-lsp">
+  <meta name="icon" content="material-symbols-light:build-outline">
+  <meta name="order" content="8">
+  <meta name="category" content="Labs">
+  <meta name="parent" content="/labs/nexus-io">
+</head>
+
+<div class="w-full h-full flex-1 flex flex-col min-h-0" data-signal="{
+    doc: {
+      Title: 'Nexus-MCP (19 Tools) & Nexus-LSP 3.17',
+      Category: 'Nexus-IO',
+      Icon: 'material-symbols-light:build-outline',
+      Description: 'Test &lt;code&gt;nexus mcp serve&lt;/code&gt; read-only default vs. &lt;code&gt;--allow-mutations&lt;/code&gt; tool guardrails and &lt;code&gt;nexus lsp serve&lt;/code&gt; diagnostics for &lt;code&gt;nexus.toml&lt;/code&gt;, SurrealQL, and Nexus-UX HTML.',
+      Syntax: 'nexus mcp serve --stdio [--allow-mutations]\nnexus lsp serve --stdio',
+      Params: [
+        { name: '--allow-mutations', type: 'CLI Flag', default: 'false (read-only)', description: 'Write/mutation MCP tools fail closed unless explicitly opted in by the operator.' },
+        { name: 'init-config', type: 'Subcommand', default: 'antigravity | claude | cursor | vscode', description: 'Generates ready-to-use MCP client configuration.' }
+      ],
+      SourceModule: '/io/crates/nexus-mcp/src/lib.rs',
+      SnippetModule: '/_pages/labs/nexus-io/mcp-lsp.html',
+      Extensibility: '&lt;p class=&quot;opacity-80&quot;&gt;Implemented in &lt;code&gt;io/crates/nexus-mcp&lt;/code&gt; and &lt;code&gt;io/crates/nexus-lsp&lt;/code&gt; with IDE configs in &lt;code&gt;editors/&lt;/code&gt; and &lt;code&gt;plugins/aerea-nexus/&lt;/code&gt;.&lt;/p&gt;',
+      Snippet: '&lt;div data-signal=&quot;{ allowMutations: false, tool: \'cluster_status\' }&quot; class=&quot;space-y-4&quot;&gt;\n  &lt;div class=&quot;flex flex-wrap gap-3 items-center text-xs&quot;&gt;\n    &lt;select class=&quot;select select-xs select-bordered font-mono&quot; data-bind=&quot;tool&quot;&gt;\n      &lt;option value=&quot;cluster_status&quot;&gt;cluster_status (read-only)&lt;/option&gt;\n      &lt;option value=&quot;db_query_readonly&quot;&gt;db_query_readonly (read-only)&lt;/option&gt;\n      &lt;option value=&quot;db_mutate&quot;&gt;db_mutate (mutating)&lt;/option&gt;\n      &lt;option value=&quot;plugin_install&quot;&gt;plugin_install (mutating)&lt;/option&gt;\n    &lt;/select&gt;\n    &lt;label class=&quot;label cursor-pointer gap-1.5&quot;&gt;&lt;input type=&quot;checkbox&quot; class=&quot;checkbox checkbox-xs checkbox-warning&quot; data-bind=&quot;allowMutations&quot; /&gt; --allow-mutations&lt;/label&gt;\n  &lt;/div&gt;\n  &lt;div class=&quot;p-3 rounded-xl bg-base-200 font-mono text-xs&quot; data-bind=&quot;((tool === \'db_mutate\' || tool === \'plugin_install\') &amp;&amp; !allowMutations) ? \'DENIED (Fail-Closed): Mutating MCP tool requires --allow-mutations\' : (\'OK: Executing MCP 2025-03-26 tool \\\' \' + tool + \' \\\'\')&quot;&gt;&lt;/div&gt;\n&lt;/div&gt;'
+    }
+  }">
+  <div data-component="'_components/lab-viewer.html'" class="w-full h-full flex-1 flex flex-col min-h-0"></div>
+</div>

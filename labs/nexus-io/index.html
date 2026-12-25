@@ -1,0 +1,114 @@
+<title>Nexus-IO</title>
+<meta name="id" content="labs-nexus-io">
+<meta name="route" content="/labs/nexus-io">
+<meta name="icon" content="material-symbols-light:hub-outline">
+<meta name="order" content="5">
+<meta name="category" content="Labs">
+
+<div class="p-6 max-w-5xl mx-auto space-y-6">
+  <div class="border-b border-base-content/10 pb-4">
+    <div class="flex items-center gap-2 mb-1">
+      <span class="badge badge-primary badge-sm font-semibold uppercase tracking-wider">Labs Category</span>
+      <span class="badge badge-ghost badge-sm">8 Interactive Nexus-IO Labs</span>
+    </div>
+    <h1 class="text-3xl font-extrabold tracking-tight text-base-content flex items-center gap-3">
+      <iconify-icon icon="material-symbols-light:hub-outline" class="text-primary text-3xl"></iconify-icon>
+      Nexus-IO Distributed Runtime Labs
+    </h1>
+    <p class="text-base text-base-content/70 mt-1 leading-relaxed">
+      Interactive sandboxes exploring OpenRaft voter quorum, CellManager &amp; ExecutionManager lifecycles, Nexus-DB
+      multi-model queries, BLAKE3 CAS storage, CPU/GPU sharding, distributed hardware leases, economic metering, and
+      Nexus-MCP / Nexus-LSP tooling.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+    <div class="card bg-base-100 border border-base-content/10 p-5 hover:border-primary/50 transition-all shadow-sm flex flex-col justify-between">
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <span class="font-mono font-bold text-primary text-sm">Cell Manager</span>
+          <span class="badge badge-xs badge-ghost">Execution</span>
+        </div>
+        <p class="text-xs text-base-content/70 mb-4">Explore CellLifecycleState transitions, fail-closed CAS persistence, and Wasm | Container | VM dispatch.</p>
+      </div>
+      <a href="/labs/nexus-io/cell-manager" class="btn btn-xs btn-outline btn-primary self-start">Open Lab &rarr;</a>
+    </div>
+
+    <div class="card bg-base-100 border border-base-content/10 p-5 hover:border-secondary/50 transition-all shadow-sm flex flex-col justify-between">
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <span class="font-mono font-bold text-secondary text-sm">Nexus-DB Engine</span>
+          <span class="badge badge-xs badge-ghost">Multi-Model</span>
+        </div>
+        <p class="text-xs text-base-content/70 mb-4">Build SurrealQL, Graph RELATE, HNSW Vector, PG v3 / MySQL v10, and Live SSE + RYW barrier requests.</p>
+      </div>
+      <a href="/labs/nexus-io/nexus-db" class="btn btn-xs btn-outline btn-secondary self-start">Open Lab &rarr;</a>
+    </div>
+
+    <div class="card bg-base-100 border border-base-content/10 p-5 hover:border-accent/50 transition-all shadow-sm flex flex-col justify-between">
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <span class="font-mono font-bold text-accent text-sm">Storage &amp; CAS</span>
+          <span class="badge badge-xs badge-ghost">BLAKE3</span>
+        </div>
+        <p class="text-xs text-base-content/70 mb-4">Simulate HRW placement, bit-rot scrub &amp; peer repair, and Argon2id + XChaCha20-Poly1305 vaults.</p>
+      </div>
+      <a href="/labs/nexus-io/storage" class="btn btn-xs btn-outline btn-accent self-start">Open Lab &rarr;</a>
+    </div>
+
+    <div class="card bg-base-100 border border-base-content/10 p-5 hover:border-info/50 transition-all shadow-sm flex flex-col justify-between">
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <span class="font-mono font-bold text-info text-sm">Mesh &amp; Quorum</span>
+          <span class="badge badge-xs badge-ghost">OpenRaft + WG</span>
+        </div>
+        <p class="text-xs text-base-content/70 mb-4">Test fail-closed voter-only WAL quorum with non-voting mobile learners and PQ-WireGuard peer links.</p>
+      </div>
+      <a href="/labs/nexus-io/mesh" class="btn btn-xs btn-outline btn-info self-start">Open Lab &rarr;</a>
+    </div>
+
+    <div class="card bg-base-100 border border-base-content/10 p-5 hover:border-primary/50 transition-all shadow-sm flex flex-col justify-between">
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <span class="font-mono font-bold text-primary text-sm">CPU/GPU &amp; SHM Arena</span>
+          <span class="badge badge-xs badge-ghost">ZCZS Compute</span>
+        </div>
+        <p class="text-xs text-base-content/70 mb-4">Plan concurrent wgpu shader map shards and inspect cross-process SPSC ABI v2 shared-memory rings.</p>
+      </div>
+      <a href="/labs/nexus-io/compute-gpu" class="btn btn-xs btn-outline btn-primary self-start">Open Lab &rarr;</a>
+    </div>
+
+    <div class="card bg-base-100 border border-base-content/10 p-5 hover:border-warning/50 transition-all shadow-sm flex flex-col justify-between">
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <span class="font-mono font-bold text-warning text-sm">Hardware Fabric</span>
+          <span class="badge badge-xs badge-ghost">NXDF / NXHB</span>
+        </div>
+        <p class="text-xs text-base-content/70 mb-4">Evaluate Exclusive/Shared/ExclusiveRadio leases and C_effective = C_req ∩ C_op ∩ C_IAM ∩ C_OS.</p>
+      </div>
+      <a href="/labs/nexus-io/hardware-fabric" class="btn btn-xs btn-outline btn-warning self-start">Open Lab &rarr;</a>
+    </div>
+
+    <div class="card bg-base-100 border border-base-content/10 p-5 hover:border-success/50 transition-all shadow-sm flex flex-col justify-between">
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <span class="font-mono font-bold text-success text-sm">Digital Economy</span>
+          <span class="badge badge-xs badge-ghost">VPR / RLP / GCI</span>
+        </div>
+        <p class="text-xs text-base-content/70 mb-4">Model CPU/GPU shard metering, Proof-of-Service receipts, and settlement accounting.</p>
+      </div>
+      <a href="/labs/nexus-io/economy" class="btn btn-xs btn-outline btn-success self-start">Open Lab &rarr;</a>
+    </div>
+
+    <div class="card bg-base-100 border border-base-content/10 p-5 hover:border-secondary/50 transition-all shadow-sm flex flex-col justify-between">
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <span class="font-mono font-bold text-secondary text-sm">MCP &amp; LSP Tooling</span>
+          <span class="badge badge-xs badge-ghost">AI &amp; IDE</span>
+        </div>
+        <p class="text-xs text-base-content/70 mb-4">Test Nexus-MCP 2025-03-26 read-only vs. mutation guardrails and Nexus-LSP diagnostics.</p>
+      </div>
+      <a href="/labs/nexus-io/mcp-lsp" class="btn btn-xs btn-outline btn-secondary self-start">Open Lab &rarr;</a>
+    </div>
+  </div>
+</div>

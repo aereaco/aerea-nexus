@@ -1,0 +1,80 @@
+<head>
+  <title>Nexus-IO</title>
+  <meta name="id" content="platform-nexus-io">
+  <meta name="route" content="/platform/nexus-io">
+  <meta name="icon" content="material-symbols-light:hub-outline">
+  <meta name="order" content="1">
+  <meta name="category" content="Platform">
+  <meta name="keywords" content="nexus-io, distributed runtime, openraft, wireguard, nexus-db, storage, hardware, iam, economy, mcp, lsp">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-10 pb-12">
+  <!-- Hero -->
+  <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 md:p-10 border border-base-content/10 shadow-xl">
+    <div class="absolute -top-24 -right-24 w-80 h-80 bg-primary/15 rounded-full blur-3xl pointer-events-none"></div>
+    <div class="relative z-10 max-w-3xl space-y-4">
+      <div class="badge badge-primary badge-sm font-mono uppercase">Distributed Infrastructure &amp; Device Runtime</div>
+      <h1 class="text-3xl sm:text-5xl font-black tracking-tight">Nexus-IO</h1>
+      <p class="text-base text-base-content/80 leading-relaxed">
+        One authoritative Rust runtime unifying consensus, peer-to-peer WireGuard networking, multi-model database,
+        content-addressed storage, CPU/GPU compute, unified workload execution, distributed hardware access, sovereign
+        IAM, economic metering, and native MCP/LSP developer tooling across cloud servers, desktops, mobile, and
+        embedded devices.
+      </p>
+      <div class="flex flex-wrap gap-3 pt-1">
+        <a href="/platform/nexus-io/install" data-tab-title="Install & Quickstart" class="btn btn-primary btn-sm gap-1.5">
+          <iconify-icon icon="material-symbols-light:download" class="text-lg"></iconify-icon>
+          Install &amp; Quickstart
+        </a>
+        <a href="/labs/nexus-io" data-tab-title="Nexus-IO Labs" class="btn btn-outline btn-secondary btn-sm gap-1.5">
+          <iconify-icon icon="material-symbols-light:science-outline" class="text-lg"></iconify-icon>
+          Interactive Nexus-IO Labs
+        </a>
+        <a href="/maturity-matrix" data-tab-title="Maturity Matrix" class="btn btn-ghost btn-sm gap-1.5">
+          <iconify-icon icon="material-symbols-light:verified-outline" class="text-lg"></iconify-icon>
+          Maturity Matrix
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- 9 Core Capabilities Grid -->
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+    <a href="/platform/nexus-io/overview" data-tab-title="IO & Cell Manager Overview" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-primary/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-primary">1. IO &amp; Cell Manager Overview &rarr;</div>
+      <p class="text-xs text-base-content/75">OpenRaft CFT control plane, elastic/pinned CellManager, fail-closed CAS persistence &amp; unified ExecutionManager.</p>
+    </a>
+    <a href="/platform/nexus-io/db" data-tab-title="DB Engine" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-secondary/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-secondary">2. DB Engine (Nexus-DB) &rarr;</div>
+      <p class="text-xs text-base-content/75">Multi-model ACID engine (KV, Doc, SQL, Graph, Vector, Live SSE), PG v3 &amp; MySQL v10, voter-only WAL quorum.</p>
+    </a>
+    <a href="/platform/nexus-io/storage" data-tab-title="Storage" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-accent/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-accent">3. Storage Fabric &rarr;</div>
+      <p class="text-xs text-base-content/75">BLAKE3 CAS (`CasStore`), `BlobBridge`, HRW placement, S3 proxy, bit-rot scrub &amp; zero-knowledge E2EE vault.</p>
+    </a>
+    <a href="/platform/nexus-io/mesh" data-tab-title="Mesh Scaling" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-info/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-info">4. Mesh Scaling &rarr;</div>
+      <p class="text-xs text-base-content/75">P2P WireGuard (`nexus0`, Android/iOS VPN), PQ PSK, voter/learner scaling, CRDT resource fabric &amp; auto-healing.</p>
+    </a>
+    <a href="/platform/nexus-io/hardware" data-tab-title="Hardware" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-warning/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-warning">5. Hardware Fabric &rarr;</div>
+      <p class="text-xs text-base-content/75">Consent-gated peripheral leases, `NXDF` v1 binary streaming over SPSC v2 rings, `NXHB` v1 ABI &amp; native UI delegation.</p>
+    </a>
+    <a href="/platform/nexus-io/iam" data-tab-title="IAM & Security" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-success/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-success">6. IAM &amp; Security &rarr;</div>
+      <p class="text-xs text-base-content/75">OAuth 2.1/OIDC, WebAuthn Passkeys, SCIM 2.0, SAML 2.0 Exc-C14N, Argon2id + XChaCha20 &amp; ML-KEM/ML-DSA.</p>
+    </a>
+    <a href="/platform/nexus-io/economy" data-tab-title="Digital Economy" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-primary/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-primary">7. Digital Economy &rarr;</div>
+      <p class="text-xs text-base-content/75">VPR / RLP / GCI resource metering, Proof-of-Service accounting &amp; settlement foundation.</p>
+    </a>
+    <a href="/platform/nexus-io/tooling" data-tab-title="MCP & LSP" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-secondary/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-secondary">8. MCP &amp; LSP &rarr;</div>
+      <p class="text-xs text-base-content/75">Native Rust Nexus-MCP (19 tools) &amp; Nexus-LSP 3.17 for Antigravity, VS Code, Neovim, Zed, and JetBrains.</p>
+    </a>
+    <a href="/platform/nexus-io/install" data-tab-title="Install & Quickstart" class="p-5 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-accent/40 transition-all space-y-2">
+      <div class="font-bold text-sm text-accent">9. Install &amp; Quickstart &rarr;</div>
+      <p class="text-xs text-base-content/75">SHA-256 verified installers, modular Cargo profiles (`core` vs `full`), `nexus start` &amp; shell completions.</p>
+    </a>
+  </div>
+</div>

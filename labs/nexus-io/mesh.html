@@ -1,0 +1,29 @@
+<head>
+  <title>Mesh & OpenRaft Quorum</title>
+  <meta name="id" content="lab-io-mesh">
+  <meta name="route" content="/labs/nexus-io/mesh">
+  <meta name="icon" content="material-symbols-light:lan-outline">
+  <meta name="order" content="4">
+  <meta name="category" content="Labs">
+  <meta name="parent" content="/labs/nexus-io">
+</head>
+
+<div class="w-full h-full flex-1 flex flex-col min-h-0" data-signal="{
+    doc: {
+      Title: 'WireGuard Mesh & Fail-Closed Voter Quorum',
+      Category: 'Nexus-IO',
+      Icon: 'material-symbols-light:lan-outline',
+      Description: 'Simulate OpenRaft CFT voter quorum with non-voting mobile learners (proving learners never count toward quorum) alongside P2P WireGuard + PQ PSK links.',
+      Syntax: 'compute_wal_quorum_plan(local_raft_id, &voter_ids) -> Result<WalQuorumPlan>',
+      Params: [
+        { name: 'voter_ids', type: 'BTreeSet<u64>', default: '{1, 2, 3}', description: 'Committed OpenRaft voters only; empty set or non-voter local node fails closed.' },
+        { name: 'learners', type: 'Non-Voting Peers', default: 'e.g. Android', description: 'Receive WAL frames best-effort without ever counting toward or blocking write quorum.' }
+      ],
+      SourceModule: '/io/src/daemon/nexus_db_plane.rs',
+      SnippetModule: '/_pages/labs/nexus-io/mesh.html',
+      Extensibility: '&lt;p class=&quot;opacity-80&quot;&gt;Enforced in &lt;code&gt;io/src/daemon/nexus_db_plane.rs&lt;/code&gt; and backed by live WireGuard &lt;code&gt;nexus0&lt;/code&gt; / Android &lt;code&gt;VpnService&lt;/code&gt; / iOS &lt;code&gt;NEPacketTunnelProvider&lt;/code&gt;.&lt;/p&gt;',
+      Snippet: '&lt;div data-signal=&quot;{ v1: true, v2: true, v3: false, learner: true }&quot; class=&quot;space-y-4&quot;&gt;\n  &lt;div class=&quot;flex flex-wrap gap-3 text-xs&quot;&gt;\n    &lt;label class=&quot;label cursor-pointer gap-1.5&quot;&gt;&lt;input type=&quot;checkbox&quot; class=&quot;checkbox checkbox-xs checkbox-primary&quot; data-bind=&quot;v1&quot; /&gt; OCI Voter (1)&lt;/label&gt;\n    &lt;label class=&quot;label cursor-pointer gap-1.5&quot;&gt;&lt;input type=&quot;checkbox&quot; class=&quot;checkbox checkbox-xs checkbox-primary&quot; data-bind=&quot;v2&quot; /&gt; Surface Voter (2)&lt;/label&gt;\n    &lt;label class=&quot;label cursor-pointer gap-1.5&quot;&gt;&lt;input type=&quot;checkbox&quot; class=&quot;checkbox checkbox-xs checkbox-primary&quot; data-bind=&quot;v3&quot; /&gt; Dev Voter (3)&lt;/label&gt;\n    &lt;label class=&quot;label cursor-pointer gap-1.5&quot;&gt;&lt;input type=&quot;checkbox&quot; class=&quot;checkbox checkbox-xs checkbox-accent&quot; data-bind=&quot;learner&quot; /&gt; Mobile Learner (4)&lt;/label&gt;\n  &lt;/div&gt;\n  &lt;div class=&quot;p-3 rounded-xl bg-base-200 font-mono text-xs&quot; data-bind=&quot;\'Voter Acks: \' + ((v1?1:0)+(v2?1:0)+(v3?1:0)) + \' / 3 (Required: 2) • Learner Excluded -&gt; \' + (((v1?1:0)+(v2?1:0)+(v3?1:0)) &gt;= 2 ? \'QUORUM COMMIT OK\' : \'FAIL-CLOSED 503 (No Voter Majority)\')&quot;&gt;&lt;/div&gt;\n&lt;/div&gt;'
+    }
+  }">
+  <div data-component="'_components/lab-viewer.html'" class="w-full h-full flex-1 flex flex-col min-h-0"></div>
+</div>

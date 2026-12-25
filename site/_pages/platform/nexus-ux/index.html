@@ -1,0 +1,71 @@
+<head>
+  <title>Nexus-UX</title>
+  <meta name="id" content="platform-nexus-ux">
+  <meta name="route" content="/platform/nexus-ux">
+  <meta name="icon" content="material-symbols-light:code-blocks-outline">
+  <meta name="order" content="2">
+  <meta name="category" content="Platform">
+  <meta name="keywords" content="nexus-ux, html-first, reactive, zczs, tailwind, engine, modules, directives, labs">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-10 pb-12" data-signal="{ count: 3, label: 'ZCZS Fine-Grained Signal' }">
+  <!-- Hero -->
+  <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 md:p-10 border border-base-content/10 shadow-xl">
+    <div class="absolute -top-24 -right-24 w-80 h-80 bg-accent/15 rounded-full blur-3xl pointer-events-none"></div>
+    <div class="relative z-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-8">
+      <div class="max-w-2xl space-y-4">
+        <div class="badge badge-accent badge-sm font-mono uppercase">Reactive HTML-First Application Framework Runtime</div>
+        <h1 class="text-3xl sm:text-5xl font-black tracking-tight">Nexus-UX</h1>
+        <p class="text-base text-base-content/80 leading-relaxed">
+          The client-side runtime of Aerea-Nexus. Coordinates declarative HTML directives with modern Web APIs under
+          the <strong>Zero-Copy Zero-Serialization (ZCZS)</strong> mandate — running in browsers and desktop/mobile
+          WebViews with zero build step.
+        </p>
+        <div class="flex flex-wrap gap-3 pt-1">
+          <a href="/platform/nexus-ux/install" data-tab-title="Install & Quickstart" class="btn btn-accent btn-sm gap-1.5">
+            <iconify-icon icon="material-symbols-light:rocket-launch" class="text-lg"></iconify-icon>
+            Install &amp; Quickstart
+          </a>
+          <a href="/platform/nexus-ux/modules" data-tab-title="Modules" class="btn btn-outline btn-primary btn-sm gap-1.5">
+            <iconify-icon icon="material-symbols-light:extension-outline" class="text-lg"></iconify-icon>
+            Explore Modules &amp; Labs
+          </a>
+        </div>
+      </div>
+
+      <!-- Live Signal Micro-Demo -->
+      <div class="w-full lg:w-80 rounded-2xl bg-base-100/85 border border-base-content/15 p-5 shadow-lg space-y-3">
+        <div class="text-xs font-bold uppercase tracking-wider text-accent">Live Reactive State</div>
+        <input type="text" data-bind-value="label" class="input input-sm input-bordered w-full font-mono text-xs" />
+        <div class="flex items-center justify-between p-2.5 rounded-xl bg-base-200/70 text-xs">
+          <span class="truncate font-medium" data-bind="label"></span>
+          <span class="badge badge-accent font-mono" data-bind="count"></span>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" class="btn btn-xs btn-outline btn-accent" data-on-click="count++">+1</button>
+          <button type="button" class="btn btn-xs btn-outline" data-on-click="count = 0">Reset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4 Sub-Sections -->
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
+    <a href="/platform/nexus-ux/overview" data-tab-title="Framework Overview" class="p-6 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-primary/40 transition-all space-y-2">
+      <div class="font-bold text-base text-primary">1. Framework Overview &rarr;</div>
+      <p class="text-xs text-base-content/75">DOM-as-State design, ZCZS mandate, single MutationObserver contract, native WebView integration, and CSP trust boundary.</p>
+    </a>
+    <a href="/platform/nexus-ux/engine" data-tab-title="Engine" class="p-6 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-secondary/40 transition-all space-y-2">
+      <div class="font-bold text-base text-secondary">2. Engine Core (`ux/src/engine/`) &rarr;</div>
+      <p class="text-xs text-base-content/75">Reactivity (`SignalHeap`, `reactive`, `readonly`), Reflect proxies, NEG evaluator, 4-phase scheduler, DOM morph reconciler, and benchmarks.</p>
+    </a>
+    <a href="/platform/nexus-ux/modules" data-tab-title="Modules" class="p-6 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-accent/40 transition-all space-y-2">
+      <div class="font-bold text-base text-accent">3. Modules (`ux/src/modules/`) &rarr;</div>
+      <p class="text-xs text-base-content/75">30 Attribute Directives, 15 Event Modifiers, 6 Scopes, and 15 Injected Sprites — every section linked directly to its interactive Lab.</p>
+    </a>
+    <a href="/platform/nexus-ux/install" data-tab-title="Install & Quickstart" class="p-6 rounded-2xl bg-base-200/45 hover:bg-base-200/85 border border-base-content/10 hover:border-info/40 transition-all space-y-2">
+      <div class="font-bold text-base text-info">4. Install &amp; Quickstart &rarr;</div>
+      <p class="text-xs text-base-content/75">Zero-build HTML script drop-in, Deno unit tests &amp; benchmarks, and custom tree-shaken bundle generation.</p>
+    </a>
+  </div>
+</div>

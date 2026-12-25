@@ -1,0 +1,68 @@
+<head>
+  <title>IO & Cell Manager Overview</title>
+  <meta name="id" content="platform-nexus-io-overview">
+  <meta name="route" content="/platform/nexus-io/overview">
+  <meta name="icon" content="material-symbols-light:deployed-code-outline">
+  <meta name="order" content="1">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-io">
+  <meta name="keywords" content="nexus-io, cell manager, execution manager, wasm, container, vm, openraft, gpu, isolation">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="badge badge-primary badge-sm font-mono uppercase">Nexus-IO • Core Kernel &amp; Execution</span>
+      <a href="/labs/nexus-io/cell-manager" data-tab-title="Lab: Cell Manager" class="btn btn-xs btn-outline btn-primary gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> Open Cell Manager Lab &rarr;
+      </a>
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">IO &amp; Cell Manager Overview</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      <code>NexusNodeDaemon</code> coordinates a strict control-plane vs. data-plane split while <code>CellManager</code>
+      and <code>ExecutionManager</code> manage pinned and elastic workloads across Wasmtime, Containers, VMs, and
+      vendor-neutral <code>wgpu</code> GPU compute shards.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <div class="text-xs font-mono font-bold uppercase text-primary">Cell Lifecycle State Machine</div>
+      <h2 class="text-lg font-bold">Pinned &amp; Elastic Cells</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Formal lifecycle states (<code>Declared → Provisioning → Running → Hibernating → Hibernated → Restoring</code>)
+        with fail-closed durable CAS persistence <strong>before</strong> publishing into <code>CellManager::active</code>
+        and strict error propagation on restart recovery.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <div class="text-xs font-mono font-bold uppercase text-secondary">Unified ExecutionManager</div>
+      <h2 class="text-lg font-bold">Wasm | Container | VM</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        <code>CellWorkload::BackendRuntime</code> dispatches backend-neutral <code>CellExecutionSpec</code> and
+        <code>ExecutionAuthorization</code> through <code>ExecutionManager</code> with honest per-dimension
+        <code>EnforcementProfile</code> guarantees (Windows Job Objects &amp; Linux cgroups v2).
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <div class="text-xs font-mono font-bold uppercase text-accent">First-Class CPU &amp; GPU</div>
+      <h2 class="text-lg font-bold">wgpu Multi-Node Sharding</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Concurrent multi-node GPU map sharding over raw binary paths (<code>/mesh/v1/compute/run-shard</code>),
+        bounded shard/payload/timeout limits, and real VRAM discovery across Vulkan, DX12, Metal, and Linux DRM sysfs.
+      </p>
+    </div>
+  </div>
+
+  <div class="flex flex-wrap gap-3">
+    <a href="/labs/nexus-io/cell-manager" data-tab-title="Lab: Cell Manager" class="btn btn-sm btn-primary gap-1.5">
+      <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> Interactive Cell Manager Lab
+    </a>
+    <a href="/labs/nexus-io/compute-gpu" data-tab-title="Lab: CPU/GPU & Arena" class="btn btn-sm btn-outline btn-secondary gap-1.5">
+      <iconify-icon icon="material-symbols-light:memory"></iconify-icon> CPU / GPU &amp; SHM Arena Lab
+    </a>
+    <a href="/io/adr-002-cell-and-execution-contract" data-tab-title="ADR-002" class="btn btn-sm btn-ghost gap-1.5">
+      Read ADR-002 Spec &rarr;
+    </a>
+  </div>
+</div>

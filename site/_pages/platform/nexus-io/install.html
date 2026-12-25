@@ -1,0 +1,59 @@
+<head>
+  <title>Install & Quickstart</title>
+  <meta name="id" content="platform-nexus-io-install">
+  <meta name="route" content="/platform/nexus-io/install">
+  <meta name="icon" content="material-symbols-light:download">
+  <meta name="order" content="9">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-io">
+  <meta name="keywords" content="install, quickstart, nexus-io, cli, cargo, core, full, powershell, bash, completions">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12" data-signal="{ osTab: 'unix' }">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <span class="badge badge-success badge-sm font-mono uppercase">Nexus-IO • Checksum-Verified Installers</span>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Install &amp; Quickstart (Nexus-IO)</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      Install the native <code>nexus</code> binary with fail-closed <code>SHA256SUMS.txt</code> verification or build
+      any modular Rust profile from source.
+    </p>
+  </div>
+
+  <div class="rounded-2xl bg-base-200/40 border border-base-content/10 p-6 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 class="text-base font-extrabold">Choose Target</h2>
+      <div class="join bg-base-300 p-1 rounded-xl">
+        <button type="button" class="join-item btn btn-xs font-bold"
+          data-class="{ 'btn-primary': osTab === 'unix', 'btn-ghost': osTab !== 'unix' }"
+          data-on-click="osTab = 'unix'">Linux / macOS</button>
+        <button type="button" class="join-item btn btn-xs font-bold"
+          data-class="{ 'btn-secondary': osTab === 'windows', 'btn-ghost': osTab !== 'windows' }"
+          data-on-click="osTab = 'windows'">Windows</button>
+        <button type="button" class="join-item btn btn-xs font-bold"
+          data-class="{ 'btn-accent': osTab === 'source', 'btn-ghost': osTab !== 'source' }"
+          data-on-click="osTab = 'source'">Cargo Profiles</button>
+      </div>
+    </div>
+
+    <div data-show="osTab === 'unix'" class="rounded-xl bg-base-300/80 p-5 font-mono text-xs space-y-2">
+      <div class="text-base-content/50"># Linux / macOS checksum-verified installer</div>
+      <div class="text-primary">curl -fsSL https://raw.githubusercontent.com/aereaco/aerea-nexus/main/io/scripts/install.sh | sh</div>
+      <div class="text-secondary">nexus start --node-id node-1 --bind 0.0.0.0:8080</div>
+      <div class="text-accent">nexus completions bash &gt; ~/.local/share/bash-completion/completions/nexus</div>
+    </div>
+
+    <div data-show="osTab === 'windows'" class="rounded-xl bg-base-300/80 p-5 font-mono text-xs space-y-2">
+      <div class="text-base-content/50"># Windows PowerShell checksum-verified installer</div>
+      <div class="text-secondary">irm https://raw.githubusercontent.com/aereaco/aerea-nexus/main/io/scripts/install.ps1 | iex</div>
+      <div class="text-primary">nexus start --node-id win-1 --bind 0.0.0.0:8080</div>
+      <div class="text-accent">nexus completions powershell | Out-String | Invoke-Expression</div>
+    </div>
+
+    <div data-show="osTab === 'source'" class="rounded-xl bg-base-300/80 p-5 font-mono text-xs space-y-2">
+      <div class="text-base-content/50"># Lean core fabric node (strictly isolated from heavy optional crates)</div>
+      <div class="text-primary">cd io &amp;&amp; cargo build --release --no-default-features --features core</div>
+      <div class="text-base-content/50 pt-2"># Full node with Wasmtime, GPU compute, Nexus-MCP &amp; Nexus-LSP</div>
+      <div class="text-secondary">cd io &amp;&amp; cargo build --release --no-default-features --features "full,ops-mcp,ops-lsp"</div>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,47 @@
+<head>
+  <title>Framework Overview</title>
+  <meta name="id" content="platform-nexus-ux-overview">
+  <meta name="route" content="/platform/nexus-ux/overview">
+  <meta name="icon" content="material-symbols-light:auto-awesome-mosaic-outline">
+  <meta name="order" content="1">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-ux">
+  <meta name="keywords" content="nexus-ux, framework overview, zczs, html-first, webview, csp, mutationobserver">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <span class="badge badge-primary badge-sm font-mono uppercase">Nexus-UX • Architecture Contract</span>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Nexus-UX Framework Overview</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      Nexus-UX eliminates Virtual DOM reconciliation and bundler boilerplate by treating HTML markup as the declarative
+      reactive graph while engine primitives wrap native browser APIs inside a deterministic ownership model.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-primary">Engine vs. Module Split</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        <strong>Engine files (<code>ux/src/engine/*</code>)</strong> own web-native APIs and reactive lifecycles.
+        <strong>Modules (<code>ux/src/modules/*</code>)</strong> are thin directive wrappers that register with the
+        engine and never instantiate observers directly.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-secondary">Single MutationObserver</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Exactly one universal <code>MutationObserver</code> watches DOM insertions and removals, executing
+        <code>elementBoundEffect</code> deterministic teardown when nodes leave the tree.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-accent">CSP Trust Boundary</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Dynamic NEG expression compilation (<code>evaluator.ts</code>) treats <code>data-*</code> expressions as
+        trusted code (bind untrusted text via <code>data-bind</code>) and requires browser CSP <code>unsafe-eval</code>
+        until AOT compilation is enabled.
+      </p>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,29 @@
+<head>
+  <title>Hardware Fabric (NXDF/NXHB)</title>
+  <meta name="id" content="lab-io-hardware-fabric">
+  <meta name="route" content="/labs/nexus-io/hardware-fabric">
+  <meta name="icon" content="material-symbols-light:developer-board-outline">
+  <meta name="order" content="6">
+  <meta name="category" content="Labs">
+  <meta name="parent" content="/labs/nexus-io">
+</head>
+
+<div class="w-full h-full flex-1 flex flex-col min-h-0" data-signal="{
+    doc: {
+      Title: 'Distributed Hardware Fabric & Peripheral Leases',
+      Category: 'Nexus-IO',
+      Icon: 'material-symbols-light:developer-board-outline',
+      Description: 'Evaluate consent-gated peripheral lease modes (&lt;code&gt;Exclusive&lt;/code&gt;, &lt;code&gt;Shared&lt;/code&gt;, &lt;code&gt;ExclusiveRadio&lt;/code&gt;) and strict capability intersection &lt;code&gt;C_effective = C_req ∩ C_op ∩ C_IAM ∩ C_OS&lt;/code&gt;.',
+      Syntax: 'C_effective = C_req ∩ C_op ∩ C_IAM ∩ C_OS\nNXDF v1 binary stream over NexusSharedArena SPSC v2',
+      Params: [
+        { name: 'LeaseMode', type: 'Exclusive | Shared | ExclusiveRadio', default: 'Exclusive', description: 'Physical peripherals are leased separately from CPU/GPU compute slots.' },
+        { name: 'Local Authority', type: 'Host + OS Consent', default: 'Supersedes Mesh', description: 'Physical disconnect, OS revocation, or user denial immediately revokes remote leases.' }
+      ],
+      SourceModule: '/io/src/hardware/fabric.rs',
+      SnippetModule: '/_pages/labs/nexus-io/hardware-fabric.html',
+      Extensibility: '&lt;p class=&quot;opacity-80&quot;&gt;Implemented in &lt;code&gt;io/src/hardware/fabric.rs&lt;/code&gt;, &lt;code&gt;io/src/hardware/platform.rs&lt;/code&gt;, and &lt;code&gt;io/src/ffi.rs&lt;/code&gt; (&lt;code&gt;NXHB&lt;/code&gt; v1).&lt;/p&gt;',
+      Snippet: '&lt;div data-signal=&quot;{ lease: \'Exclusive\', iamOk: true, osConsent: true, pluggedIn: true }&quot; class=&quot;space-y-4&quot;&gt;\n  &lt;div class=&quot;flex flex-wrap gap-3 text-xs items-center&quot;&gt;\n    &lt;select class=&quot;select select-xs select-bordered font-mono&quot; data-bind=&quot;lease&quot;&gt;\n      &lt;option value=&quot;Exclusive&quot;&gt;Exclusive (Camera/Serial)&lt;/option&gt;\n      &lt;option value=&quot;Shared&quot;&gt;Shared (Sensor Read)&lt;/option&gt;\n      &lt;option value=&quot;ExclusiveRadio&quot;&gt;ExclusiveRadio (BLE/RF)&lt;/option&gt;\n    &lt;/select&gt;\n    &lt;label class=&quot;label cursor-pointer gap-1&quot;&gt;&lt;input type=&quot;checkbox&quot; class=&quot;checkbox checkbox-xs&quot; data-bind=&quot;iamOk&quot; /&gt; C_IAM&lt;/label&gt;\n    &lt;label class=&quot;label cursor-pointer gap-1&quot;&gt;&lt;input type=&quot;checkbox&quot; class=&quot;checkbox checkbox-xs&quot; data-bind=&quot;osConsent&quot; /&gt; C_OS Consent&lt;/label&gt;\n    &lt;label class=&quot;label cursor-pointer gap-1&quot;&gt;&lt;input type=&quot;checkbox&quot; class=&quot;checkbox checkbox-xs&quot; data-bind=&quot;pluggedIn&quot; /&gt; Physical Present&lt;/label&gt;\n  &lt;/div&gt;\n  &lt;div class=&quot;p-3 rounded-xl bg-base-200 font-mono text-xs&quot; data-bind=&quot;(iamOk &amp;&amp; osConsent &amp;&amp; pluggedIn) ? (\'GRANTED (\' + lease + \'): Streaming raw NXDF v1 frames over SPSC v2 ring\') : \'REVOKED / DENIED (Fail-Closed): Local host/OS/IAM authority supersedes mesh lease\'&quot;&gt;&lt;/div&gt;\n&lt;/div&gt;'
+    }
+  }">
+  <div data-component="'_components/lab-viewer.html'" class="w-full h-full flex-1 flex flex-col min-h-0"></div>
+</div>

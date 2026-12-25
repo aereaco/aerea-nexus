@@ -1,0 +1,52 @@
+<head>
+  <title>Mesh Scaling</title>
+  <meta name="id" content="platform-nexus-io-mesh">
+  <meta name="route" content="/platform/nexus-io/mesh">
+  <meta name="icon" content="material-symbols-light:lan-outline">
+  <meta name="order" content="4">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-io">
+  <meta name="keywords" content="mesh, wireguard, openraft, scaling, stun, roaming, relay, crdt, placement, healing, pq-psk">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="badge badge-info badge-sm font-mono uppercase">Nexus-IO • Peer-to-Peer Overlay &amp; Elastic Clustering</span>
+      <a href="/labs/nexus-io/mesh" data-tab-title="Lab: Mesh & Quorum" class="btn btn-xs btn-outline btn-info gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> Open Mesh &amp; Quorum Lab &rarr;
+      </a>
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Mesh Scaling &amp; Autonomous Healing</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      True peer-to-peer encrypted WireGuard networking where cloud anchors assist discovery without becoming a traffic
+      bottleneck. Scales seamlessly from 1 node to multi-region voter clusters with non-voting mobile learners.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-primary">WireGuard + PQ PSK</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Live <code>nexus0</code> interfaces on Linux/Windows, Android <code>VpnService</code>, and iOS
+        <code>NEPacketTunnelProvider</code> with organization IPv6 ULA prefixes, STUN/roaming/encrypted relay, and
+        persisted X-Wing/ML-KEM PSKs.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-secondary">Voters vs. Learners</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Always-on cloud &amp; desktop nodes form OpenRaft CFT voting quorums, while phones and intermittent edge devices
+        join as non-voting learners — participating in the mesh without stalling cluster commits.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <h2 class="font-bold text-base text-accent">4D Placement &amp; Auto-Healing</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Signed CRDT capability advertisements drive 4D CPU/RAM/GPU/locality placement. When a peer drops unhealthy,
+        autonomous healing replicates artifacts, commits rescheduling via OpenRaft, and migrates workloads with fencing
+        epochs.
+      </p>
+    </div>
+  </div>
+</div>

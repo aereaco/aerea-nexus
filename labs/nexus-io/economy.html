@@ -1,0 +1,29 @@
+<head>
+  <title>Digital Economy Metering</title>
+  <meta name="id" content="lab-io-economy">
+  <meta name="route" content="/labs/nexus-io/economy">
+  <meta name="icon" content="material-symbols-light:account-balance-wallet-outline">
+  <meta name="order" content="7">
+  <meta name="category" content="Labs">
+  <meta name="parent" content="/labs/nexus-io">
+</head>
+
+<div class="w-full h-full flex-1 flex flex-col min-h-0" data-signal="{
+    doc: {
+      Title: 'Digital Economy: VPR / RLP / GCI Metering',
+      Category: 'Nexus-IO',
+      Icon: 'material-symbols-light:account-balance-wallet-outline',
+      Description: 'Explore Nexus-IO resource metering primitives (VPR, RLP, GCI) and Proof-of-Service execution receipts for CPU, GPU, and storage workloads.',
+      Syntax: 'EconomicKernel::record_pos_receipt(workload_id, cpu_ms, gpu_shards, bytes_stored)',
+      Params: [
+        { name: 'VPR / RLP / GCI', type: 'Metering Units', default: 'Deterministic', description: 'Tracks compute value, resource load, and global capacity contribution across mesh peers.' },
+        { name: 'PoS Receipt', type: 'Signed Envelope', default: 'Ed25519 / ML-DSA', description: 'Cryptographic receipt verifying completed remote shard execution.' }
+      ],
+      SourceModule: '/io/src/daemon/compute_econ.rs',
+      SnippetModule: '/_pages/labs/nexus-io/economy.html',
+      Extensibility: '&lt;p class=&quot;opacity-80&quot;&gt;Experimental foundation verified in &lt;code&gt;io/tests/beta_product_e2e.rs&lt;/code&gt; with zero hot-path overhead on the OpenRaft CFT control plane.&lt;/p&gt;',
+      Snippet: '&lt;div data-signal=&quot;{ gpuShards: 4, cpuSec: 12, storageGb: 5 }&quot; class=&quot;space-y-4&quot;&gt;\n  &lt;div class=&quot;flex flex-wrap gap-3 text-xs&quot;&gt;\n    &lt;label&gt;GPU Shards: &lt;input type=&quot;number&quot; min=&quot;0&quot; data-bind-value=&quot;gpuShards&quot; class=&quot;input input-xs input-bordered w-20 font-mono&quot; /&gt;&lt;/label&gt;\n    &lt;label&gt;CPU Sec: &lt;input type=&quot;number&quot; min=&quot;0&quot; data-bind-value=&quot;cpuSec&quot; class=&quot;input input-xs input-bordered w-20 font-mono&quot; /&gt;&lt;/label&gt;\n    &lt;label&gt;CAS GiB: &lt;input type=&quot;number&quot; min=&quot;0&quot; data-bind-value=&quot;storageGb&quot; class=&quot;input input-xs input-bordered w-20 font-mono&quot; /&gt;&lt;/label&gt;\n  &lt;/div&gt;\n  &lt;div class=&quot;p-3 rounded-xl bg-base-200 font-mono text-xs&quot; data-bind=&quot;\'Metered Units -&gt; GPU: \' + (Number(gpuShards)*10) + \' • CPU: \' + (Number(cpuSec)*1) + \' • Storage: \' + (Number(storageGb)*2) + \' | Total Credits: \' + (Number(gpuShards)*10 + Number(cpuSec) + Number(storageGb)*2)&quot;&gt;&lt;/div&gt;\n&lt;/div&gt;'
+    }
+  }">
+  <div data-component="'_components/lab-viewer.html'" class="w-full h-full flex-1 flex flex-col min-h-0"></div>
+</div>

@@ -1,0 +1,83 @@
+<head>
+  <title>DB Engine</title>
+  <meta name="id" content="platform-nexus-io-db">
+  <meta name="route" content="/platform/nexus-io/db">
+  <meta name="icon" content="material-symbols-light:database-outline">
+  <meta name="order" content="2">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-io">
+  <meta name="keywords" content="nexus-db, database, surrealql, postgres, mysql, graph, vector, hnsw, wal, replication, sharding">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12" data-signal="{ queryTab: 'surql' }">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="badge badge-secondary badge-sm font-mono uppercase">Nexus-IO • Unified Multi-Model Database</span>
+      <a href="/labs/nexus-io/nexus-db" data-tab-title="Lab: Nexus-DB" class="btn btn-xs btn-outline btn-secondary gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> Open Nexus-DB Lab &rarr;
+      </a>
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">DB Engine (Nexus-DB)</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      One persistent embedded ACID engine (<code>io/crates/nexus-db</code>) per node. Atomically commits
+      <code>nexus_wal</code> alongside <code>nexus_kv</code> in one <code>redb</code> transaction — powering KV,
+      Documents, Relational tables, Graph traversals, Full-Text, HNSW Vector search, Live SSE, PG v3, and MySQL v10.
+    </p>
+  </div>
+
+  <!-- Interactive Query Switcher -->
+  <div class="rounded-2xl bg-base-200/40 border border-base-content/10 p-6 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 class="text-lg font-extrabold">Multi-Model Queries &amp; Wire Protocols</h2>
+      <div class="flex flex-wrap gap-1.5">
+        <button type="button" class="btn btn-xs font-bold"
+          data-class="{ 'btn-secondary': queryTab === 'surql', 'btn-ghost': queryTab !== 'surql' }"
+          data-on-click="queryTab = 'surql'">SurrealQL + Graph</button>
+        <button type="button" class="btn btn-xs font-bold"
+          data-class="{ 'btn-primary': queryTab === 'vector', 'btn-ghost': queryTab !== 'vector' }"
+          data-on-click="queryTab = 'vector'">HNSW Vector</button>
+        <button type="button" class="btn btn-xs font-bold"
+          data-class="{ 'btn-accent': queryTab === 'wire', 'btn-ghost': queryTab !== 'wire' }"
+          data-on-click="queryTab = 'wire'">PG v3 &amp; MySQL v10</button>
+        <button type="button" class="btn btn-xs font-bold"
+          data-class="{ 'btn-info': queryTab === 'live', 'btn-ghost': queryTab !== 'live' }"
+          data-on-click="queryTab = 'live'">Live SSE &amp; RYW</button>
+      </div>
+    </div>
+
+    <div data-show="queryTab === 'surql'" class="rounded-xl bg-base-300/80 p-4 font-mono text-xs space-y-1.5">
+      <div class="text-base-content/50">-- Native documents + graph edges in one atomic WAL commit</div>
+      <div class="text-primary">CREATE workspace:aerea SET region = 'us-east', tier = 'sovereign';</div>
+      <div class="text-secondary">RELATE user:alice-&gt;operates-&gt;workspace:aerea SET role = 'admin';</div>
+      <div class="text-accent">SELECT -&gt;operates-&gt;workspace.region FROM user:alice;</div>
+    </div>
+    <div data-show="queryTab === 'vector'" class="rounded-xl bg-base-300/80 p-4 font-mono text-xs space-y-1.5">
+      <div class="text-base-content/50">-- Embedded HNSW vector index + kNN search</div>
+      <div class="text-primary">DEFINE INDEX idx_doc_vec ON docs FIELDS embedding HNSW DIMENSION 384 DIST COSINE;</div>
+      <div class="text-secondary">SELECT id, title, vector::distance::knn() AS dist FROM docs WHERE embedding &lt;|5,40|&gt; $q;</div>
+    </div>
+    <div data-show="queryTab === 'wire'" class="rounded-xl bg-base-300/80 p-4 font-mono text-xs space-y-1.5">
+      <div class="text-primary">PostgreSQL v3 Extended Query: Parse / Bind / Describe / Execute / Sync + typed OIDs</div>
+      <div class="text-secondary">MySQL v10 Prepared Statements: COM_STMT_PREPARE / COM_STMT_EXECUTE / COM_STMT_CLOSE</div>
+    </div>
+    <div data-show="queryTab === 'live'" class="rounded-xl bg-base-300/80 p-4 font-mono text-xs space-y-1.5">
+      <div class="text-info">GET /api/v1/db/live?ns=nexus&amp;db=main&amp;table=orders   (Last-Event-ID: group:term:lsn)</div>
+      <div class="text-accent">POST /api/v1/db/query                                (X-Nexus-Min-Commit-Pos: group:term:lsn)</div>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-2">
+      <h3 class="font-bold text-sm text-primary">Single Atomic WAL</h3>
+      <p class="text-xs text-base-content/75"><code>nexus_wal</code> and <code>nexus_kv</code> commit together in one <code>redb</code> transaction.</p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-2">
+      <h3 class="font-bold text-sm text-secondary">Fail-Closed Voter Quorum</h3>
+      <p class="text-xs text-base-content/75">Write quorum requires a committed majority of OpenRaft voters only — learners never weaken quorum.</p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-2">
+      <h3 class="font-bold text-sm text-accent">Namespace Sharding</h3>
+      <p class="text-xs text-base-content/75">Partition namespaces across independent groups with binary snapshot catch-up and live shard migration.</p>
+    </div>
+  </div>
+</div>

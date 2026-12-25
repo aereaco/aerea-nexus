@@ -1,0 +1,62 @@
+<head>
+  <title>Engine</title>
+  <meta name="id" content="platform-nexus-ux-engine">
+  <meta name="route" content="/platform/nexus-ux/engine">
+  <meta name="icon" content="material-symbols-light:memory">
+  <meta name="order" content="2">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-ux">
+  <meta name="keywords" content="nexus-ux, engine, reactivity, signalheap, readonly, reflect, scope, evaluator, scheduler, reconciler, topology">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <span class="badge badge-secondary badge-sm font-mono uppercase">Nexus-UX • ux/src/engine/*</span>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Nexus-UX Engine Core</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      Foundational ZCZS infrastructure wrapping Web APIs inside the reactive ownership graph — passed strictly by
+      reference via a single <code>RuntimeContext</code> singleton.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-1.5">
+      <div class="font-mono text-xs font-bold text-primary">reactivity.ts</div>
+      <p class="text-xs text-base-content/75">Fine-grained <code>ref</code>, <code>reactive</code>, <code>shallowReactive</code>, <code>WeakMap</code>-cached <code>readonly</code> &amp; <code>shallowReadonly</code>, <code>computed</code>, <code>elementBoundEffect</code>, and <code>SignalHeap</code> (<code>SharedArrayBuffer</code>).</p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-1.5">
+      <div class="font-mono text-xs font-bold text-secondary">reflect.ts</div>
+      <p class="text-xs text-base-content/75">Zero-copy <code>Proxy</code> + <code>Reflect</code> wrappers for <code>localStorage</code>, <code>sessionStorage</code>, <code>fetch</code>, <code>indexedDB</code>, and <code>window</code> with cross-tab sync.</p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-1.5">
+      <div class="font-mono text-xs font-bold text-accent">scope.ts &amp; evaluator.ts</div>
+      <p class="text-xs text-base-content/75">Authoritative DOM Data Stack resolution (extras → <code>$</code> sprites → ancestor stack → <code>#</code> globals → Reflect) and NEG expression compilation.</p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-1.5">
+      <div class="font-mono text-xs font-bold text-info">scheduler.ts</div>
+      <p class="text-xs text-base-content/75">4-Phase Atomic Loop (<code>Capture → Evaluate → Resolve → Paint</code>) with priority lanes, anti-starvation fairness, and cooperative yielding.</p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-1.5">
+      <div class="font-mono text-xs font-bold text-warning">reconciler.ts &amp; mutation.ts</div>
+      <p class="text-xs text-base-content/75">In-place <code>morphDOM</code> preserving input focus/selection &amp; <code>data-preserve</code>, driven by the single <code>MutationObserver</code>.</p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-1.5">
+      <div class="font-mono text-xs font-bold text-success">topology.ts &amp; cache.ts</div>
+      <p class="text-xs text-base-content/75">Autoscale worker topology (Tier 0–3) with <code>SharedArrayBuffer</code> plus Cache API / IndexedDB media caching.</p>
+    </div>
+  </div>
+
+  <!-- Verified Micro-Benchmark Reference -->
+  <div class="rounded-2xl bg-base-300/70 border border-base-content/10 p-6 space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="text-base font-extrabold">Reproducible Engine Benchmark (<code>scripts/bench-ux.ts</code>)</h2>
+      <span class="badge badge-sm badge-primary font-mono">deno run -A scripts/bench-ux.ts</span>
+    </div>
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 font-mono text-xs">
+      <div class="p-3 rounded-xl bg-base-200/80"><div class="text-primary font-bold">~271 ns/op</div><div class="text-[11px] opacity-70">ref write → 1 effect</div></div>
+      <div class="p-3 rounded-xl bg-base-200/80"><div class="text-secondary font-bold">~726 ns/op</div><div class="text-[11px] opacity-70">reactive → computed</div></div>
+      <div class="p-3 rounded-xl bg-base-200/80"><div class="text-accent font-bold">~1210 ns/op</div><div class="text-[11px] opacity-70">readonly nested read</div></div>
+      <div class="p-3 rounded-xl bg-base-200/80"><div class="text-info font-bold">~1997 ns/op</div><div class="text-[11px] opacity-70">ref → 10 effects fan-out</div></div>
+    </div>
+  </div>
+</div>

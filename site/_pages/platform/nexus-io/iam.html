@@ -1,0 +1,53 @@
+<head>
+  <title>IAM & Security</title>
+  <meta name="id" content="platform-nexus-io-iam">
+  <meta name="route" content="/platform/nexus-io/iam">
+  <meta name="icon" content="material-symbols-light:shield-lock-outline">
+  <meta name="order" content="6">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-io">
+  <meta name="keywords" content="nexus-iam, oauth, oidc, webauthn, passkeys, scim, saml, post-quantum, ml-kem, ml-dsa, argon2id">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="badge badge-success badge-sm font-mono uppercase">Nexus-IO • Sovereign Identity &amp; Post-Quantum Crypto</span>
+      <a href="/iam" data-tab-title="Nexus-IAM Console" class="btn btn-xs btn-success gap-1">
+        <iconify-icon icon="material-symbols-light:shield-lock-outline"></iconify-icon> Open Live Nexus-IAM Console &rarr;
+      </a>
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">IAM &amp; Post-Quantum Security (Nexus-IAM)</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      Built-in enterprise identity, federation, signed artifact trust policies, and hybrid classical/post-quantum
+      cryptography — with zero dependency on external identity SaaS vendors.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-3">
+      <h2 class="text-lg font-extrabold text-success">Enterprise Identity Standards</h2>
+      <ul class="text-xs text-base-content/80 space-y-2 list-disc list-inside">
+        <li><strong>OAuth 2.1 / OIDC</strong>: PKCE S256, EdDSA JWKS, RFC 7519/8037 validation, DB-atomic <code>jti</code> replay protection.</li>
+        <li><strong>WebAuthn / FIDO2 Passkeys</strong>: W3C registration &amp; authentication ceremonies with strict origin &amp; clone-counter checks.</li>
+        <li><strong>SCIM 2.0 Provisioning</strong>: <code>/Users</code>, <code>/Groups</code>, <code>/Bulk</code>, filtering, sorting, pagination, weak ETags + <code>If-Match</code> 412.</li>
+        <li><strong>SAML 2.0 Federation</strong>: Exc-C14N canonicalization, SHA-256 DigestValue, RSA-SHA256 / ECDSA-P256 / Ed25519 SignedInfo verification.</li>
+      </ul>
+    </div>
+
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-3">
+      <h2 class="text-lg font-extrabold text-primary">Post-Quantum Cryptographic Baseline</h2>
+      <div class="overflow-x-auto">
+        <table class="table table-xs font-mono">
+          <tbody>
+            <tr><td class="text-base-content/60">Password KDF</td><td class="text-primary font-semibold">Argon2id</td></tr>
+            <tr><td class="text-base-content/60">Vault / Object AEAD</td><td class="text-secondary font-semibold">XChaCha20-Poly1305 (256-bit)</td></tr>
+            <tr><td class="text-base-content/60">Hybrid Key Agreement</td><td class="text-accent font-semibold">X25519 + ML-KEM-768 / 1024</td></tr>
+            <tr><td class="text-base-content/60">Digital Signatures</td><td class="text-info font-semibold">Ed25519 + ML-DSA-65 / 87</td></tr>
+            <tr><td class="text-base-content/60">Plugin &amp; CAS Trust</td><td class="text-success font-semibold">BLAKE3 + Restart Re-Verification</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>

@@ -9,29 +9,10 @@
     "content": "Home Aerea-Nexus Open-Source Distributed Platform Aerea-Nexus One Sovereign Runtime From Cloud to Device The open-source distributed application and cloud platform uniting Nexus-IO distributed infrastructure device runtime Nexus-DB native multi-model database Nexus-UX reactive HTML-first client runtime Nexus-IAM sovereign identity and native Nexus-MCP / Nexus-LSP developer tooling engineered around Zero-Copy Zero-Serialization ZCZS and post-quantum security. Explore Nexus-IO Install Quickstart Nexus-DB Maturity Matrix Live Nexus-UX Dogfood LIVE Reactive Signal Binding Signal 1 Signal -1 This site runs live on Nexus-UX Zero build step Single observer How the Aerea-Nexus Architecture Fits Together Complementary runtimes with strict boundaries one Rust infrastructure kernel one native multi-model database one HTML-first reactive UX runtime and native AI/IDE developer tooling. Nexus-IO Nexus-DB Nexus-UX Nexus-IAM Nexus-MCP Nexus-LSP Distributed Infrastructure Device Runtime Nexus-IO Sovereign Mesh Compute Hardware A single authoritative Rust runtime connecting cloud servers desktops mobile devices Android/iOS and embedded hardware into a peer-to-peer encrypted mesh. Separates compact OpenRaft CFT control-plane coordination from zero-copy binary data planes. Peer-to-Peer WireGuard Overlay Live nexus0 / Android VpnService / iOS NEPacketTunnelProvider with post-quantum X-Wing/ML-KEM PSK rotation. Unified Workload Execution Backend-neutral ExecutionManager covering Wasmtime Container"
   },
   {
-    "id": "platform-download",
-    "route": "/platform/download",
-    "path": "/_pages/platform/download.html",
-    "title": "Install & Quickstart",
-    "category": "Platform",
-    "keywords": [
-      "install",
-      "download",
-      "quickstart",
-      "cli",
-      "powershell",
-      "bash",
-      "completions",
-      "source",
-      "build"
-    ],
-    "content": "Install Quickstart Checksum-Verified Installers Source Builds Install Aerea-Nexus Install the native nexus binary with fail-closed SHA256SUMS.txt verification build any modular profile from source or drop Nexus-UX straight into HTML with zero bundler. Choose Your Platform Linux / macOS Windows From Source Verifies release archive against SHA256SUMS.txt fail-closed curl -fsSL https //raw.githubusercontent.com/aereaco/aerea-nexus/main/io/scripts/install.sh sh Start node enable shell completions bash / zsh / fish nexus start --node-id node-1 --bind 0.0.0.0 8080 nexus completions zsh /.zsh/completions/_nexus Windows PowerShell checksum-verified installer irm https //raw.githubusercontent.com/aereaco/aerea-nexus/main/io/scripts/install.ps1 iex Start node register PowerShell completions nexus start --node-id win-node-1 --bind 0.0.0.0 8080 nexus completions powershell Out-String Invoke-Expression Clone authoritative Aerea-Nexus repository git clone https //github.com/aereaco/aerea-nexus.git cd aerea-nexus Build Nexus-IO core or full Nexus-MCP Nexus-LSP cd io cargo build --release --no-default-features --features full ops-mcp ops-lsp Run Nexus-UX tests benchmark local web shell Deno cd .. deno task test deno run -A scripts/bench-ux.ts deno task serve csr"
-  },
-  {
-    "id": "platform-nexus-db",
-    "route": "/platform/nexus-db",
-    "path": "/_pages/platform/nexus-db.html",
-    "title": "Nexus-DB Engine",
+    "id": "platform-nexus-io-db",
+    "route": "/platform/nexus-io/db",
+    "path": "/_pages/platform/nexus-io/db.html",
+    "title": "DB Engine",
     "category": "Platform",
     "keywords": [
       "nexus-db",
@@ -46,13 +27,59 @@
       "replication",
       "sharding"
     ],
-    "content": "Nexus-DB Engine Unified Multi-Model Database Engine Nexus-DB The single native persistent ACID database embedded inside every Nexus-IO node. Stores key-value documents relational tables graph edges full-text search HNSW vectors and live queries on one atomic redb transaction log with term-fenced binary WAL replication and namespace sharding. Verified Capabilities Technical Spec One Engine Every Data Model Wire Protocol Query the same underlying records via SurrealQL PostgreSQL v3 MySQL v10 Graph Vector or Live SSE. SurrealQL Graph HNSW Vector PG v3 MySQL v10 Live SSE RYW -- Native documents first-class graph edges in one ACID commit CREATE workspace aerea SET region us-east tier sovereign RELATE user alice- operates- workspace aerea SET role admin SELECT - operates- workspace.region FROM user alice -- Native HNSW vector index full-text search without an external vector DB DEFINE INDEX idx_doc_vec ON docs FIELDS embedding HNSW DIMENSION 384 DIST COSINE SELECT id title vector distance knn AS dist FROM docs WHERE embedding 5 40 q -- Connect standard drivers directly to Nexus-DB wire listeners PostgreSQL v3 Extended Query Parse / Bind / Describe / Execute / Sync typed OIDs MySQL v10 Prepared Statements COM_STMT_PREPARE / COM_STMT_EXECUTE / COM_STMT_CLOSE -- Lossless SSE reconnect replay Last-Event-ID Read-Your-Writes barriers GET /api/v1/db/live ns nexus db main table orders Header Last-Event-ID group term lsn POST /api/v1/db/query Header X-Nexus-Min-Commit-Pos group term lsn Sin"
+    "content": "DB Engine Nexus-IO Unified Multi-Model Database Open Nexus-DB Lab rarr DB Engine Nexus-DB One persistent embedded ACID engine io/crates/nexus-db per node. Atomically commits nexus_wal alongside nexus_kv in one redb transaction powering KV Documents Relational tables Graph traversals Full-Text HNSW Vector search Live SSE PG v3 and MySQL v10. Multi-Model Queries Wire Protocols SurrealQL Graph HNSW Vector PG v3 MySQL v10 Live SSE RYW -- Native documents graph edges in one atomic WAL commit CREATE workspace aerea SET region us-east tier sovereign RELATE user alice- operates- workspace aerea SET role admin SELECT - operates- workspace.region FROM user alice -- Embedded HNSW vector index kNN search DEFINE INDEX idx_doc_vec ON docs FIELDS embedding HNSW DIMENSION 384 DIST COSINE SELECT id title vector distance knn AS dist FROM docs WHERE embedding 5 40 q PostgreSQL v3 Extended Query Parse / Bind / Describe / Execute / Sync typed OIDs MySQL v10 Prepared Statements COM_STMT_PREPARE / COM_STMT_EXECUTE / COM_STMT_CLOSE GET /api/v1/db/live ns nexus db main table orders Last-Event-ID group term lsn POST /api/v1/db/query X-Nexus-Min-Commit-Pos group term lsn Single Atomic WAL nexus_wal and nexus_kv commit together in one redb transaction. Fail-Closed Voter Quorum Write quorum requires a committed majority of OpenRaft voters only learners never weaken quorum. Namespace Sharding Partition namespaces across independent groups with binary snapshot catch-up and live shard migration."
   },
   {
-    "id": "platform-nexus-iam",
-    "route": "/platform/nexus-iam",
-    "path": "/_pages/platform/nexus-iam.html",
-    "title": "Nexus-IAM & Security",
+    "id": "platform-nexus-io-economy",
+    "route": "/platform/nexus-io/economy",
+    "path": "/_pages/platform/nexus-io/economy.html",
+    "title": "Digital Economy",
+    "category": "Platform",
+    "keywords": [
+      "economy",
+      "digital",
+      "economy",
+      "vpr",
+      "rlp",
+      "gci",
+      "metering",
+      "proof",
+      "of",
+      "service",
+      "settlement",
+      "accounting"
+    ],
+    "content": "Digital Economy Nexus-IO Economic Kernel Experimental Foundation Open Digital Economy Lab rarr Digital Economy Resource Metering Built-in resource accounting and peer-to-peer compute metering enabling nodes to track CPU GPU storage and bandwidth contributions transparently without external billing silos. VPR / RLP / GCI Metering Verified Resource Telemetry Meters compute execution CPU GPU shards storage locality and network relays under deterministic verified pricing resource-load accounting primitives. Proof-of-Service PoS Signed Execution Receipts Cryptographically binds completed Wasm and GPU shard receipts to host identities and execution authorizations tested end-to-end inside the 3-node Beta E2E suite. Opt-In Settlement Layer Zero Hot-Path Overhead Runs cleanly alongside the 1-RTT OpenRaft CFT control plane optional multi-party BFT settlement zones remain strictly opt-in post-Beta so standard workloads incur 0 latency penalty."
+  },
+  {
+    "id": "platform-nexus-io-hardware",
+    "route": "/platform/nexus-io/hardware",
+    "path": "/_pages/platform/nexus-io/hardware.html",
+    "title": "Hardware",
+    "category": "Platform",
+    "keywords": [
+      "hardware",
+      "peripherals",
+      "leases",
+      "nxdf",
+      "nxhb",
+      "shared",
+      "arena",
+      "spsc",
+      "audio",
+      "camera",
+      "bluetooth",
+      "gpio",
+      "ui",
+      "delegation"
+    ],
+    "content": "Hardware Nexus-IO Universal Distributed Hardware Fabric Open Hardware Fabric Lab rarr Distributed Hardware Native Platform Fabric Physical peripherals are never modeled as generic compute slots. Nexus-IO coordinates cameras audio Bluetooth serial SPI and GPIO through consent-gated leases zero-copy binary streaming NXDF v1 and a strict 3-layer native host boundary NXHB v1 . Peripheral Lease Semantics Exclusive Shared ExclusiveRadio Effective authorization strictly intersects C_effective C_req C_op C_IAM C_OS . Local host presence OS permissions user consent and physical disconnect always supersede mesh leases. Zero-Copy Data Plane NXDF v1 SPSC v2 Rings Streams raw binary device frames across NexusSharedArena cross-process SPSC ABI v2 rings with explicit TX/RX separation partial-write fault fencing and opt-in mesh clock synchronization. Thin OS Adapters NXHB v1 ui.present Keeps Native UI Delegation web native auto fallback OS Capabilities and Physical Hardware cleanly separated across Windows macOS Linux Android JNI and iOS XCFramework ."
+  },
+  {
+    "id": "platform-nexus-io-iam",
+    "route": "/platform/nexus-io/iam",
+    "path": "/_pages/platform/nexus-io/iam.html",
+    "title": "IAM & Security",
     "category": "Platform",
     "keywords": [
       "nexus-iam",
@@ -67,53 +94,118 @@
       "ml-dsa",
       "argon2id"
     ],
-    "content": "Nexus-IAM Security Sovereign Identity Post-Quantum Security Nexus-IAM Standards-based identity enterprise federation and hybrid post-quantum cryptography built natively into Aerea-Nexus eliminating external auth vendor lock-in while enforcing fail-closed capability ceilings across users organizations nodes plugins and physical hardware. Open Nexus-IAM Console Security Maturity Matrix Enterprise Identity Standards OAuth 2.1 / OIDC PKCE S256 EdDSA JWKS RFC 7519/8037 validation DB-atomic jti replay protection. WebAuthn / FIDO2 Passkeys W3C registration authentication ceremonies with strict origin and clone-counter checks. SCIM 2.0 Provisioning /scim/v2/Users /Groups /Bulk RFC 7644 filtering sorting pagination weak ETags If-Match 412. SAML 2.0 Federation SP metadata XML Exc-C14N canonicalization SHA-256 DigestValue RSA-SHA256 / ECDSA-P256 / Ed25519 SignedInfo verification. Hybrid Post-Quantum Baseline Password KDF Argon2id Vault / Object AEAD XChaCha20-Poly1305 256-bit Hybrid Key Agreement X25519 ML-KEM-768 / 1024 Digital Signatures Ed25519 ML-DSA-65 / 87 Artifact CAS Hashing BLAKE3 Verified"
+    "content": "IAM Security Nexus-IO Sovereign Identity Post-Quantum Crypto Open Live Nexus-IAM Console rarr IAM Post-Quantum Security Nexus-IAM Built-in enterprise identity federation signed artifact trust policies and hybrid classical/post-quantum cryptography with zero dependency on external identity SaaS vendors. Enterprise Identity Standards OAuth 2.1 / OIDC PKCE S256 EdDSA JWKS RFC 7519/8037 validation DB-atomic jti replay protection. WebAuthn / FIDO2 Passkeys W3C registration authentication ceremonies with strict origin clone-counter checks. SCIM 2.0 Provisioning /Users /Groups /Bulk filtering sorting pagination weak ETags If-Match 412. SAML 2.0 Federation Exc-C14N canonicalization SHA-256 DigestValue RSA-SHA256 / ECDSA-P256 / Ed25519 SignedInfo verification. Post-Quantum Cryptographic Baseline Password KDF Argon2id Vault / Object AEAD XChaCha20-Poly1305 256-bit Hybrid Key Agreement X25519 ML-KEM-768 / 1024 Digital Signatures Ed25519 ML-DSA-65 / 87 Plugin CAS Trust BLAKE3 Restart Re-Verification"
   },
   {
     "id": "platform-nexus-io",
     "route": "/platform/nexus-io",
-    "path": "/_pages/platform/nexus-io.html",
-    "title": "Nexus-IO Runtime",
+    "path": "/_pages/platform/nexus-io/index.html",
+    "title": "Nexus-IO",
     "category": "Platform",
     "keywords": [
       "nexus-io",
+      "distributed",
+      "runtime",
+      "openraft",
+      "wireguard",
+      "nexus-db",
+      "storage",
+      "hardware",
+      "iam",
+      "economy",
+      "mcp",
+      "lsp"
+    ],
+    "content": "Nexus-IO Distributed Infrastructure Device Runtime Nexus-IO One authoritative Rust runtime unifying consensus peer-to-peer WireGuard networking multi-model database content-addressed storage CPU/GPU compute unified workload execution distributed hardware access sovereign IAM economic metering and native MCP/LSP developer tooling across cloud servers desktops mobile and embedded devices. Install Quickstart Interactive Nexus-IO Labs Maturity Matrix 1. IO Cell Manager Overview rarr OpenRaft CFT control plane elastic/pinned CellManager fail-closed CAS persistence unified ExecutionManager. 2. DB Engine Nexus-DB rarr Multi-model ACID engine KV Doc SQL Graph Vector Live SSE PG v3 MySQL v10 voter-only WAL quorum. 3. Storage Fabric rarr BLAKE3 CAS CasStore BlobBridge HRW placement S3 proxy bit-rot scrub zero-knowledge E2EE vault. 4. Mesh Scaling rarr P2P WireGuard nexus0 Android/iOS VPN PQ PSK voter/learner scaling CRDT resource fabric auto-healing. 5. Hardware Fabric rarr Consent-gated peripheral leases NXDF v1 binary streaming over SPSC v2 rings NXHB v1 ABI native UI delegation. 6. IAM Security rarr OAuth 2.1/OIDC WebAuthn Passkeys SCIM 2.0 SAML 2.0 Exc-C14N Argon2id XChaCha20 ML-KEM/ML-DSA. 7. Digital Economy rarr VPR / RLP / GCI resource metering Proof-of-Service accounting settlement foundation. 8. MCP LSP rarr Native Rust Nexus-MCP 19 tools Nexus-LSP 3.17 for Antigravity VS Code Neovim Zed and JetBrains. 9. Install Quickstart rarr SHA-256 verified installers modular Cargo profil"
+  },
+  {
+    "id": "platform-nexus-io-install",
+    "route": "/platform/nexus-io/install",
+    "path": "/_pages/platform/nexus-io/install.html",
+    "title": "Install & Quickstart",
+    "category": "Platform",
+    "keywords": [
+      "install",
+      "quickstart",
+      "nexus-io",
+      "cli",
+      "cargo",
+      "core",
+      "full",
+      "powershell",
+      "bash",
+      "completions"
+    ],
+    "content": "Install Quickstart Nexus-IO Checksum-Verified Installers Install Quickstart Nexus-IO Install the native nexus binary with fail-closed SHA256SUMS.txt verification or build any modular Rust profile from source. Choose Target Linux / macOS Windows Cargo Profiles Linux / macOS checksum-verified installer curl -fsSL https //raw.githubusercontent.com/aereaco/aerea-nexus/main/io/scripts/install.sh sh nexus start --node-id node-1 --bind 0.0.0.0 8080 nexus completions bash /.local/share/bash-completion/completions/nexus Windows PowerShell checksum-verified installer irm https //raw.githubusercontent.com/aereaco/aerea-nexus/main/io/scripts/install.ps1 iex nexus start --node-id win-1 --bind 0.0.0.0 8080 nexus completions powershell Out-String Invoke-Expression Lean core fabric node strictly isolated from heavy optional crates cd io cargo build --release --no-default-features --features core Full node with Wasmtime GPU compute Nexus-MCP Nexus-LSP cd io cargo build --release --no-default-features --features full ops-mcp ops-lsp"
+  },
+  {
+    "id": "platform-nexus-io-mesh",
+    "route": "/platform/nexus-io/mesh",
+    "path": "/_pages/platform/nexus-io/mesh.html",
+    "title": "Mesh Scaling",
+    "category": "Platform",
+    "keywords": [
+      "mesh",
       "wireguard",
       "openraft",
-      "mesh",
-      "gpu",
+      "scaling",
+      "stun",
+      "roaming",
+      "relay",
+      "crdt",
+      "placement",
+      "healing",
+      "pq-psk"
+    ],
+    "content": "Mesh Scaling Nexus-IO Peer-to-Peer Overlay Elastic Clustering Open Mesh Quorum Lab rarr Mesh Scaling Autonomous Healing True peer-to-peer encrypted WireGuard networking where cloud anchors assist discovery without becoming a traffic bottleneck. Scales seamlessly from 1 node to multi-region voter clusters with non-voting mobile learners. WireGuard PQ PSK Live nexus0 interfaces on Linux/Windows Android VpnService and iOS NEPacketTunnelProvider with organization IPv6 ULA prefixes STUN/roaming/encrypted relay and persisted X-Wing/ML-KEM PSKs. Voters vs. Learners Always-on cloud desktop nodes form OpenRaft CFT voting quorums while phones and intermittent edge devices join as non-voting learners participating in the mesh without stalling cluster commits. 4D Placement Auto-Healing Signed CRDT capability advertisements drive 4D CPU/RAM/GPU/locality placement. When a peer drops unhealthy autonomous healing replicates artifacts commits rescheduling via OpenRaft and migrates workloads with fencing epochs."
+  },
+  {
+    "id": "platform-nexus-io-overview",
+    "route": "/platform/nexus-io/overview",
+    "path": "/_pages/platform/nexus-io/overview.html",
+    "title": "IO & Cell Manager Overview",
+    "category": "Platform",
+    "keywords": [
+      "nexus-io",
+      "cell",
+      "manager",
+      "execution",
+      "manager",
       "wasm",
       "container",
       "vm",
-      "hardware",
-      "android",
-      "ios"
+      "openraft",
+      "gpu",
+      "isolation"
     ],
-    "content": "Nexus-IO Runtime Distributed Infrastructure Device Runtime Nexus-IO One authoritative Rust runtime connecting cloud servers desktops mobile devices Android/iOS and embedded Linux hardware into a sovereign peer-to-peer mesh. Keeps compact OpenRaft CFT coordination strictly separated from zero-copy binary data planes. Install Nexus-IO Architecture Spec Maturity Matrix 1. Control Plane OpenRaft CFT Consensus 1-RTT leadership dynamic voter/learner membership monotonic fencing epochs security key registry and compact binary NXRE / NXRR framing over persistent TCP with clean restart teardown. 2. Encrypted Mesh Plane Peer-to-Peer WireGuard PQ Direct encrypted nexus0 tunnels plus Android VpnService and iOS NEPacketTunnelProvider with organization-level IPv6 ULA prefixes and X-Wing/ML-KEM post-quantum PSK rotation. 3. Compute Hardware Plane CPU/GPU Cells Peripherals Unified ExecutionManager Wasmtime Containers VMs vendor-neutral wgpu GPU sharding BLAKE3 CAS storage with bit-rot scrub and consent-gated NXDF v1 hardware streaming. Modular Cargo Feature Profiles Compile only the capabilities a node requires optional runtimes never pollute core . Core Fabric Full Compute Mobile HW Lean consensus WireGuard mesh Nexus-DB CAS IAM node strictly excludes Wasmtime/GUI/MCP/LSP cargo build --release --no-default-features --features core Full node with Wasmtime Containers/VMs wgpu GPU sharding Nexus-MCP Nexus-LSP cargo build --release --no-default-features --features full ops-mcp ops-lsp Android c"
+    "content": "IO Cell Manager Overview Nexus-IO Core Kernel Execution Open Cell Manager Lab rarr IO Cell Manager Overview NexusNodeDaemon coordinates a strict control-plane vs. data-plane split while CellManager and ExecutionManager manage pinned and elastic workloads across Wasmtime Containers VMs and vendor-neutral wgpu GPU compute shards. Cell Lifecycle State Machine Pinned Elastic Cells Formal lifecycle states Declared Provisioning Running Hibernating Hibernated Restoring with fail-closed durable CAS persistence before publishing into CellManager active and strict error propagation on restart recovery. Unified ExecutionManager Wasm Container VM CellWorkload BackendRuntime dispatches backend-neutral CellExecutionSpec and ExecutionAuthorization through ExecutionManager with honest per-dimension EnforcementProfile guarantees Windows Job Objects Linux cgroups v2 . First-Class CPU GPU wgpu Multi-Node Sharding Concurrent multi-node GPU map sharding over raw binary paths /mesh/v1/compute/run-shard bounded shard/payload/timeout limits and real VRAM discovery across Vulkan DX12 Metal and Linux DRM sysfs. Interactive Cell Manager Lab CPU / GPU SHM Arena Lab Read ADR-002 Spec rarr"
   },
   {
-    "id": "platform-nexus-ux",
-    "route": "/platform/nexus-ux",
-    "path": "/_pages/platform/nexus-ux.html",
-    "title": "Nexus-UX Framework",
+    "id": "platform-nexus-io-storage",
+    "route": "/platform/nexus-io/storage",
+    "path": "/_pages/platform/nexus-io/storage.html",
+    "title": "Storage",
     "category": "Platform",
     "keywords": [
-      "nexus-ux",
-      "html-first",
-      "reactive",
-      "zczs",
-      "tailwind",
-      "directives",
-      "signals",
-      "readonly",
-      "labs"
+      "storage",
+      "cas",
+      "blake3",
+      "hrw",
+      "s3",
+      "blobbridge",
+      "bit-rot",
+      "scrub",
+      "vault",
+      "e2ee",
+      "xchacha20"
     ],
-    "content": "Nexus-UX Framework Reactive HTML-First Application Runtime Nexus-UX The client-side runtime of Aerea-Nexus. Coordinates declarative HTML directives directly with modern Web APIs Constructable Stylesheets Tailwind v4 JIT and Zero-Copy Zero-Serialization ZCZS reactive readonly proxies running natively in browsers and desktop/mobile WebViews with zero build step. Open 65 Interactive Labs Flow Canvas Demo Specification Live Reactive State 1 Reset 30 Directives data-signal data-bind data-for data-if data-flow data-drag data-router and more. 1 Observer Single universal MutationObserver with deterministic element-bound effect teardown. ZCZS Proxies WeakMap -cached reactive readonly shallowReadonly and SignalHeap . 75 KB .br Self-contained minified bundle verified in CI with Playwright smoke tests and scripts/bench-ux.ts . Attributes Labs rarr Interactive sandboxes for all 30 HTML directives. Modifiers Labs rarr Event pipelines debounce throttle outside keys morph. Scopes Labs rarr Contextual media container auth os native . Sprites Labs rarr Injected runtime utilities animate drag mcp sql ."
+    "content": "Storage Nexus-IO Distributed Content-Addressed Storage Open Storage Lab rarr Distributed Storage Fabric CasStore and BlobBridge own all binary blobs OCI/Wasm artifacts snapshots and zero-knowledge encrypted user vaults strictly outside OpenRaft s consensus log for zero-copy raw byte movement. BLAKE3 Content Addressing Every artifact cell snapshot and object is addressed and verified by its cryptographic BLAKE3 CID. HRW Placement Locality Highest Random Weight HRW rendezvous hashing places replicas deterministically and guides compute locality. Bit-Rot Scrub Repair scrub_and_repair_bucket detects on-disk tampering/bit-rot and self-heals verified bytes from healthy peers. S3 API E2EE Vault S3-compatible bucket/object proxy plus zero-knowledge client-encrypted vaults using Argon2id XChaCha20-Poly1305."
   },
   {
-    "id": "platform-tooling",
-    "route": "/platform/tooling",
-    "path": "/_pages/platform/tooling.html",
-    "title": "Nexus-MCP & Nexus-LSP",
+    "id": "platform-nexus-io-tooling",
+    "route": "/platform/nexus-io/tooling",
+    "path": "/_pages/platform/nexus-io/tooling.html",
+    "title": "MCP & LSP",
     "category": "Platform",
     "keywords": [
       "nexus-mcp",
@@ -125,10 +217,103 @@
       "zed",
       "jetbrains",
       "ai",
-      "agent",
-      "completions"
+      "agent"
     ],
-    "content": "Nexus-MCP Nexus-LSP Native Rust AI Agent Multi-IDE Tooling Nexus-MCP Nexus-LSP First-class developer and AI agent infrastructure built directly in Rust and shipped as optional feature-gated crates strictly excluded from the lean core profile . Inspect live clusters safely over MCP and get real-time schema-backed diagnostics in every modern editor. MCP 2025-03-26 Nexus-MCP Server Exposes 19 native tools covering cluster health peer mesh status Nexus-DB queries CAS blobs hardware leases and plugin verification over stdio or Streamable HTTP/SSE /mcp . Enforces read-only by default mutating tools require explicit --allow-mutations . LSP 3.17 Nexus-LSP Language Server Uses the real Rust toml parser nexus-db SurrealQL parser and canonical Nexus-UX directive schemas to provide live diagnostics hover docs and autocomplete across nexus.toml .surql and HTML templates. Connect Your Editor or AI Agent Antigravity VS Code Neovim Zed / JetBrains Generate Antigravity MCP config or load plugins/aerea-nexus/ nexus mcp init-config --client antigravity nexus mcp serve --stdio Compiled extension included in editors/vscode/ canonical HTML/JSON schemas in schemas/ cd editors/vscode npm install npm run compile nexus lsp serve --stdio -- Drop-in Neovim native LSP config at editors/neovim/nexus.lua vim.lsp.config nexus cmd nexus lsp serve --stdio vim.lsp.enable nexus Zed config in editors/zed/settings.json JetBrains LSP4IJ guide in editors/jetbrains/README.md lsp nexus-lsp binary path nexus arguments"
+    "content": "MCP LSP Nexus-IO Native Rust AI IDE Tooling Open MCP LSP Lab rarr Nexus-MCP Nexus-LSP Feature-gated Rust crates ops-mcp ops-lsp strictly excluded from core giving AI agents safe live cluster inspection and editors schema-backed diagnostics. MCP 2025-03-26 Nexus-MCP Server 19 Tools Runs over stdio or Streamable HTTP/SSE /mcp with Origin check . Enforces read-only by default mutating operations require explicit --allow-mutations . LSP 3.17 Nexus-LSP Language Server Validates nexus.toml nexus-db SurrealQL queries and Nexus-UX HTML directives using the real Rust parsers and canonical schemas under schemas/ . Multi-IDE Setup Antigravity VS Code Neovim Zed / JetBrains nexus mcp init-config --client antigravity nexus mcp serve --stdio cd editors/vscode npm install npm run compile nexus lsp serve --stdio vim.lsp.config nexus cmd nexus lsp serve --stdio vim.lsp.enable nexus lsp nexus-lsp binary path nexus arguments lsp serve --stdio"
+  },
+  {
+    "id": "platform-nexus-ux-engine",
+    "route": "/platform/nexus-ux/engine",
+    "path": "/_pages/platform/nexus-ux/engine.html",
+    "title": "Engine",
+    "category": "Platform",
+    "keywords": [
+      "nexus-ux",
+      "engine",
+      "reactivity",
+      "signalheap",
+      "readonly",
+      "reflect",
+      "scope",
+      "evaluator",
+      "scheduler",
+      "reconciler",
+      "topology"
+    ],
+    "content": "Engine Nexus-UX ux/src/engine/ Nexus-UX Engine Core Foundational ZCZS infrastructure wrapping Web APIs inside the reactive ownership graph passed strictly by reference via a single RuntimeContext singleton. reactivity.ts Fine-grained ref reactive shallowReactive WeakMap -cached readonly shallowReadonly computed elementBoundEffect and SignalHeap SharedArrayBuffer . reflect.ts Zero-copy Proxy Reflect wrappers for localStorage sessionStorage fetch indexedDB and window with cross-tab sync. scope.ts evaluator.ts Authoritative DOM Data Stack resolution extras sprites ancestor stack globals Reflect and NEG expression compilation. scheduler.ts 4-Phase Atomic Loop Capture Evaluate Resolve Paint with priority lanes anti-starvation fairness and cooperative yielding. reconciler.ts mutation.ts In-place morphDOM preserving input focus/selection data-preserve driven by the single MutationObserver . topology.ts cache.ts Autoscale worker topology Tier 0 3 with SharedArrayBuffer plus Cache API / IndexedDB media caching. Reproducible Engine Benchmark scripts/bench-ux.ts deno run -A scripts/bench-ux.ts 271 ns/op ref write 1 effect 726 ns/op reactive computed 1210 ns/op readonly nested read 1997 ns/op ref 10 effects fan-out"
+  },
+  {
+    "id": "platform-nexus-ux",
+    "route": "/platform/nexus-ux",
+    "path": "/_pages/platform/nexus-ux/index.html",
+    "title": "Nexus-UX",
+    "category": "Platform",
+    "keywords": [
+      "nexus-ux",
+      "html-first",
+      "reactive",
+      "zczs",
+      "tailwind",
+      "engine",
+      "modules",
+      "directives",
+      "labs"
+    ],
+    "content": "Nexus-UX Reactive HTML-First Application Framework Runtime Nexus-UX The client-side runtime of Aerea-Nexus. Coordinates declarative HTML directives with modern Web APIs under the Zero-Copy Zero-Serialization ZCZS mandate running in browsers and desktop/mobile WebViews with zero build step. Install Quickstart Explore Modules Labs Live Reactive State 1 Reset 1. Framework Overview rarr DOM-as-State design ZCZS mandate single MutationObserver contract native WebView integration and CSP trust boundary. 2. Engine Core ux/src/engine/ rarr Reactivity SignalHeap reactive readonly Reflect proxies NEG evaluator 4-phase scheduler DOM morph reconciler and benchmarks. 3. Modules ux/src/modules/ rarr 30 Attribute Directives 15 Event Modifiers 6 Scopes and 15 Injected Sprites every section linked directly to its interactive Lab. 4. Install Quickstart rarr Zero-build HTML script drop-in Deno unit tests benchmarks and custom tree-shaken bundle generation."
+  },
+  {
+    "id": "platform-nexus-ux-install",
+    "route": "/platform/nexus-ux/install",
+    "path": "/_pages/platform/nexus-ux/install.html",
+    "title": "Install & Quickstart",
+    "category": "Platform",
+    "keywords": [
+      "nexus-ux",
+      "install",
+      "quickstart",
+      "zero-build",
+      "deno",
+      "html",
+      "bundle",
+      "benchmark"
+    ],
+    "content": "Install Quickstart Nexus-UX Zero-Build HTML Deno Tooling Install Quickstart Nexus-UX Drop a single ESM module into plain HTML with zero build step or use the Deno-native CLI to run tests benchmarks and custom tree-shaken bundles. Choose Workflow Zero-Build HTML Deno Dev Tests -- Drop straight into any HTML page no npm no bundler -- script type module src https //nexus.aerea.co/dist/nexus-ux.min.js /script div h1 /h1 button Count span /span /button /div Run Nexus-UX tests benchmark verification local server deno task test deno run -A scripts/bench-ux.ts deno run -A scripts/verify-ux.ts deno task serve csr"
+  },
+  {
+    "id": "platform-nexus-ux-modules",
+    "route": "/platform/nexus-ux/modules",
+    "path": "/_pages/platform/nexus-ux/modules.html",
+    "title": "Modules",
+    "category": "Platform",
+    "keywords": [
+      "nexus-ux",
+      "modules",
+      "attributes",
+      "modifiers",
+      "scopes",
+      "sprites",
+      "directives",
+      "labs"
+    ],
+    "content": "Modules Nexus-UX ux/src/modules/ Nexus-UX Modules Modules are lightweight declarative wrappers registered with the Nexus-UX engine. Every module family and capability below links directly to its interactive Lab for hands-on experimentation and research. 1. Attribute Directives 30 Declarative HTML state binding control flow routing layout and animation directives ux/src/modules/attributes/ . All 30 Attribute Labs rarr State Binding data-signal data-bind data-computed data-effect data-switcher Rendering Control Flow data-for data-if data-show data-html data-preserve Events Styling Composition data-on- data-class data-style data-stylesheet data-theme Routing Components data-router data-route data-component data-import data-teleport Spatial Motion UI data-drag data-flow data-raf data-scrollbar data-mask Content PWA Diagnostics data-markdown data-pwa data-build data-assert data-debug 2. Event Modifiers 15 Composable event pipeline modifiers attached via modifier or _modifier ux/src/modules/modifiers/ . All 15 Modifier Labs rarr _prevent _stop _self _outside _once _debounce _throttle _delay _hold _keys _window _document _morph _drag _zoom 3. Reactive Scopes 6 Contextual environment rules evaluated reactively inside NEG expressions ux/src/modules/scopes/ . All 6 Scope Labs rarr media container auth os view native 4. Injected Sprites 15 Built-in helper utilities exposed inside every HTML expression ux/src/modules/sprites/ . All 15 Sprite Labs rarr animate selector flow sql gql mcp ma"
+  },
+  {
+    "id": "platform-nexus-ux-overview",
+    "route": "/platform/nexus-ux/overview",
+    "path": "/_pages/platform/nexus-ux/overview.html",
+    "title": "Framework Overview",
+    "category": "Platform",
+    "keywords": [
+      "nexus-ux",
+      "framework",
+      "overview",
+      "zczs",
+      "html-first",
+      "webview",
+      "csp",
+      "mutationobserver"
+    ],
+    "content": "Framework Overview Nexus-UX Architecture Contract Nexus-UX Framework Overview Nexus-UX eliminates Virtual DOM reconciliation and bundler boilerplate by treating HTML markup as the declarative reactive graph while engine primitives wrap native browser APIs inside a deterministic ownership model. Engine vs. Module Split Engine files ux/src/engine/ own web-native APIs and reactive lifecycles. Modules ux/src/modules/ are thin directive wrappers that register with the engine and never instantiate observers directly. Single MutationObserver Exactly one universal MutationObserver watches DOM insertions and removals executing elementBoundEffect deterministic teardown when nodes leave the tree. CSP Trust Boundary Dynamic NEG expression compilation evaluator.ts treats data- expressions as trusted code bind untrusted text via data-bind and requires browser CSP unsafe-eval until AOT compilation is enabled."
   },
   {
     "id": "drag",
@@ -872,6 +1057,116 @@
       "_zoom"
     ],
     "content": "_zoom Normalizes mouse wheel deltas and pinch gestures into smooth zoom multipliers code zoom.delta /code code zoom.scale /code with boundary clamping. div data-on-wheel_zoom canvasScale Math.min 3 Math.max 0.5 canvasScale zoom.delta /div _zoom p class opacity-80 leading-relaxed Located in code src/modules/modifiers/zoom.ts /code this modifier intercepts wheel events prevents page-level scrolling when zooming canvases and normalizes wheel delta factors across trackpads and mouse wheels. /p ul class list-disc list-inside opacity-80 mt-3 space-y-1.5 li strong Normalized Scale Delta /strong Smooth consistent zooming factor regardless of input hardware /li li strong Canvas amp Map Panes /strong Powers interactive node graphs and image viewers /li /ul"
+  },
+  {
+    "id": "lab-io-cell-manager",
+    "route": "/labs/nexus-io/cell-manager",
+    "path": "/_pages/labs/nexus-io/cell-manager.html",
+    "title": "Cell Manager & Execution",
+    "category": "Labs",
+    "keywords": [
+      "cellpolicy",
+      "backendkind",
+      "restore_persisted_workloads"
+    ],
+    "content": "Cell Manager Execution Interactive simulator for code CellManager /code lifecycle states fail-closed CAS persistence and unified code ExecutionManager /code dispatch across Wasm Container and VM runtimes. CellManager wake_workload app cell_id CellPolicy elastic_default CellWorkload BackendRuntime spec auth artifact_bytes CellPolicy BackendKind restore_persisted_workloads p class opacity-80 Implemented in code io/src/js/cell.rs /code and code io/src/execution/mod.rs /code . Persistence occurs durably in CAS before publishing to code CellManager active /code . /p"
+  },
+  {
+    "id": "lab-io-compute-gpu",
+    "route": "/labs/nexus-io/compute-gpu",
+    "path": "/_pages/labs/nexus-io/compute-gpu.html",
+    "title": "CPU/GPU & SHM Arena",
+    "category": "Labs",
+    "keywords": [
+      "max_shards",
+      "shm_ring_version"
+    ],
+    "content": "CPU/GPU SHM Arena Plan multi-node code wgpu /code shader sharding bounded to 64 shards / 32 MiB / 30s per shard and explore cross-process SPSC ABI v2 code NexusSharedArena /code zero-copy frame consumption. POST /mesh/v1/compute/run-shard raw binary payload narena.try_with_next_frame seg1 seg2 - FrameAction Commit Retain max_shards SHM_RING_VERSION p class opacity-80 Implemented in code io/src/compute/gpu_compute.rs /code and code io/src/arena.rs /code . /p"
+  },
+  {
+    "id": "lab-io-economy",
+    "route": "/labs/nexus-io/economy",
+    "path": "/_pages/labs/nexus-io/economy.html",
+    "title": "Digital Economy Metering",
+    "category": "Labs",
+    "keywords": [
+      "vpr",
+      "rlp",
+      "gci",
+      "pos",
+      "receipt"
+    ],
+    "content": "Digital Economy Metering Explore Nexus-IO resource metering primitives VPR RLP GCI and Proof-of-Service execution receipts for CPU GPU and storage workloads. EconomicKernel record_pos_receipt workload_id cpu_ms gpu_shards bytes_stored VPR / RLP / GCI PoS Receipt p class opacity-80 Experimental foundation verified in code io/tests/beta_product_e2e.rs /code with zero hot-path overhead on the OpenRaft CFT control plane. /p"
+  },
+  {
+    "id": "lab-io-hardware-fabric",
+    "route": "/labs/nexus-io/hardware-fabric",
+    "path": "/_pages/labs/nexus-io/hardware-fabric.html",
+    "title": "Hardware Fabric (NXDF/NXHB)",
+    "category": "Labs",
+    "keywords": [
+      "leasemode",
+      "local",
+      "authority"
+    ],
+    "content": "Hardware Fabric NXDF/NXHB Evaluate consent-gated peripheral lease modes code Exclusive /code code Shared /code code ExclusiveRadio /code and strict capability intersection code C_effective C_req C_op C_IAM C_OS /code . C_effective C_req C_op C_IAM C_OS nNXDF v1 binary stream over NexusSharedArena SPSC v2 LeaseMode Local Authority p class opacity-80 Implemented in code io/src/hardware/fabric.rs /code code io/src/hardware/platform.rs /code and code io/src/ffi.rs /code code NXHB /code v1 . /p"
+  },
+  {
+    "id": "labs-nexus-io",
+    "route": "/labs/nexus-io",
+    "path": "/_pages/labs/nexus-io/index.html",
+    "title": "Nexus-IO",
+    "category": "Labs",
+    "keywords": [],
+    "content": "Nexus-IO Labs Category 8 Interactive Nexus-IO Labs Nexus-IO Distributed Runtime Labs Interactive sandboxes exploring OpenRaft voter quorum CellManager ExecutionManager lifecycles Nexus-DB multi-model queries BLAKE3 CAS storage CPU/GPU sharding distributed hardware leases economic metering and Nexus-MCP / Nexus-LSP tooling. Cell Manager Execution Explore CellLifecycleState transitions fail-closed CAS persistence and Wasm Container VM dispatch. Open Lab rarr Nexus-DB Engine Multi-Model Build SurrealQL Graph RELATE HNSW Vector PG v3 / MySQL v10 and Live SSE RYW barrier requests. Open Lab rarr Storage CAS BLAKE3 Simulate HRW placement bit-rot scrub peer repair and Argon2id XChaCha20-Poly1305 vaults. Open Lab rarr Mesh Quorum OpenRaft WG Test fail-closed voter-only WAL quorum with non-voting mobile learners and PQ-WireGuard peer links. Open Lab rarr CPU/GPU SHM Arena ZCZS Compute Plan concurrent wgpu shader map shards and inspect cross-process SPSC ABI v2 shared-memory rings. Open Lab rarr Hardware Fabric NXDF / NXHB Evaluate Exclusive/Shared/ExclusiveRadio leases and C_effective C_req C_op C_IAM C_OS. Open Lab rarr Digital Economy VPR / RLP / GCI Model CPU/GPU shard metering Proof-of-Service receipts and settlement accounting. Open Lab rarr MCP LSP Tooling AI IDE Test Nexus-MCP 2025-03-26 read-only vs. mutation guardrails and Nexus-LSP diagnostics. Open Lab rarr"
+  },
+  {
+    "id": "lab-io-mcp-lsp",
+    "route": "/labs/nexus-io/mcp-lsp",
+    "path": "/_pages/labs/nexus-io/mcp-lsp.html",
+    "title": "Nexus-MCP & Nexus-LSP",
+    "category": "Labs",
+    "keywords": [
+      "--allow-mutations",
+      "init-config"
+    ],
+    "content": "Nexus-MCP Nexus-LSP Test code nexus mcp serve /code read-only default vs. code --allow-mutations /code tool guardrails and code nexus lsp serve /code diagnostics for code nexus.toml /code SurrealQL and Nexus-UX HTML. nexus mcp serve --stdio --allow-mutations nnexus lsp serve --stdio --allow-mutations init-config p class opacity-80 Implemented in code io/crates/nexus-mcp /code and code io/crates/nexus-lsp /code with IDE configs in code editors/ /code and code plugins/aerea-nexus/ /code . /p"
+  },
+  {
+    "id": "lab-io-mesh",
+    "route": "/labs/nexus-io/mesh",
+    "path": "/_pages/labs/nexus-io/mesh.html",
+    "title": "Mesh & OpenRaft Quorum",
+    "category": "Labs",
+    "keywords": [
+      "voter_ids",
+      "learners"
+    ],
+    "content": "Mesh OpenRaft Quorum Simulate OpenRaft CFT voter quorum with non-voting mobile learners proving learners never count toward quorum alongside P2P WireGuard PQ PSK links. compute_wal_quorum_plan local_raft_id voter_ids - Result voter_ids learners p class opacity-80 Enforced in code io/src/daemon/nexus_db_plane.rs /code and backed by live WireGuard code nexus0 /code / Android code VpnService /code / iOS code NEPacketTunnelProvider /code . /p"
+  },
+  {
+    "id": "lab-io-nexus-db",
+    "route": "/labs/nexus-io/nexus-db",
+    "path": "/_pages/labs/nexus-io/nexus-db.html",
+    "title": "Nexus-DB Multi-Model",
+    "category": "Labs",
+    "keywords": [
+      "x-nexus-min-commit-pos",
+      "last-event-id"
+    ],
+    "content": "Nexus-DB Multi-Model Explore multi-model queries SurrealQL Graph RELATE HNSW Vector PG v3 MySQL v10 and Read-Your-Writes consistency barriers on the unified code Nexus-DB /code engine. POST /api/v1/db/query X-Nexus-Min-Commit-Pos group term lsn nGET /api/v1/db/live Last-Event-ID group term lsn X-Nexus-Min-Commit-Pos Last-Event-ID p class opacity-80 Single embedded code redb /code ACID engine committing code nexus_wal /code and code nexus_kv /code atomically with term-fenced binary replication. /p"
+  },
+  {
+    "id": "lab-io-storage",
+    "route": "/labs/nexus-io/storage",
+    "path": "/_pages/labs/nexus-io/storage.html",
+    "title": "Storage & BLAKE3 CAS",
+    "category": "Labs",
+    "keywords": [
+      "cid",
+      "scrub_and_repair_bucket"
+    ],
+    "content": "Storage BLAKE3 CAS Explore BLAKE3 content-addressed storage code CasStore /code HRW placement tamper detection anti-entropy peer healing and Argon2id XChaCha20-Poly1305 vaults. CasStore scrub_and_repair_bucket bucket peer_fetcher CID scrub_and_repair_bucket p class opacity-80 Binary blobs move over raw zero-copy HTTP/mesh routes code /mesh/v1/blobs/ /code outside OpenRaft. /p"
   },
   {
     "id": "lab-scope-auth",

@@ -11,24 +11,68 @@
   {
     "id": "platform-nexus-io",
     "route": "/platform/nexus-io",
-    "path": "/_pages/platform/nexus-io.html",
-    "title": "Nexus-IO Runtime",
+    "path": "/_pages/platform/nexus-io/index.html",
+    "title": "Nexus-IO",
     "icon": "material-symbols-light:hub-outline",
     "order": 1,
     "parent": null,
     "category": "Platform",
     "keywords": [
       "nexus-io",
-      "wireguard",
+      "distributed",
+      "runtime",
       "openraft",
-      "mesh",
-      "gpu",
+      "wireguard",
+      "nexus-db",
+      "storage",
+      "hardware",
+      "iam",
+      "economy",
+      "mcp",
+      "lsp"
+    ]
+  },
+  {
+    "id": "platform-nexus-io-overview",
+    "route": "/platform/nexus-io/overview",
+    "path": "/_pages/platform/nexus-io/overview.html",
+    "title": "IO & Cell Manager Overview",
+    "icon": "material-symbols-light:deployed-code-outline",
+    "order": 1,
+    "parent": "/platform/nexus-io",
+    "category": "Platform",
+    "keywords": [
+      "nexus-io",
+      "cell",
+      "manager",
+      "execution",
+      "manager",
       "wasm",
       "container",
       "vm",
-      "hardware",
-      "android",
-      "ios"
+      "openraft",
+      "gpu",
+      "isolation"
+    ]
+  },
+  {
+    "id": "platform-nexus-ux-overview",
+    "route": "/platform/nexus-ux/overview",
+    "path": "/_pages/platform/nexus-ux/overview.html",
+    "title": "Framework Overview",
+    "icon": "material-symbols-light:auto-awesome-mosaic-outline",
+    "order": 1,
+    "parent": "/platform/nexus-ux",
+    "category": "Platform",
+    "keywords": [
+      "nexus-ux",
+      "framework",
+      "overview",
+      "zczs",
+      "html-first",
+      "webview",
+      "csp",
+      "mutationobserver"
     ]
   },
   {
@@ -90,6 +134,21 @@
     ]
   },
   {
+    "id": "lab-io-cell-manager",
+    "route": "/labs/nexus-io/cell-manager",
+    "path": "/_pages/labs/nexus-io/cell-manager.html",
+    "title": "Cell Manager & Execution",
+    "icon": "material-symbols-light:deployed-code-outline",
+    "order": 1,
+    "parent": "/labs/nexus-io",
+    "category": "Labs",
+    "keywords": [
+      "cellpolicy",
+      "backendkind",
+      "restore_persisted_workloads"
+    ]
+  },
+  {
     "id": "lab-scope-media",
     "route": "/labs/scopes/media",
     "path": "/_pages/labs/scopes/media.html",
@@ -130,13 +189,13 @@
     "category": "Docs"
   },
   {
-    "id": "platform-nexus-db",
-    "route": "/platform/nexus-db",
-    "path": "/_pages/platform/nexus-db.html",
-    "title": "Nexus-DB Engine",
+    "id": "platform-nexus-io-db",
+    "route": "/platform/nexus-io/db",
+    "path": "/_pages/platform/nexus-io/db.html",
+    "title": "DB Engine",
     "icon": "material-symbols-light:database-outline",
     "order": 2,
-    "parent": null,
+    "parent": "/platform/nexus-io",
     "category": "Platform",
     "keywords": [
       "nexus-db",
@@ -150,6 +209,50 @@
       "wal",
       "replication",
       "sharding"
+    ]
+  },
+  {
+    "id": "platform-nexus-ux-engine",
+    "route": "/platform/nexus-ux/engine",
+    "path": "/_pages/platform/nexus-ux/engine.html",
+    "title": "Engine",
+    "icon": "material-symbols-light:memory",
+    "order": 2,
+    "parent": "/platform/nexus-ux",
+    "category": "Platform",
+    "keywords": [
+      "nexus-ux",
+      "engine",
+      "reactivity",
+      "signalheap",
+      "readonly",
+      "reflect",
+      "scope",
+      "evaluator",
+      "scheduler",
+      "reconciler",
+      "topology"
+    ]
+  },
+  {
+    "id": "platform-nexus-ux",
+    "route": "/platform/nexus-ux",
+    "path": "/_pages/platform/nexus-ux/index.html",
+    "title": "Nexus-UX",
+    "icon": "material-symbols-light:code-blocks-outline",
+    "order": 2,
+    "parent": null,
+    "category": "Platform",
+    "keywords": [
+      "nexus-ux",
+      "html-first",
+      "reactive",
+      "zczs",
+      "tailwind",
+      "engine",
+      "modules",
+      "directives",
+      "labs"
     ]
   },
   {
@@ -234,6 +337,20 @@
     "category": "Labs"
   },
   {
+    "id": "lab-io-nexus-db",
+    "route": "/labs/nexus-io/nexus-db",
+    "path": "/_pages/labs/nexus-io/nexus-db.html",
+    "title": "Nexus-DB Multi-Model",
+    "icon": "material-symbols-light:database-outline",
+    "order": 2,
+    "parent": "/labs/nexus-io",
+    "category": "Labs",
+    "keywords": [
+      "x-nexus-min-commit-pos",
+      "last-event-id"
+    ]
+  },
+  {
     "id": "lab-scope-container",
     "route": "/labs/scopes/container",
     "path": "/_pages/labs/scopes/container.html",
@@ -273,23 +390,45 @@
     "category": "Docs"
   },
   {
-    "id": "platform-nexus-ux",
-    "route": "/platform/nexus-ux",
-    "path": "/_pages/platform/nexus-ux.html",
-    "title": "Nexus-UX Framework",
-    "icon": "material-symbols-light:code-blocks-outline",
+    "id": "platform-nexus-io-storage",
+    "route": "/platform/nexus-io/storage",
+    "path": "/_pages/platform/nexus-io/storage.html",
+    "title": "Storage",
+    "icon": "material-symbols-light:hard-drive-outline",
     "order": 3,
-    "parent": null,
+    "parent": "/platform/nexus-io",
+    "category": "Platform",
+    "keywords": [
+      "storage",
+      "cas",
+      "blake3",
+      "hrw",
+      "s3",
+      "blobbridge",
+      "bit-rot",
+      "scrub",
+      "vault",
+      "e2ee",
+      "xchacha20"
+    ]
+  },
+  {
+    "id": "platform-nexus-ux-modules",
+    "route": "/platform/nexus-ux/modules",
+    "path": "/_pages/platform/nexus-ux/modules.html",
+    "title": "Modules",
+    "icon": "material-symbols-light:extension-outline",
+    "order": 3,
+    "parent": "/platform/nexus-ux",
     "category": "Platform",
     "keywords": [
       "nexus-ux",
-      "html-first",
-      "reactive",
-      "zczs",
-      "tailwind",
+      "modules",
+      "attributes",
+      "modifiers",
+      "scopes",
+      "sprites",
       "directives",
-      "signals",
-      "readonly",
       "labs"
     ]
   },
@@ -343,6 +482,20 @@
     ]
   },
   {
+    "id": "lab-io-storage",
+    "route": "/labs/nexus-io/storage",
+    "path": "/_pages/labs/nexus-io/storage.html",
+    "title": "Storage & BLAKE3 CAS",
+    "icon": "material-symbols-light:hard-drive-outline",
+    "order": 3,
+    "parent": "/labs/nexus-io",
+    "category": "Labs",
+    "keywords": [
+      "cid",
+      "scrub_and_repair_bucket"
+    ]
+  },
+  {
     "id": "lab-scope-auth",
     "route": "/labs/scopes/auth",
     "path": "/_pages/labs/scopes/auth.html",
@@ -391,26 +544,46 @@
     "category": "Docs"
   },
   {
-    "id": "platform-nexus-iam",
-    "route": "/platform/nexus-iam",
-    "path": "/_pages/platform/nexus-iam.html",
-    "title": "Nexus-IAM & Security",
-    "icon": "material-symbols-light:shield-lock-outline",
+    "id": "platform-nexus-io-mesh",
+    "route": "/platform/nexus-io/mesh",
+    "path": "/_pages/platform/nexus-io/mesh.html",
+    "title": "Mesh Scaling",
+    "icon": "material-symbols-light:lan-outline",
     "order": 4,
-    "parent": null,
+    "parent": "/platform/nexus-io",
     "category": "Platform",
     "keywords": [
-      "nexus-iam",
-      "oauth",
-      "oidc",
-      "webauthn",
-      "passkeys",
-      "scim",
-      "saml",
-      "post-quantum",
-      "ml-kem",
-      "ml-dsa",
-      "argon2id"
+      "mesh",
+      "wireguard",
+      "openraft",
+      "scaling",
+      "stun",
+      "roaming",
+      "relay",
+      "crdt",
+      "placement",
+      "healing",
+      "pq-psk"
+    ]
+  },
+  {
+    "id": "platform-nexus-ux-install",
+    "route": "/platform/nexus-ux/install",
+    "path": "/_pages/platform/nexus-ux/install.html",
+    "title": "Install & Quickstart",
+    "icon": "material-symbols-light:rocket-launch",
+    "order": 4,
+    "parent": "/platform/nexus-ux",
+    "category": "Platform",
+    "keywords": [
+      "nexus-ux",
+      "install",
+      "quickstart",
+      "zero-build",
+      "deno",
+      "html",
+      "bundle",
+      "benchmark"
     ]
   },
   {
@@ -474,6 +647,20 @@
     ]
   },
   {
+    "id": "lab-io-mesh",
+    "route": "/labs/nexus-io/mesh",
+    "path": "/_pages/labs/nexus-io/mesh.html",
+    "title": "Mesh & OpenRaft Quorum",
+    "icon": "material-symbols-light:lan-outline",
+    "order": 4,
+    "parent": "/labs/nexus-io",
+    "category": "Labs",
+    "keywords": [
+      "voter_ids",
+      "learners"
+    ]
+  },
+  {
     "id": "lab-scope-native",
     "route": "/labs/scopes/native",
     "path": "/_pages/labs/scopes/native.html",
@@ -522,26 +709,29 @@
     "category": "Docs"
   },
   {
-    "id": "platform-tooling",
-    "route": "/platform/tooling",
-    "path": "/_pages/platform/tooling.html",
-    "title": "Nexus-MCP & Nexus-LSP",
-    "icon": "material-symbols-light:build-outline",
+    "id": "platform-nexus-io-hardware",
+    "route": "/platform/nexus-io/hardware",
+    "path": "/_pages/platform/nexus-io/hardware.html",
+    "title": "Hardware",
+    "icon": "material-symbols-light:developer-board-outline",
     "order": 5,
-    "parent": null,
+    "parent": "/platform/nexus-io",
     "category": "Platform",
     "keywords": [
-      "nexus-mcp",
-      "nexus-lsp",
-      "ide",
-      "vscode",
-      "antigravity",
-      "neovim",
-      "zed",
-      "jetbrains",
-      "ai",
-      "agent",
-      "completions"
+      "hardware",
+      "peripherals",
+      "leases",
+      "nxdf",
+      "nxhb",
+      "shared",
+      "arena",
+      "spsc",
+      "audio",
+      "camera",
+      "bluetooth",
+      "gpio",
+      "ui",
+      "delegation"
     ]
   },
   {
@@ -582,6 +772,30 @@
     ]
   },
   {
+    "id": "lab-io-compute-gpu",
+    "route": "/labs/nexus-io/compute-gpu",
+    "path": "/_pages/labs/nexus-io/compute-gpu.html",
+    "title": "CPU/GPU & SHM Arena",
+    "icon": "material-symbols-light:memory",
+    "order": 5,
+    "parent": "/labs/nexus-io",
+    "category": "Labs",
+    "keywords": [
+      "max_shards",
+      "shm_ring_version"
+    ]
+  },
+  {
+    "id": "labs-nexus-io",
+    "route": "/labs/nexus-io",
+    "path": "/_pages/labs/nexus-io/index.html",
+    "title": "Nexus-IO",
+    "icon": "material-symbols-light:hub-outline",
+    "order": 5,
+    "parent": null,
+    "category": "Labs"
+  },
+  {
     "id": "lab-scope-os",
     "route": "/labs/scopes/os",
     "path": "/_pages/labs/scopes/os.html",
@@ -619,24 +833,26 @@
     "category": "Docs"
   },
   {
-    "id": "platform-download",
-    "route": "/platform/download",
-    "path": "/_pages/platform/download.html",
-    "title": "Install & Quickstart",
-    "icon": "material-symbols-light:download",
+    "id": "platform-nexus-io-iam",
+    "route": "/platform/nexus-io/iam",
+    "path": "/_pages/platform/nexus-io/iam.html",
+    "title": "IAM & Security",
+    "icon": "material-symbols-light:shield-lock-outline",
     "order": 6,
-    "parent": null,
+    "parent": "/platform/nexus-io",
     "category": "Platform",
     "keywords": [
-      "install",
-      "download",
-      "quickstart",
-      "cli",
-      "powershell",
-      "bash",
-      "completions",
-      "source",
-      "build"
+      "nexus-iam",
+      "oauth",
+      "oidc",
+      "webauthn",
+      "passkeys",
+      "scim",
+      "saml",
+      "post-quantum",
+      "ml-kem",
+      "ml-dsa",
+      "argon2id"
     ]
   },
   {
@@ -691,6 +907,21 @@
     ]
   },
   {
+    "id": "lab-io-hardware-fabric",
+    "route": "/labs/nexus-io/hardware-fabric",
+    "path": "/_pages/labs/nexus-io/hardware-fabric.html",
+    "title": "Hardware Fabric (NXDF/NXHB)",
+    "icon": "material-symbols-light:developer-board-outline",
+    "order": 6,
+    "parent": "/labs/nexus-io",
+    "category": "Labs",
+    "keywords": [
+      "leasemode",
+      "local",
+      "authority"
+    ]
+  },
+  {
     "id": "lab-scope-view",
     "route": "/labs/scopes/view",
     "path": "/_pages/labs/scopes/view.html",
@@ -721,6 +952,30 @@
       "format",
       "value",
       "pattern"
+    ]
+  },
+  {
+    "id": "platform-nexus-io-economy",
+    "route": "/platform/nexus-io/economy",
+    "path": "/_pages/platform/nexus-io/economy.html",
+    "title": "Digital Economy",
+    "icon": "material-symbols-light:account-balance-wallet-outline",
+    "order": 7,
+    "parent": "/platform/nexus-io",
+    "category": "Platform",
+    "keywords": [
+      "economy",
+      "digital",
+      "economy",
+      "vpr",
+      "rlp",
+      "gci",
+      "metering",
+      "proof",
+      "of",
+      "service",
+      "settlement",
+      "accounting"
     ]
   },
   {
@@ -763,6 +1018,23 @@
     ]
   },
   {
+    "id": "lab-io-economy",
+    "route": "/labs/nexus-io/economy",
+    "path": "/_pages/labs/nexus-io/economy.html",
+    "title": "Digital Economy Metering",
+    "icon": "material-symbols-light:account-balance-wallet-outline",
+    "order": 7,
+    "parent": "/labs/nexus-io",
+    "category": "Labs",
+    "keywords": [
+      "vpr",
+      "rlp",
+      "gci",
+      "pos",
+      "receipt"
+    ]
+  },
+  {
     "id": "lab-sprite-mcp",
     "route": "/labs/sprites/mcp",
     "path": "/_pages/labs/sprites/mcp.html",
@@ -776,6 +1048,28 @@
       "sample",
       "payload",
       "tools"
+    ]
+  },
+  {
+    "id": "platform-nexus-io-tooling",
+    "route": "/platform/nexus-io/tooling",
+    "path": "/_pages/platform/nexus-io/tooling.html",
+    "title": "MCP & LSP",
+    "icon": "material-symbols-light:build-outline",
+    "order": 8,
+    "parent": "/platform/nexus-io",
+    "category": "Platform",
+    "keywords": [
+      "nexus-mcp",
+      "nexus-lsp",
+      "ide",
+      "vscode",
+      "antigravity",
+      "neovim",
+      "zed",
+      "jetbrains",
+      "ai",
+      "agent"
     ]
   },
   {
@@ -805,6 +1099,20 @@
     ]
   },
   {
+    "id": "lab-io-mcp-lsp",
+    "route": "/labs/nexus-io/mcp-lsp",
+    "path": "/_pages/labs/nexus-io/mcp-lsp.html",
+    "title": "Nexus-MCP & Nexus-LSP",
+    "icon": "material-symbols-light:build-outline",
+    "order": 8,
+    "parent": "/labs/nexus-io",
+    "category": "Labs",
+    "keywords": [
+      "--allow-mutations",
+      "init-config"
+    ]
+  },
+  {
     "id": "lab-sprite-periodicsync",
     "route": "/labs/sprites/periodicsync",
     "path": "/_pages/labs/sprites/periodicsync.html",
@@ -818,6 +1126,28 @@
       "register",
       "tag",
       "options"
+    ]
+  },
+  {
+    "id": "platform-nexus-io-install",
+    "route": "/platform/nexus-io/install",
+    "path": "/_pages/platform/nexus-io/install.html",
+    "title": "Install & Quickstart",
+    "icon": "material-symbols-light:download",
+    "order": 9,
+    "parent": "/platform/nexus-io",
+    "category": "Platform",
+    "keywords": [
+      "install",
+      "quickstart",
+      "nexus-io",
+      "cli",
+      "cargo",
+      "core",
+      "full",
+      "powershell",
+      "bash",
+      "completions"
     ]
   },
   {

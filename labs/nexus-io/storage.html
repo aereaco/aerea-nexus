@@ -1,0 +1,29 @@
+<head>
+  <title>Storage & BLAKE3 CAS</title>
+  <meta name="id" content="lab-io-storage">
+  <meta name="route" content="/labs/nexus-io/storage">
+  <meta name="icon" content="material-symbols-light:hard-drive-outline">
+  <meta name="order" content="3">
+  <meta name="category" content="Labs">
+  <meta name="parent" content="/labs/nexus-io">
+</head>
+
+<div class="w-full h-full flex-1 flex flex-col min-h-0" data-signal="{
+    doc: {
+      Title: 'Storage Fabric, Bit-Rot Scrub & E2EE Vault',
+      Category: 'Nexus-IO',
+      Icon: 'material-symbols-light:hard-drive-outline',
+      Description: 'Explore BLAKE3 content-addressed storage (&lt;code&gt;CasStore&lt;/code&gt;), HRW placement, tamper detection &amp; anti-entropy peer healing, and Argon2id + XChaCha20-Poly1305 vaults.',
+      Syntax: 'CasStore::scrub_and_repair_bucket(bucket, peer_fetcher)',
+      Params: [
+        { name: 'CID', type: 'BLAKE3 Hex', default: 'blake3:...', description: 'Immutable content digest verified on every read and background scrub.' },
+        { name: 'scrub_and_repair_bucket()', type: 'Anti-Entropy', default: 'Fail-Closed', description: 'Detects corrupted on-disk blocks and heals verified replicas from healthy mesh peers.' }
+      ],
+      SourceModule: '/io/src/storage/cas_store.rs',
+      SnippetModule: '/_pages/labs/nexus-io/storage.html',
+      Extensibility: '&lt;p class=&quot;opacity-80&quot;&gt;Binary blobs move over raw zero-copy HTTP/mesh routes (&lt;code&gt;/mesh/v1/blobs/*&lt;/code&gt;) outside OpenRaft.&lt;/p&gt;',
+      Snippet: '&lt;div data-signal=&quot;{ corrupted: false, peerHealthy: true, status: \'All BLAKE3 digests verified\' }&quot; class=&quot;space-y-4&quot;&gt;\n  &lt;div class=&quot;flex flex-wrap gap-2&quot;&gt;\n    &lt;button class=&quot;btn btn-xs btn-error btn-outline&quot; data-on-click=&quot;corrupted = true; status = \'Disk block flipped — local BLAKE3 mismatch!\'&quot;&gt;Inject Bit-Rot&lt;/button&gt;\n    &lt;button class=&quot;btn btn-xs btn-primary&quot; data-on-click=&quot;if (!corrupted) { status = \'Scrub OK: 0 corrupted blobs\'; } else if (peerHealthy) { corrupted = false; status = \'Scrub detected tamper -&gt; fetched verified BLAKE3 blob from HRW peer -&gt; Healed!\'; } else { status = \'Fail-Closed: corrupted and no healthy peer replica\'; }&quot;&gt;Run scrub_and_repair_bucket()&lt;/button&gt;\n  &lt;/div&gt;\n  &lt;div class=&quot;p-3 rounded-xl bg-base-200 font-mono text-xs&quot; data-bind=&quot;status&quot;&gt;&lt;/div&gt;\n&lt;/div&gt;'
+    }
+  }">
+  <div data-component="'_components/lab-viewer.html'" class="w-full h-full flex-1 flex flex-col min-h-0"></div>
+</div>

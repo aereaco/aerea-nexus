@@ -609,6 +609,7 @@ async function publishToCloudflare(opts: { projectName?: string; branch?: string
     await copyTreeInto(path.join(cwd, "shell"), tempStageDir);
     await copyTreeInto(path.join(cwd, "site"), tempStageDir);
     await copyTreeInto(path.join(cwd, "platform", "_components"), path.join(tempStageDir, "_components"));
+    await copyTreeInto(path.join(cwd, "labs", "_components"), path.join(tempStageDir, "_components"));
     await copyTreeInto(path.join(cwd, "platform", "_internal"), path.join(tempStageDir, "_internal"));
     for (const mod of ["iam", "profile", "flow", "builder"]) {
       await copyTreeInto(path.join(cwd, "platform", mod), path.join(tempStageDir, "_pages", "apps", mod));

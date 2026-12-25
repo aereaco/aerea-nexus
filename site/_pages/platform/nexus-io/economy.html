@@ -1,0 +1,56 @@
+<head>
+  <title>Digital Economy</title>
+  <meta name="id" content="platform-nexus-io-economy">
+  <meta name="route" content="/platform/nexus-io/economy">
+  <meta name="icon" content="material-symbols-light:account-balance-wallet-outline">
+  <meta name="order" content="7">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-io">
+  <meta name="keywords" content="economy, digital economy, vpr, rlp, gci, metering, proof of service, settlement, accounting">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <span class="badge badge-primary badge-sm font-mono uppercase">Nexus-IO • Economic Kernel</span>
+        <span class="badge badge-warning badge-sm font-mono">Experimental Foundation</span>
+      </div>
+      <a href="/labs/nexus-io/economy" data-tab-title="Lab: Digital Economy" class="btn btn-xs btn-outline btn-primary gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> Open Digital Economy Lab &rarr;
+      </a>
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Digital Economy &amp; Resource Metering</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      Built-in resource accounting and peer-to-peer compute metering enabling nodes to track CPU, GPU, storage, and
+      bandwidth contributions transparently without external billing silos.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <div class="text-xs font-mono font-bold uppercase text-primary">VPR / RLP / GCI Metering</div>
+      <h2 class="text-base font-bold">Verified Resource Telemetry</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Meters compute execution (CPU &amp; GPU shards), storage locality, and network relays under deterministic
+        verified pricing &amp; resource-load accounting primitives.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <div class="text-xs font-mono font-bold uppercase text-secondary">Proof-of-Service (PoS)</div>
+      <h2 class="text-base font-bold">Signed Execution Receipts</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Cryptographically binds completed Wasm and GPU shard receipts to host identities and execution authorizations,
+        tested end-to-end inside the 3-node Beta E2E suite.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <div class="text-xs font-mono font-bold uppercase text-accent">Opt-In Settlement Layer</div>
+      <h2 class="text-base font-bold">Zero Hot-Path Overhead</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Runs cleanly alongside the 1-RTT OpenRaft CFT control plane; optional multi-party BFT settlement zones remain
+        strictly opt-in post-Beta so standard workloads incur 0% latency penalty.
+      </p>
+    </div>
+  </div>
+</div>

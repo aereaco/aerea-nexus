@@ -1,0 +1,55 @@
+<head>
+  <title>Hardware</title>
+  <meta name="id" content="platform-nexus-io-hardware">
+  <meta name="route" content="/platform/nexus-io/hardware">
+  <meta name="icon" content="material-symbols-light:developer-board-outline">
+  <meta name="order" content="5">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-io">
+  <meta name="keywords" content="hardware, peripherals, leases, nxdf, nxhb, shared arena, spsc, audio, camera, bluetooth, gpio, ui delegation">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="badge badge-warning badge-sm font-mono uppercase">Nexus-IO • Universal Distributed Hardware Fabric</span>
+      <a href="/labs/nexus-io/hardware-fabric" data-tab-title="Lab: Hardware Fabric" class="btn btn-xs btn-outline btn-warning gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> Open Hardware Fabric Lab &rarr;
+      </a>
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Distributed Hardware &amp; Native Platform Fabric</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      Physical peripherals are never modeled as generic compute slots. Nexus-IO coordinates cameras, audio, Bluetooth,
+      serial, SPI, and GPIO through consent-gated leases, zero-copy binary streaming (<code>NXDF</code> v1), and a
+      strict 3-layer native host boundary (<code>NXHB</code> v1).
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <div class="text-xs font-mono font-bold uppercase text-warning">Peripheral Lease Semantics</div>
+      <h2 class="text-base font-bold">Exclusive • Shared • ExclusiveRadio</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Effective authorization strictly intersects <code>C_effective = C_req ∩ C_op ∩ C_IAM ∩ C_OS</code>. Local host
+        presence, OS permissions, user consent, and physical disconnect always supersede mesh leases.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <div class="text-xs font-mono font-bold uppercase text-primary">Zero-Copy Data Plane</div>
+      <h2 class="text-base font-bold">NXDF v1 &amp; SPSC v2 Rings</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Streams raw binary device frames across <code>NexusSharedArena</code> cross-process SPSC ABI v2 rings with
+        explicit TX/RX separation, partial-write fault fencing, and opt-in mesh clock synchronization.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2">
+      <div class="text-xs font-mono font-bold uppercase text-secondary">Thin OS Adapters</div>
+      <h2 class="text-base font-bold">NXHB v1 &amp; ui.present</h2>
+      <p class="text-xs text-base-content/75 leading-relaxed">
+        Keeps <strong>Native UI Delegation</strong> (<code>web | native | auto | fallback</code>), <strong>OS Capabilities</strong>,
+        and <strong>Physical Hardware</strong> cleanly separated across Windows, macOS, Linux, Android (JNI), and iOS
+        (XCFramework).
+      </p>
+    </div>
+  </div>
+</div>

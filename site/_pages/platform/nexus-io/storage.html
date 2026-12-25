@@ -1,0 +1,45 @@
+<head>
+  <title>Storage</title>
+  <meta name="id" content="platform-nexus-io-storage">
+  <meta name="route" content="/platform/nexus-io/storage">
+  <meta name="icon" content="material-symbols-light:hard-drive-outline">
+  <meta name="order" content="3">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-io">
+  <meta name="keywords" content="storage, cas, blake3, hrw, s3, blobbridge, bit-rot, scrub, vault, e2ee, xchacha20">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="badge badge-accent badge-sm font-mono uppercase">Nexus-IO • Distributed Content-Addressed Storage</span>
+      <a href="/labs/nexus-io/storage" data-tab-title="Lab: Storage & CAS" class="btn btn-xs btn-outline btn-accent gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> Open Storage Lab &rarr;
+      </a>
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Distributed Storage Fabric</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      <code>CasStore</code> and <code>BlobBridge</code> own all binary blobs, OCI/Wasm artifacts, snapshots, and
+      zero-knowledge encrypted user vaults — strictly outside OpenRaft's consensus log for zero-copy raw byte movement.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-2">
+      <h2 class="font-bold text-sm text-primary">BLAKE3 Content Addressing</h2>
+      <p class="text-xs text-base-content/75">Every artifact, cell snapshot, and object is addressed and verified by its cryptographic BLAKE3 CID.</p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-2">
+      <h2 class="font-bold text-sm text-secondary">HRW Placement &amp; Locality</h2>
+      <p class="text-xs text-base-content/75">Highest Random Weight (HRW) rendezvous hashing places replicas deterministically and guides compute locality.</p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-2">
+      <h2 class="font-bold text-sm text-accent">Bit-Rot Scrub &amp; Repair</h2>
+      <p class="text-xs text-base-content/75"><code>scrub_and_repair_bucket()</code> detects on-disk tampering/bit-rot and self-heals verified bytes from healthy peers.</p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-5 space-y-2">
+      <h2 class="font-bold text-sm text-info">S3 API &amp; E2EE Vault</h2>
+      <p class="text-xs text-base-content/75">S3-compatible bucket/object proxy plus zero-knowledge client-encrypted vaults using Argon2id + XChaCha20-Poly1305.</p>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,80 @@
+<head>
+  <title>MCP & LSP</title>
+  <meta name="id" content="platform-nexus-io-tooling">
+  <meta name="route" content="/platform/nexus-io/tooling">
+  <meta name="icon" content="material-symbols-light:build-outline">
+  <meta name="order" content="8">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-io">
+  <meta name="keywords" content="nexus-mcp, nexus-lsp, ide, vscode, antigravity, neovim, zed, jetbrains, ai, agent">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-8 pb-12" data-signal="{ ideTab: 'antigravity' }">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="badge badge-warning badge-sm font-mono uppercase">Nexus-IO • Native Rust AI &amp; IDE Tooling</span>
+      <a href="/labs/nexus-io/mcp-lsp" data-tab-title="Lab: MCP & LSP" class="btn btn-xs btn-outline btn-warning gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> Open MCP &amp; LSP Lab &rarr;
+      </a>
+    </div>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Nexus-MCP &amp; Nexus-LSP</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      Feature-gated Rust crates (<code>ops-mcp</code>, <code>ops-lsp</code> — strictly excluded from <code>core</code>)
+      giving AI agents safe live cluster inspection and editors schema-backed diagnostics.
+    </p>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2.5">
+      <div class="badge badge-primary badge-xs font-mono">MCP 2025-03-26</div>
+      <h2 class="text-lg font-extrabold">Nexus-MCP Server (19 Tools)</h2>
+      <p class="text-xs text-base-content/80 leading-relaxed">
+        Runs over <code>stdio</code> or Streamable HTTP/SSE (<code>/mcp</code> with Origin check). Enforces
+        <strong>read-only by default</strong>; mutating operations require explicit <code>--allow-mutations</code>.
+      </p>
+    </div>
+    <div class="rounded-2xl bg-base-200/50 border border-base-content/10 p-6 space-y-2.5">
+      <div class="badge badge-secondary badge-xs font-mono">LSP 3.17</div>
+      <h2 class="text-lg font-extrabold">Nexus-LSP Language Server</h2>
+      <p class="text-xs text-base-content/80 leading-relaxed">
+        Validates <code>nexus.toml</code>, <code>nexus-db</code> SurrealQL queries, and Nexus-UX HTML directives using
+        the real Rust parsers and canonical schemas under <code>schemas/</code>.
+      </p>
+    </div>
+  </div>
+
+  <div class="rounded-2xl bg-base-200/40 border border-base-content/10 p-6 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 class="text-base font-extrabold">Multi-IDE Setup</h2>
+      <div class="flex flex-wrap gap-1.5">
+        <button type="button" class="btn btn-xs font-bold"
+          data-class="{ 'btn-primary': ideTab === 'antigravity', 'btn-ghost': ideTab !== 'antigravity' }"
+          data-on-click="ideTab = 'antigravity'">Antigravity</button>
+        <button type="button" class="btn btn-xs font-bold"
+          data-class="{ 'btn-secondary': ideTab === 'vscode', 'btn-ghost': ideTab !== 'vscode' }"
+          data-on-click="ideTab = 'vscode'">VS Code</button>
+        <button type="button" class="btn btn-xs font-bold"
+          data-class="{ 'btn-accent': ideTab === 'neovim', 'btn-ghost': ideTab !== 'neovim' }"
+          data-on-click="ideTab = 'neovim'">Neovim</button>
+        <button type="button" class="btn btn-xs font-bold"
+          data-class="{ 'btn-info': ideTab === 'zed', 'btn-ghost': ideTab !== 'zed' }"
+          data-on-click="ideTab = 'zed'">Zed / JetBrains</button>
+      </div>
+    </div>
+    <div data-show="ideTab === 'antigravity'" class="rounded-xl bg-base-300/80 p-4 font-mono text-xs space-y-1.5">
+      <div class="text-primary">nexus mcp init-config --client antigravity</div>
+      <div class="text-secondary">nexus mcp serve --stdio</div>
+    </div>
+    <div data-show="ideTab === 'vscode'" class="rounded-xl bg-base-300/80 p-4 font-mono text-xs space-y-1.5">
+      <div class="text-secondary">cd editors/vscode &amp;&amp; npm install &amp;&amp; npm run compile</div>
+      <div class="text-accent">nexus lsp serve --stdio</div>
+    </div>
+    <div data-show="ideTab === 'neovim'" class="rounded-xl bg-base-300/80 p-4 font-mono text-xs space-y-1.5">
+      <div class="text-accent">vim.lsp.config('nexus', { cmd = { 'nexus', 'lsp', 'serve', '--stdio' } })</div>
+      <div class="text-primary">vim.lsp.enable('nexus')</div>
+    </div>
+    <div data-show="ideTab === 'zed'" class="rounded-xl bg-base-300/80 p-4 font-mono text-xs space-y-1.5">
+      <div class="text-info">"lsp": { "nexus-lsp": { "binary": { "path": "nexus", "arguments": ["lsp", "serve", "--stdio"] } } }</div>
+    </div>
+  </div>
+</div>

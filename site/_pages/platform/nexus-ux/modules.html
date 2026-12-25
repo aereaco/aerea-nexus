@@ -1,0 +1,176 @@
+<head>
+  <title>Modules</title>
+  <meta name="id" content="platform-nexus-ux-modules">
+  <meta name="route" content="/platform/nexus-ux/modules">
+  <meta name="icon" content="material-symbols-light:extension-outline">
+  <meta name="order" content="3">
+  <meta name="category" content="Platform">
+  <meta name="parent" content="/platform/nexus-ux">
+  <meta name="keywords" content="nexus-ux, modules, attributes, modifiers, scopes, sprites, directives, labs">
+</head>
+
+<div class="max-w-7xl mx-auto w-full space-y-10 pb-12">
+  <div class="rounded-3xl bg-gradient-to-br from-base-200/90 via-base-100 to-base-200/50 p-8 border border-base-content/10 shadow-lg space-y-4">
+    <span class="badge badge-accent badge-sm font-mono uppercase">Nexus-UX • ux/src/modules/*</span>
+    <h1 class="text-3xl sm:text-4xl font-black tracking-tight">Nexus-UX Modules</h1>
+    <p class="text-sm sm:text-base text-base-content/80 leading-relaxed max-w-3xl">
+      Modules are lightweight declarative wrappers registered with the Nexus-UX engine. Every module family and
+      capability below links directly to its interactive Lab for hands-on experimentation and research.
+    </p>
+  </div>
+
+  <!-- 1. Attribute Directives -->
+  <section class="rounded-2xl bg-base-200/40 border border-base-content/10 p-6 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-xl font-extrabold text-primary">1. Attribute Directives (30)</h2>
+        <p class="text-xs text-base-content/70">Declarative HTML state, binding, control flow, routing, layout, and animation directives (<code>ux/src/modules/attributes/</code>).</p>
+      </div>
+      <a href="/labs/attributes" data-tab-title="Attributes Labs" class="btn btn-xs btn-primary gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> All 30 Attribute Labs &rarr;
+      </a>
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+      <div class="p-4 rounded-xl bg-base-100/70 border border-base-content/10 space-y-2">
+        <div class="font-bold text-primary">State &amp; Binding</div>
+        <div class="flex flex-wrap gap-1.5">
+          <a href="/labs/attributes/signal" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-signal</a>
+          <a href="/labs/attributes/bind" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-bind</a>
+          <a href="/labs/attributes/computed" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-computed</a>
+          <a href="/labs/attributes/effect" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-effect</a>
+          <a href="/labs/attributes/switcher" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-switcher</a>
+        </div>
+      </div>
+      <div class="p-4 rounded-xl bg-base-100/70 border border-base-content/10 space-y-2">
+        <div class="font-bold text-primary">Rendering &amp; Control Flow</div>
+        <div class="flex flex-wrap gap-1.5">
+          <a href="/labs/attributes/for" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-for</a>
+          <a href="/labs/attributes/if" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-if</a>
+          <a href="/labs/attributes/show" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-show</a>
+          <a href="/labs/attributes/html" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-html</a>
+          <a href="/labs/attributes/preserve" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-preserve</a>
+        </div>
+      </div>
+      <div class="p-4 rounded-xl bg-base-100/70 border border-base-content/10 space-y-2">
+        <div class="font-bold text-primary">Events, Styling &amp; Composition</div>
+        <div class="flex flex-wrap gap-1.5">
+          <a href="/labs/attributes/on" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-on-*</a>
+          <a href="/labs/attributes/class" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-class</a>
+          <a href="/labs/attributes/style" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-style</a>
+          <a href="/labs/attributes/stylesheet" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-stylesheet</a>
+          <a href="/labs/attributes/theme" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-theme</a>
+        </div>
+      </div>
+      <div class="p-4 rounded-xl bg-base-100/70 border border-base-content/10 space-y-2">
+        <div class="font-bold text-primary">Routing &amp; Components</div>
+        <div class="flex flex-wrap gap-1.5">
+          <a href="/labs/attributes/router" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-router</a>
+          <a href="/labs/attributes/route" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-route</a>
+          <a href="/labs/attributes/component" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-component</a>
+          <a href="/labs/attributes/import" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-import</a>
+          <a href="/labs/attributes/teleport" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-teleport</a>
+        </div>
+      </div>
+      <div class="p-4 rounded-xl bg-base-100/70 border border-base-content/10 space-y-2">
+        <div class="font-bold text-primary">Spatial, Motion &amp; UI</div>
+        <div class="flex flex-wrap gap-1.5">
+          <a href="/labs/attributes/drag" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-drag</a>
+          <a href="/labs/attributes/flow" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-flow</a>
+          <a href="/labs/attributes/raf" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-raf</a>
+          <a href="/labs/attributes/scrollbar" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-scrollbar</a>
+          <a href="/labs/attributes/mask" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-mask</a>
+        </div>
+      </div>
+      <div class="p-4 rounded-xl bg-base-100/70 border border-base-content/10 space-y-2">
+        <div class="font-bold text-primary">Content, PWA &amp; Diagnostics</div>
+        <div class="flex flex-wrap gap-1.5">
+          <a href="/labs/attributes/markdown" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-markdown</a>
+          <a href="/labs/attributes/pwa" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-pwa</a>
+          <a href="/labs/attributes/build" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-build</a>
+          <a href="/labs/attributes/assert" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-assert</a>
+          <a href="/labs/attributes/debug" class="badge badge-outline badge-primary hover:badge-primary font-mono">data-debug</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Event Modifiers -->
+  <section class="rounded-2xl bg-base-200/40 border border-base-content/10 p-6 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-xl font-extrabold text-secondary">2. Event Modifiers (15)</h2>
+        <p class="text-xs text-base-content/70">Composable event pipeline modifiers attached via <code>:modifier</code> or <code>_modifier</code> (<code>ux/src/modules/modifiers/</code>).</p>
+      </div>
+      <a href="/labs/modifiers" data-tab-title="Modifiers Labs" class="btn btn-xs btn-secondary gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> All 15 Modifier Labs &rarr;
+      </a>
+    </div>
+    <div class="flex flex-wrap gap-2 text-xs">
+      <a href="/labs/modifiers/prevent" class="badge badge-outline badge-secondary font-mono">_prevent</a>
+      <a href="/labs/modifiers/stop" class="badge badge-outline badge-secondary font-mono">_stop</a>
+      <a href="/labs/modifiers/self" class="badge badge-outline badge-secondary font-mono">_self</a>
+      <a href="/labs/modifiers/outside" class="badge badge-outline badge-secondary font-mono">_outside</a>
+      <a href="/labs/modifiers/once" class="badge badge-outline badge-secondary font-mono">_once</a>
+      <a href="/labs/modifiers/debounce" class="badge badge-outline badge-secondary font-mono">_debounce</a>
+      <a href="/labs/modifiers/throttle" class="badge badge-outline badge-secondary font-mono">_throttle</a>
+      <a href="/labs/modifiers/delay" class="badge badge-outline badge-secondary font-mono">_delay</a>
+      <a href="/labs/modifiers/hold" class="badge badge-outline badge-secondary font-mono">_hold</a>
+      <a href="/labs/modifiers/keys" class="badge badge-outline badge-secondary font-mono">_keys</a>
+      <a href="/labs/modifiers/window" class="badge badge-outline badge-secondary font-mono">_window</a>
+      <a href="/labs/modifiers/document" class="badge badge-outline badge-secondary font-mono">_document</a>
+      <a href="/labs/modifiers/morph" class="badge badge-outline badge-secondary font-mono">_morph</a>
+      <a href="/labs/modifiers/drag" class="badge badge-outline badge-secondary font-mono">_drag</a>
+      <a href="/labs/modifiers/zoom" class="badge badge-outline badge-secondary font-mono">_zoom</a>
+    </div>
+  </section>
+
+  <!-- 3. Reactive Scopes -->
+  <section class="rounded-2xl bg-base-200/40 border border-base-content/10 p-6 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-xl font-extrabold text-accent">3. Reactive Scopes (6)</h2>
+        <p class="text-xs text-base-content/70">Contextual environment rules evaluated reactively inside NEG expressions (<code>ux/src/modules/scopes/</code>).</p>
+      </div>
+      <a href="/labs/scopes" data-tab-title="Scopes Labs" class="btn btn-xs btn-accent gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> All 6 Scope Labs &rarr;
+      </a>
+    </div>
+    <div class="flex flex-wrap gap-2 text-xs">
+      <a href="/labs/scopes/media" class="badge badge-outline badge-accent font-mono">@media</a>
+      <a href="/labs/scopes/container" class="badge badge-outline badge-accent font-mono">@container</a>
+      <a href="/labs/scopes/auth" class="badge badge-outline badge-accent font-mono">@auth</a>
+      <a href="/labs/scopes/os" class="badge badge-outline badge-accent font-mono">@os</a>
+      <a href="/labs/scopes/view" class="badge badge-outline badge-accent font-mono">@view</a>
+      <a href="/labs/scopes/native" class="badge badge-outline badge-accent font-mono">@native</a>
+    </div>
+  </section>
+
+  <!-- 4. Injected Sprites -->
+  <section class="rounded-2xl bg-base-200/40 border border-base-content/10 p-6 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-xl font-extrabold text-info">4. Injected Sprites (15)</h2>
+        <p class="text-xs text-base-content/70">Built-in <code>$</code> helper utilities exposed inside every HTML expression (<code>ux/src/modules/sprites/</code>).</p>
+      </div>
+      <a href="/labs/sprites" data-tab-title="Sprites Labs" class="btn btn-xs btn-info gap-1">
+        <iconify-icon icon="material-symbols-light:science-outline"></iconify-icon> All 15 Sprite Labs &rarr;
+      </a>
+    </div>
+    <div class="flex flex-wrap gap-2 text-xs">
+      <a href="/labs/sprites/animate" class="badge badge-outline badge-info font-mono">$animate</a>
+      <a href="/labs/sprites/selector" class="badge badge-outline badge-info font-mono">$(selector)</a>
+      <a href="/labs/sprites/flow" class="badge badge-outline badge-info font-mono">$flow</a>
+      <a href="/labs/sprites/sql" class="badge badge-outline badge-info font-mono">$sql</a>
+      <a href="/labs/sprites/gql" class="badge badge-outline badge-info font-mono">$gql</a>
+      <a href="/labs/sprites/mcp" class="badge badge-outline badge-info font-mono">$mcp</a>
+      <a href="/labs/sprites/mask" class="badge badge-outline badge-info font-mono">$mask</a>
+      <a href="/labs/sprites/svg" class="badge badge-outline badge-info font-mono">$svg</a>
+      <a href="/labs/sprites/sw" class="badge badge-outline badge-info font-mono">$sw</a>
+      <a href="/labs/sprites/push" class="badge badge-outline badge-info font-mono">$push</a>
+      <a href="/labs/sprites/bgfetch" class="badge badge-outline badge-info font-mono">$bgfetch</a>
+      <a href="/labs/sprites/bgsync" class="badge badge-outline badge-info font-mono">$bgsync</a>
+      <a href="/labs/sprites/periodicsync" class="badge badge-outline badge-info font-mono">$periodicsync</a>
+      <a href="/labs/sprites/predictive" class="badge badge-outline badge-info font-mono">$predictive</a>
+    </div>
+  </section>
+</div>

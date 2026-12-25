@@ -1,0 +1,30 @@
+<head>
+  <title>Cell Manager & Execution</title>
+  <meta name="id" content="lab-io-cell-manager">
+  <meta name="route" content="/labs/nexus-io/cell-manager">
+  <meta name="icon" content="material-symbols-light:deployed-code-outline">
+  <meta name="order" content="1">
+  <meta name="category" content="Labs">
+  <meta name="parent" content="/labs/nexus-io">
+</head>
+
+<div class="w-full h-full flex-1 flex flex-col min-h-0" data-signal="{
+    doc: {
+      Title: 'Cell Manager & Execution',
+      Category: 'Nexus-IO',
+      Icon: 'material-symbols-light:deployed-code-outline',
+      Description: 'Interactive simulator for &lt;code&gt;CellManager&lt;/code&gt; lifecycle states, fail-closed CAS persistence, and unified &lt;code&gt;ExecutionManager&lt;/code&gt; dispatch across Wasm, Container, and VM runtimes.',
+      Syntax: 'CellManager::wake_workload(app, cell_id, CellPolicy::elastic_default(), CellWorkload::BackendRuntime { spec, auth, artifact_bytes })',
+      Params: [
+        { name: 'CellPolicy', type: 'Pinned | Elastic', default: 'Elastic(60s)', description: 'Governs CAS lease acquisition and idle hibernation to BlobBridge.' },
+        { name: 'BackendKind', type: 'Wasm | Container | Vm', default: 'Wasm', description: 'Dispatched uniformly through ExecutionManager with honest EnforcementProfile guarantees.' },
+        { name: 'restore_persisted_workloads()', type: 'Fail-Closed Result', default: 'Ok(0) if empty', description: 'Propagates storage I/O, corrupt JSON, invalid Base64, and unknown runtime errors without silent skips.' }
+      ],
+      SourceModule: '/io/src/js/cell.rs',
+      SnippetModule: '/_pages/labs/nexus-io/cell-manager.html',
+      Extensibility: '&lt;p class=&quot;opacity-80&quot;&gt;Implemented in &lt;code&gt;io/src/js/cell.rs&lt;/code&gt; and &lt;code&gt;io/src/execution/mod.rs&lt;/code&gt;. Persistence occurs durably in CAS before publishing to &lt;code&gt;CellManager::active&lt;/code&gt;.&lt;/p&gt;',
+      Snippet: '&lt;div data-signal=&quot;{ state: \'Declared\', backend: \'wasm\', casOk: true, log: \'Ready to wake cell\' }&quot; class=&quot;space-y-4&quot;&gt;\n  &lt;div class=&quot;flex flex-wrap gap-2 items-center&quot;&gt;\n    &lt;span class=&quot;badge badge-primary font-mono&quot; data-bind=&quot;\'State: \' + state&quot;&gt;&lt;/span&gt;\n    &lt;span class=&quot;badge badge-secondary font-mono&quot; data-bind=&quot;\'Backend: \' + backend&quot;&gt;&lt;/span&gt;\n    &lt;label class=&quot;label cursor-pointer gap-2 text-xs&quot;&gt;\n      &lt;input type=&quot;checkbox&quot; class=&quot;checkbox checkbox-xs checkbox-success&quot; data-bind=&quot;casOk&quot; /&gt;\n      CAS Persist Healthy\n    &lt;/label&gt;\n  &lt;/div&gt;\n  &lt;div class=&quot;join&quot;&gt;\n    &lt;button class=&quot;join-item btn btn-xs&quot; data-on-click=&quot;backend = \'wasm\'&quot;&gt;Wasm&lt;/button&gt;\n    &lt;button class=&quot;join-item btn btn-xs&quot; data-on-click=&quot;backend = \'container\'&quot;&gt;Container&lt;/button&gt;\n    &lt;button class=&quot;join-item btn btn-xs&quot; data-on-click=&quot;backend = \'vm\'&quot;&gt;VM&lt;/button&gt;\n  &lt;/div&gt;\n  &lt;div class=&quot;flex flex-wrap gap-2&quot;&gt;\n    &lt;button class=&quot;btn btn-xs btn-primary&quot; data-on-click=&quot;if (!casOk) { state = \'Failed\'; log = \'Fail-closed: CAS put_object rejected; cell NOT published to active\'; } else { state = \'Running\'; log = \'Persisted durably then launched via ExecutionManager (\' + backend + \')\'; }&quot;&gt;Wake Workload&lt;/button&gt;\n    &lt;button class=&quot;btn btn-xs btn-outline&quot; data-on-click=&quot;state = \'Hibernated\'; log = \'Snapshot persisted, backend terminated, CAS lease released\'&quot;&gt;Hibernate&lt;/button&gt;\n  &lt;/div&gt;\n  &lt;div class=&quot;p-3 rounded-xl bg-base-200 font-mono text-xs&quot; data-bind=&quot;log&quot;&gt;&lt;/div&gt;\n&lt;/div&gt;'
+    }
+  }">
+  <div data-component="'_components/lab-viewer.html'" class="w-full h-full flex-1 flex flex-col min-h-0"></div>
+</div>
