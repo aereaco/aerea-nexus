@@ -12,7 +12,7 @@
     "id": "platform-download",
     "route": "/platform/download",
     "path": "/_pages/platform/download.html",
-    "title": "Install &amp; Quickstart",
+    "title": "Install & Quickstart",
     "category": "Platform",
     "keywords": [
       "install",
@@ -52,7 +52,7 @@
     "id": "platform-nexus-iam",
     "route": "/platform/nexus-iam",
     "path": "/_pages/platform/nexus-iam.html",
-    "title": "Nexus-IAM &amp; Security",
+    "title": "Nexus-IAM & Security",
     "category": "Platform",
     "keywords": [
       "nexus-iam",
@@ -113,7 +113,7 @@
     "id": "platform-tooling",
     "route": "/platform/tooling",
     "path": "/_pages/platform/tooling.html",
-    "title": "Nexus-MCP &amp; Nexus-LSP",
+    "title": "Nexus-MCP & Nexus-LSP",
     "category": "Platform",
     "keywords": [
       "nexus-mcp",
