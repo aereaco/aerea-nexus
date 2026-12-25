@@ -298,6 +298,9 @@ class Scheduler {
     return { job, domain };
   }
 
+  private drainRunCounts = new Map<Job, number>();
+  private static readonly MAX_RUNS_PER_DRAIN = 100;
+
   /**
    * Drain queued jobs by priority lane with cooperative time-slicing.
    * Fast batches complete in one microtask; heavy batches yield to the browser
@@ -320,6 +323,17 @@ class Scheduler {
 
         const entry = this.shiftFromLane(lane);
         if (!entry) continue;
+
+        const runs = (this.drainRunCounts.get(entry.job) ?? 0) + 1;
+        this.drainRunCounts.set(entry.job, runs);
+        if (runs > Scheduler.MAX_RUNS_PER_DRAIN) {
+          if (runs === Scheduler.MAX_RUNS_PER_DRAIN + 1) {
+            console.error(
+              `[Nexus Scheduler] Runaway reactive cycle detected in domain '${entry.domain}' (${lane}) after ${Scheduler.MAX_RUNS_PER_DRAIN} runs — breaking loop.`
+            );
+          }
+          continue;
+        }
 
         const jobStart = performance.now();
         try {
@@ -371,8 +385,10 @@ class Scheduler {
       }
       this.isFlushing = false;
 
-      // If new jobs arrived during cleanup and no continuation is scheduled yet
-      if (this.hasPendingJobs() && !this.flushScheduled) {
+      // Clear cycle counters once queues have settled; otherwise continue draining
+      if (!this.hasPendingJobs() && !this.flushScheduled) {
+        this.drainRunCounts.clear();
+      } else if (this.hasPendingJobs() && !this.flushScheduled) {
         this.flushScheduled = true;
         queueMicrotask(() => this.flush());
       }

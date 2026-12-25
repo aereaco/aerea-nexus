@@ -76,11 +76,11 @@
 
         <!-- Tab Outlets Container: flex container holding independent tabpanel scroll outlets -->
         <div class="grow flex-1 flex flex-col min-h-0 relative overflow-hidden">
-          <template data-for="tab in router.pageTabs">
+          <template data-for="tab in router.pageTabs" data-key="tab.id">
             <div role="tabpanel"
               class="w-full grow flex-1 flex flex-col min-h-0 relative overflow-y-auto overflow-x-hidden p-6"
               data-show="router.activePageTabId === tab.id"
-              data-effect="if (router.activePageTabId === tab.id) { $el.__scrollbarInstance?.show(); } else { $el.__scrollbarInstance?.hide(); } if (tab._renderedRoute !== (tab.route || tab.source)) { tab._renderedRoute = (tab.route || tab.source); $el.scrollTop = 0; } if (router.activePageTabId === tab.id && searchTabs && searchTabs[tab.id] && !searchTabs[tab.id].scrolled && searchTabs[tab.id].ticks && searchTabs[tab.id].ticks.length !== 0) { const firstTick = searchTabs[tab.id].ticks[0]; $el.scrollTo({ top: Math.max(0, (firstTick / 100) * $el.scrollHeight - 80), behavior: 'smooth' }); searchTabs[tab.id].scrolled = true; } if (router.activePageTabId === tab.id && searchTargetTick !== null) { $el.scrollTo({ top: Math.max(0, (searchTargetTick / 100) * $el.scrollHeight - ($el.clientHeight / 2)), behavior: 'smooth' }); searchTargetTick = null; }">
+              data-effect="if (router.activePageTabId === tab.id) { $el.__scrollbarInstance?.show(); } else { $el.__scrollbarInstance?.hide(); } const _curRoute = tab.route || tab.source; if ($el._renderedRoute !== _curRoute) { $el._renderedRoute = _curRoute; $el.scrollTop = 0; } if (router.activePageTabId === tab.id && searchTabs && searchTabs[tab.id] && !searchTabs[tab.id].scrolled && searchTabs[tab.id].ticks && searchTabs[tab.id].ticks.length !== 0) { const firstTick = searchTabs[tab.id].ticks[0]; $el.scrollTo({ top: Math.max(0, (firstTick / 100) * $el.scrollHeight - 80), behavior: 'smooth' }); searchTabs[tab.id].scrolled = true; } if (router.activePageTabId === tab.id && searchTargetTick !== null) { $el.scrollTo({ top: Math.max(0, (searchTargetTick / 100) * $el.scrollHeight - ($el.clientHeight / 2)), behavior: 'smooth' }); searchTargetTick = null; }">
               <!-- Default Loading Fallback Skeleton -->
               <div data-show="tab.isLoading !== false" class="flex flex-col gap-4 w-full p-4 animate-pulse">
                 <div class="skeleton h-8 w-1/3 rounded-lg bg-base-300"></div>
@@ -101,8 +101,10 @@
                       searchTabs[tab.id].count = count;
                       searchTabs[tab.id].ticks = ticks;
                     }
-                    searchHighlightCount = count;
-                    searchTicks = ticks;
+                    if (router.activePageTabId === tab.id) {
+                      if (searchHighlightCount !== count) searchHighlightCount = count;
+                      if (ticks.length > 0 || (searchTicks && searchTicks.length > 0)) searchTicks = ticks;
+                    }
                   }
                 }"></tab-content>
             </div>

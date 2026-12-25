@@ -19,6 +19,7 @@
 import { AttributeModule } from '../../engine/modules.ts';
 import { RuntimeContext } from '../../engine/composition.ts';
 import { ParsedAttribute } from '../../engine/attributeParser.ts';
+import { untrack } from '../../engine/reactivity.ts';
 
 export interface HighlightConfig {
   tokens?: string[] | string;
@@ -142,15 +143,35 @@ const highlightModule: AttributeModule = {
     const defaultName = parsedAttr?.argument || 'search-match';
     let timerId: number | null = null;
     let activeHighlightName = defaultName;
+    let ownsHighlight = false;
+    let lastCount = 0;
+    let lastTicksKey = '';
     let disposed = false;
 
     const clearHighlight = (name: string) => {
+      if (!ownsHighlight) return;
+      ownsHighlight = false;
       try {
         const cssAny = (globalThis as unknown as { CSS?: { highlights?: Map<string, unknown> } }).CSS;
         cssAny?.highlights?.delete(name);
       } catch {
         // Ignore unsupported environments
       }
+    };
+
+    const emitUpdate = (
+      cb: ((count: number, ticks: number[]) => void) | undefined,
+      count: number,
+      ticks: number[],
+    ) => {
+      if (!cb) return;
+      const ticksKey = ticks.length === 0 ? '' : ticks.join(',');
+      if (count === lastCount && ticksKey === lastTicksKey) return;
+      lastCount = count;
+      lastTicksKey = ticksKey;
+      // Run side-effect callback untracked so writing global signals inside `with (scope)`
+      // never subscribes this highlight effect via Proxy `has` traps (prevents multi-tab ping-pong).
+      untrack(() => cb(count, ticks));
     };
 
     const [, effectCleanup] = runtime.elementBoundEffect(el, () => {
@@ -175,7 +196,10 @@ const highlightModule: AttributeModule = {
         if (typeof cfg.onUpdate === 'function') onUpdate = cfg.onUpdate;
       }
 
-      activeHighlightName = highlightName;
+      if (activeHighlightName !== highlightName) {
+        clearHighlight(activeHighlightName);
+        activeHighlightName = highlightName;
+      }
       const tokens = normalizeTokens(rawTokens, minLength);
 
       if (timerId !== null) {
@@ -185,7 +209,7 @@ const highlightModule: AttributeModule = {
 
       if (tokens.length === 0) {
         clearHighlight(highlightName);
-        if (onUpdate) onUpdate(0, []);
+        emitUpdate(onUpdate, 0, []);
         return;
       }
 
@@ -204,8 +228,9 @@ const highlightModule: AttributeModule = {
           const ranges = collectHighlightRanges(el, tokens);
           if (ranges.length > 0) {
             cssAny.CSS!.highlights!.set(highlightName, new cssAny.Highlight!(...ranges));
+            ownsHighlight = true;
             const ticks = includeTicks ? computeScrollTicks(el, ranges) : [];
-            if (onUpdate) onUpdate(ranges.length, ticks);
+            emitUpdate(onUpdate, ranges.length, ticks);
             el.dispatchEvent(
               new CustomEvent('ux:highlight', {
                 bubbles: true,
@@ -214,7 +239,7 @@ const highlightModule: AttributeModule = {
             );
           } else {
             clearHighlight(highlightName);
-            if (onUpdate) onUpdate(0, []);
+            emitUpdate(onUpdate, 0, []);
           }
         } catch {
           // Ignore transient Range calculation errors during DOM morphs

@@ -334,7 +334,7 @@ ${suggestion}`);
     }
     return new Promise((resolve) => setTimeout(resolve, 0));
   }
-  var Scheduler = class {
+  var Scheduler = class _Scheduler {
     queues = {
       "user-blocking": /* @__PURE__ */ new Set(),
       "user-visible": /* @__PURE__ */ new Set(),
@@ -531,6 +531,8 @@ ${suggestion}`);
       this.queuedDomain.delete(job);
       return { job, domain };
     }
+    drainRunCounts = /* @__PURE__ */ new Map();
+    static MAX_RUNS_PER_DRAIN = 100;
     /**
      * Drain queued jobs by priority lane with cooperative time-slicing.
      * Fast batches complete in one microtask; heavy batches yield to the browser
@@ -552,6 +554,16 @@ ${suggestion}`);
           const entry = this.shiftFromLane(lane);
           if (!entry)
             continue;
+          const runs = (this.drainRunCounts.get(entry.job) ?? 0) + 1;
+          this.drainRunCounts.set(entry.job, runs);
+          if (runs > _Scheduler.MAX_RUNS_PER_DRAIN) {
+            if (runs === _Scheduler.MAX_RUNS_PER_DRAIN + 1) {
+              console.error(
+                `[Nexus Scheduler] Runaway reactive cycle detected in domain '${entry.domain}' (${lane}) after ${_Scheduler.MAX_RUNS_PER_DRAIN} runs \u2014 breaking loop.`
+              );
+            }
+            continue;
+          }
           const jobStart = performance.now();
           try {
             this.runWithPriority(lane, entry.job);
@@ -594,7 +606,9 @@ ${suggestion}`);
           this.metrics.maxFlushDurationMs = flushDuration;
         }
         this.isFlushing = false;
-        if (this.hasPendingJobs() && !this.flushScheduled) {
+        if (!this.hasPendingJobs() && !this.flushScheduled) {
+          this.drainRunCounts.clear();
+        } else if (this.hasPendingJobs() && !this.flushScheduled) {
           this.flushScheduled = true;
           queueMicrotask(() => this.flush());
         }
@@ -900,6 +914,15 @@ ${suggestion}`);
   var ITERATE_KEY = Symbol.for("iterate");
   var targetMap = /* @__PURE__ */ new WeakMap();
   var activeEffect = null;
+  function untrack(fn) {
+    const prev = activeEffect;
+    activeEffect = null;
+    try {
+      return fn();
+    } finally {
+      activeEffect = prev;
+    }
+  }
   function track(target, key) {
     if (!activeEffect)
       return;
@@ -6327,13 +6350,29 @@ ${scripts}
       const defaultName = parsedAttr?.argument || "search-match";
       let timerId = null;
       let activeHighlightName = defaultName;
+      let ownsHighlight = false;
+      let lastCount = 0;
+      let lastTicksKey = "";
       let disposed = false;
       const clearHighlight = (name) => {
+        if (!ownsHighlight)
+          return;
+        ownsHighlight = false;
         try {
           const cssAny = globalThis.CSS;
           cssAny?.highlights?.delete(name);
         } catch {
         }
+      };
+      const emitUpdate = (cb, count, ticks) => {
+        if (!cb)
+          return;
+        const ticksKey = ticks.length === 0 ? "" : ticks.join(",");
+        if (count === lastCount && ticksKey === lastTicksKey)
+          return;
+        lastCount = count;
+        lastTicksKey = ticksKey;
+        untrack(() => cb(count, ticks));
       };
       const [, effectCleanup] = runtime.elementBoundEffect(el, () => {
         const evaluated = runtime.evaluate(el, value);
@@ -6358,7 +6397,10 @@ ${scripts}
           if (typeof cfg.onUpdate === "function")
             onUpdate = cfg.onUpdate;
         }
-        activeHighlightName = highlightName;
+        if (activeHighlightName !== highlightName) {
+          clearHighlight(activeHighlightName);
+          activeHighlightName = highlightName;
+        }
         const tokens = normalizeTokens(rawTokens, minLength);
         if (timerId !== null) {
           clearTimeout(timerId);
@@ -6366,8 +6408,7 @@ ${scripts}
         }
         if (tokens.length === 0) {
           clearHighlight(highlightName);
-          if (onUpdate)
-            onUpdate(0, []);
+          emitUpdate(onUpdate, 0, []);
           return;
         }
         const cssAny = globalThis;
@@ -6382,9 +6423,9 @@ ${scripts}
             const ranges = collectHighlightRanges(el, tokens);
             if (ranges.length > 0) {
               cssAny.CSS.highlights.set(highlightName, new cssAny.Highlight(...ranges));
+              ownsHighlight = true;
               const ticks = includeTicks ? computeScrollTicks(el, ranges) : [];
-              if (onUpdate)
-                onUpdate(ranges.length, ticks);
+              emitUpdate(onUpdate, ranges.length, ticks);
               el.dispatchEvent(
                 new CustomEvent("ux:highlight", {
                   bubbles: true,
@@ -6393,8 +6434,7 @@ ${scripts}
               );
             } else {
               clearHighlight(highlightName);
-              if (onUpdate)
-                onUpdate(0, []);
+              emitUpdate(onUpdate, 0, []);
             }
           } catch {
           }

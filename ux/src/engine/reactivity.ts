@@ -300,6 +300,21 @@ export const ITERATE_KEY = Symbol.for('iterate');
 const targetMap = new WeakMap<object, Map<string | symbol, Set<ActiveEffect>>>();
 let activeEffect: ActiveEffect | null = null;
 
+/**
+ * Execute `fn` without tracking any reactive reads/has-traps against the
+ * currently active effect. Prevents side-effect callbacks (e.g. `onUpdate`)
+ * from accidentally subscribing their enclosing effect to signals they mutate.
+ */
+export function untrack<T>(fn: () => T): T {
+  const prev = activeEffect;
+  activeEffect = null;
+  try {
+    return fn();
+  } finally {
+    activeEffect = prev;
+  }
+}
+
 export function track(target: object, key: string | symbol) {
   if (!activeEffect) return;
   let depsMap = targetMap.get(target);

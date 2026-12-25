@@ -139,6 +139,64 @@ try {
       () => typeof CSS !== 'undefined' && !!CSS.highlights?.has('search-match'),
       { timeout: 5000 },
     );
+    await page.keyboard.press('Escape');
+  });
+
+  // 8. Multi-tab workspace open / navigate / switch / close (regression check for reactive highlight ping-pong freeze)
+  await assertRoute('Multi-tab workspace open/navigate/switch/close', async () => {
+    await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.waitForFunction(
+      () => document.body.innerText.includes('One Sovereign Runtime From Cloud to Device'),
+      { timeout: 15000 },
+    );
+
+    const addTabBtn = page.locator(
+      'div[role="tablist"] button:has(iconify-icon[icon="material-symbols-light:add"])',
+    );
+    await addTabBtn.waitFor({ state: 'visible', timeout: 10000 });
+
+    // Open Tab 2 & navigate to /platform/nexus-io
+    await addTabBtn.click();
+    await page.waitForFunction(() => document.querySelectorAll('div[role="tab"]').length === 2, {
+      timeout: 5000,
+    });
+    await page.evaluate(() => {
+      const g = window.Nexus?.coordinator?.runtimeContext?.globalSignals?.();
+      g?.router?.navigate?.('/platform/nexus-io');
+    });
+    await page.waitForFunction(
+      () => location.pathname === '/platform/nexus-io' && document.body.innerText.includes('Nexus-IO'),
+      { timeout: 10000 },
+    );
+
+    // Open Tab 3 & navigate to /platform/nexus-shell
+    await addTabBtn.click();
+    await page.waitForFunction(() => document.querySelectorAll('div[role="tab"]').length === 3, {
+      timeout: 5000,
+    });
+    await page.evaluate(() => {
+      const g = window.Nexus?.coordinator?.runtimeContext?.globalSignals?.();
+      g?.router?.navigate?.('/platform/nexus-shell');
+    });
+    await page.waitForFunction(
+      () => location.pathname === '/platform/nexus-shell' && document.body.innerText.includes('Nexus-Shell'),
+      { timeout: 10000 },
+    );
+
+    // Rapidly switch across all 3 tabs and assert responsiveness
+    const tabs = page.locator('div[role="tab"]');
+    for (let i = 0; i < 3; i++) {
+      await tabs.nth(i).click({ timeout: 5000 });
+      await page.evaluate(
+        () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res))),
+      );
+    }
+
+    // Close middle tab (Tab 2) and ensure 2 tabs remain cleanly without stalling
+    await tabs.nth(1).locator('button[aria-label="Close tab"]').click({ timeout: 5000 });
+    await page.waitForFunction(() => document.querySelectorAll('div[role="tab"]').length === 2, {
+      timeout: 5000,
+    });
   });
 
   if (errors.length > 0) {

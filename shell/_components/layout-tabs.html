@@ -11,7 +11,7 @@
     <div class="card pe-2" data-class="{'bg-base-200': pageTabToggleHovered }">
       <div class="flex flex-nowrap bg-base-300/20 rounded-none overflow-x-auto overflow-y-hidden pb-1 scrollbar-none"
         role="tablist" aria-orientation="horizontal" data-drag="{ list: 'router.pageTabs', group: 'pageTabs', direction: 'horizontal' }">
-        <template data-for="tab in router.pageTabs">
+        <template data-for="tab in router.pageTabs" data-key="tab.id">
           <div role="tab" tabindex="0" data-drag-item
             class="flex items-center shrink-0 p-2 cursor-pointer hover:'border-primary' transition-colors"
             data-bind-aria-selected="router.activePageTabId === tab.id"
