@@ -12061,6 +12061,9 @@ ${match}</ul>
     const sub = liveQueries.get(notif.id);
     if (!sub || sub.closed)
       return;
+    if (typeof notif.commit_pos === "string" && notif.commit_pos.length > 0) {
+      sub.lastCommitPos = notif.commit_pos;
+    }
     if (sub.buffering) {
       sub.buffer.push(notif);
     } else {
@@ -12169,7 +12172,9 @@ ${match}</ul>
             dispatchLiveNotification({
               id: msg.result.id,
               action: msg.result.action.toUpperCase(),
-              result: msg.result.result
+              result: msg.result.result,
+              commit_pos: typeof msg.result.commit_pos === "string" ? msg.result.commit_pos : void 0,
+              replay: typeof msg.result.replay === "boolean" ? msg.result.replay : void 0
             });
             return;
           }
@@ -12179,7 +12184,9 @@ ${match}</ul>
               dispatchLiveNotification({
                 id: n.id,
                 action: String(n.action || "UPDATE").toUpperCase(),
-                result: n.result
+                result: n.result,
+                commit_pos: typeof n.commit_pos === "string" ? n.commit_pos : void 0,
+                replay: typeof n.replay === "boolean" ? n.replay : void 0
               });
             }
           }
@@ -12289,7 +12296,22 @@ ${match}</ul>
     }
     sub.buffering = true;
     sub.buffer.length = 0;
-    const liveIdRaw = await sendRequest(conn.ws, "live", [sub.table]);
+    let resumedViaCursor = false;
+    let liveIdRaw;
+    if (sub.lastCommitPos && sub.seeded) {
+      try {
+        liveIdRaw = await sendRequest(conn.ws, "live", [
+          sub.table,
+          { since_commit_pos: sub.lastCommitPos }
+        ]);
+        resumedViaCursor = true;
+      } catch {
+        resumedViaCursor = false;
+        liveIdRaw = await sendRequest(conn.ws, "live", [sub.table]);
+      }
+    } else {
+      liveIdRaw = await sendRequest(conn.ws, "live", [sub.table]);
+    }
     const liveId = typeof liveIdRaw === "string" ? liveIdRaw : String(liveIdRaw || "");
     if (!liveId) {
       sub.buffering = false;
@@ -12304,8 +12326,21 @@ ${match}</ul>
     }
     sub.liveId = liveId;
     liveQueries.set(liveId, sub);
+    if (resumedViaCursor) {
+      const queued = sub.buffer.splice(0, sub.buffer.length);
+      sub.buffering = false;
+      for (const ev of queued) {
+        if (!sub.closed)
+          sub.onEvent(ev);
+      }
+      if (!sub.closed) {
+        sub.onStatus("live", null);
+      }
+      return liveId;
+    }
     const seedResp = await sendRequest(conn.ws, "query", [sub.seedSql, sub.vars || {}]);
     let rows = extractQueryRows(seedResp);
+    sub.seeded = true;
     for (const bufferedEvent of sub.buffer) {
       rows = applyLiveEventToRows(rows, bufferedEvent);
     }
@@ -12397,6 +12432,7 @@ ${match}</ul>
         status: isLive ? "connecting" : "loading",
         error: null,
         liveId: null,
+        lastCommitPos: opts?.sinceCommitPos || null,
         unsubscribe: async () => {
           if (activeSub) {
             await unsubscribeLive(activeSub);
@@ -12430,17 +12466,23 @@ ${match}</ul>
             seedSql,
             vars,
             liveId: null,
+            lastCommitPos: opts?.sinceCommitPos || null,
+            seeded: Boolean(opts?.sinceCommitPos),
             buffering: true,
             buffer: [],
             closed: false,
             onRows: (rows) => {
               syncNumericFieldsToHeap(rows, numericFields);
               result.data = rows;
+              if (sub.lastCommitPos)
+                result.lastCommitPos = sub.lastCommitPos;
             },
             onEvent: (event) => {
               const next = applyLiveEventToRows(result.data, event);
               syncNumericFieldsToHeap(next, numericFields);
               result.data = next;
+              if (event.commit_pos)
+                result.lastCommitPos = event.commit_pos;
               result.status = "live";
             },
             onStatus: (status, error) => {

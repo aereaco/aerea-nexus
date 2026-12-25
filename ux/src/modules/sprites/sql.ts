@@ -21,6 +21,8 @@ interface LiveNotificationEvent {
   id: string;
   action: 'CREATE' | 'UPDATE' | 'DELETE' | string;
   result: unknown;
+  commit_pos?: string;
+  replay?: boolean;
 }
 
 interface LiveSubscription {
@@ -31,6 +33,8 @@ interface LiveSubscription {
   seedSql: string;
   vars?: Record<string, unknown>;
   liveId: string | null;
+  lastCommitPos: string | null;
+  seeded: boolean;
   buffering: boolean;
   buffer: LiveNotificationEvent[];
   closed: boolean;
@@ -130,6 +134,9 @@ function sendRequest(ws: WebSocket, method: string, params: unknown[] = []): Pro
 function dispatchLiveNotification(notif: LiveNotificationEvent): void {
   const sub = liveQueries.get(notif.id);
   if (!sub || sub.closed) return;
+  if (typeof notif.commit_pos === 'string' && notif.commit_pos.length > 0) {
+    sub.lastCommitPos = notif.commit_pos;
+  }
   if (sub.buffering) {
     sub.buffer.push(notif);
   } else {
@@ -245,7 +252,7 @@ function connect(url: string, ns?: string, db?: string): Promise<boolean> {
           }
         }
 
-        // 2. SurrealDB v2 / Nexus-DB LIVE push frame: { result: { id, action, result } }
+        // 2. SurrealDB v2 / Nexus-DB LIVE push frame: { result: { id, action, result, commit_pos?, replay? } }
         if (
           (msg.id === undefined || msg.id === null) &&
           msg.result &&
@@ -257,6 +264,8 @@ function connect(url: string, ns?: string, db?: string): Promise<boolean> {
             id: msg.result.id,
             action: msg.result.action.toUpperCase(),
             result: msg.result.result,
+            commit_pos: typeof msg.result.commit_pos === 'string' ? msg.result.commit_pos : undefined,
+            replay: typeof msg.result.replay === 'boolean' ? msg.result.replay : undefined,
           });
           return;
         }
@@ -269,6 +278,8 @@ function connect(url: string, ns?: string, db?: string): Promise<boolean> {
               id: n.id,
               action: String(n.action || 'UPDATE').toUpperCase(),
               result: n.result,
+              commit_pos: typeof n.commit_pos === 'string' ? n.commit_pos : undefined,
+              replay: typeof n.replay === 'boolean' ? n.replay : undefined,
             });
           }
         }
@@ -391,11 +402,30 @@ async function activateSubscription(conn: SurrealConnection, sub: LiveSubscripti
     sub.liveId = null;
   }
 
-  // 1. Subscribe FIRST while buffering incoming notifications to eliminate seed/live race
+  // 1. Subscribe FIRST while buffering incoming notifications to eliminate seed/live race.
+  //    On reconnect with a validated `lastCommitPos`, request gap-free WAL replay from Nexus-IO's
+  //    `OrderedLiveStream` (`[table, { since_commit_pos }]`), gracefully falling back to full
+  //    re-seed if talking to a server without cursor support or if the cursor is rejected.
   sub.buffering = true;
   sub.buffer.length = 0;
 
-  const liveIdRaw = await sendRequest(conn.ws, 'live', [sub.table]);
+  let resumedViaCursor = false;
+  let liveIdRaw: unknown;
+  if (sub.lastCommitPos && sub.seeded) {
+    try {
+      liveIdRaw = await sendRequest(conn.ws, 'live', [
+        sub.table,
+        { since_commit_pos: sub.lastCommitPos },
+      ]);
+      resumedViaCursor = true;
+    } catch {
+      resumedViaCursor = false;
+      liveIdRaw = await sendRequest(conn.ws, 'live', [sub.table]);
+    }
+  } else {
+    liveIdRaw = await sendRequest(conn.ws, 'live', [sub.table]);
+  }
+
   const liveId = typeof liveIdRaw === 'string' ? liveIdRaw : String(liveIdRaw || '');
   if (!liveId) {
     sub.buffering = false;
@@ -410,9 +440,23 @@ async function activateSubscription(conn: SurrealConnection, sub: LiveSubscripti
   sub.liveId = liveId;
   liveQueries.set(liveId, sub);
 
+  if (resumedViaCursor) {
+    // Drain any replay/live events already buffered while awaiting the `live` RPC ack
+    const queued = sub.buffer.splice(0, sub.buffer.length);
+    sub.buffering = false;
+    for (const ev of queued) {
+      if (!sub.closed) sub.onEvent(ev);
+    }
+    if (!sub.closed) {
+      sub.onStatus('live', null);
+    }
+    return liveId;
+  }
+
   // 2. Seed initial rows via standard SELECT query
   const seedResp = await sendRequest(conn.ws, 'query', [sub.seedSql, sub.vars || {}]);
   let rows = extractQueryRows(seedResp);
+  sub.seeded = true;
 
   // 3. Replay & deduplicate buffered notifications received during seeding
   for (const bufferedEvent of sub.buffer) {
@@ -522,7 +566,7 @@ export function sqlSprite(runtime: RuntimeContext) {
   return async (
     query: string,
     vars?: Record<string, unknown>,
-    opts?: { url?: string; namespace?: string; database?: string }
+    opts?: { url?: string; namespace?: string; database?: string; sinceCommitPos?: string }
   ) => {
     const url = opts?.url || resolveDefaultUrl(runtime);
     const ns = opts?.namespace || (runtime as any).config?.sqlNs || defaultNs;
@@ -536,12 +580,14 @@ export function sqlSprite(runtime: RuntimeContext) {
       status: string;
       error: string | null;
       liveId: string | null;
+      lastCommitPos: string | null;
       unsubscribe: () => Promise<void>;
     } = runtime.reactive({
       data: [],
       status: isLive ? 'connecting' : 'loading',
       error: null,
       liveId: null,
+      lastCommitPos: opts?.sinceCommitPos || null,
       unsubscribe: async () => {
         if (activeSub) {
           await unsubscribeLive(activeSub);
@@ -578,17 +624,21 @@ export function sqlSprite(runtime: RuntimeContext) {
           seedSql,
           vars,
           liveId: null,
+          lastCommitPos: opts?.sinceCommitPos || null,
+          seeded: Boolean(opts?.sinceCommitPos),
           buffering: true,
           buffer: [],
           closed: false,
           onRows: (rows) => {
             syncNumericFieldsToHeap(rows, numericFields);
             result.data = rows;
+            if (sub.lastCommitPos) result.lastCommitPos = sub.lastCommitPos;
           },
           onEvent: (event) => {
             const next = applyLiveEventToRows(result.data, event);
             syncNumericFieldsToHeap(next, numericFields);
             result.data = next;
+            if (event.commit_pos) result.lastCommitPos = event.commit_pos;
             result.status = 'live';
           },
           onStatus: (status, error) => {
