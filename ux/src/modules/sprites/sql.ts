@@ -38,7 +38,7 @@ interface LiveSubscription {
   buffering: boolean;
   buffer: LiveNotificationEvent[];
   closed: boolean;
-  onRows: (rows: unknown[]) => void;
+  onRows: (rows: unknown[], commitPos?: string | null) => void;
   onEvent: (event: LiveNotificationEvent) => void;
   onStatus: (status: string, error?: string | null) => void;
 }
@@ -134,13 +134,14 @@ function sendRequest(ws: WebSocket, method: string, params: unknown[] = []): Pro
 function dispatchLiveNotification(notif: LiveNotificationEvent): void {
   const sub = liveQueries.get(notif.id);
   if (!sub || sub.closed) return;
-  if (typeof notif.commit_pos === 'string' && notif.commit_pos.length > 0) {
-    sub.lastCommitPos = notif.commit_pos;
-  }
   if (sub.buffering) {
     sub.buffer.push(notif);
   } else {
+    // Advance resume cursor ONLY AFTER application event processing succeeds without throwing!
     sub.onEvent(notif);
+    if (typeof notif.commit_pos === 'string' && notif.commit_pos.length > 0) {
+      sub.lastCommitPos = notif.commit_pos;
+    }
   }
 }
 
@@ -419,7 +420,10 @@ async function activateSubscription(conn: SurrealConnection, sub: LiveSubscripti
       ]);
       resumedViaCursor = true;
     } catch {
+      // Server returned 410 Gone (-32010: compacted WAL) or does not support resume cursors;
+      // clear stale cursor and perform a full seed so client state stays exact.
       resumedViaCursor = false;
+      sub.lastCommitPos = null;
       liveIdRaw = await sendRequest(conn.ws, 'live', [sub.table]);
     }
   } else {
@@ -441,11 +445,17 @@ async function activateSubscription(conn: SurrealConnection, sub: LiveSubscripti
   liveQueries.set(liveId, sub);
 
   if (resumedViaCursor) {
-    // Drain any replay/live events already buffered while awaiting the `live` RPC ack
+    // Drain any replay/live events already buffered while awaiting the `live` RPC ack,
+    // advancing `lastCommitPos` strictly AFTER each event is successfully processed.
     const queued = sub.buffer.splice(0, sub.buffer.length);
     sub.buffering = false;
     for (const ev of queued) {
-      if (!sub.closed) sub.onEvent(ev);
+      if (!sub.closed) {
+        sub.onEvent(ev);
+        if (typeof ev.commit_pos === 'string' && ev.commit_pos.length > 0) {
+          sub.lastCommitPos = ev.commit_pos;
+        }
+      }
     }
     if (!sub.closed) {
       sub.onStatus('live', null);
@@ -459,14 +469,19 @@ async function activateSubscription(conn: SurrealConnection, sub: LiveSubscripti
   sub.seeded = true;
 
   // 3. Replay & deduplicate buffered notifications received during seeding
+  let processedCursor: string | null = sub.lastCommitPos;
   for (const bufferedEvent of sub.buffer) {
     rows = applyLiveEventToRows(rows, bufferedEvent);
+    if (typeof bufferedEvent.commit_pos === 'string' && bufferedEvent.commit_pos.length > 0) {
+      processedCursor = bufferedEvent.commit_pos;
+    }
   }
   sub.buffer.length = 0;
   sub.buffering = false;
 
   if (!sub.closed) {
-    sub.onRows(rows);
+    sub.onRows(rows, processedCursor);
+    sub.lastCommitPos = processedCursor;
     sub.onStatus('live', null);
   }
 
@@ -629,10 +644,10 @@ export function sqlSprite(runtime: RuntimeContext) {
           buffering: true,
           buffer: [],
           closed: false,
-          onRows: (rows) => {
+          onRows: (rows, commitPos) => {
             syncNumericFieldsToHeap(rows, numericFields);
             result.data = rows;
-            if (sub.lastCommitPos) result.lastCommitPos = sub.lastCommitPos;
+            result.lastCommitPos = commitPos ?? sub.lastCommitPos;
           },
           onEvent: (event) => {
             const next = applyLiveEventToRows(result.data, event);
