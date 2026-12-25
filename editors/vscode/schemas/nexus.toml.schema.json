@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aerea.co/schemas/nexus.toml.schema.json",
+  "title": "Nexus-IO Declarative Application Manifest (nexus.io/v1)",
+  "description": "Authoritative declarative manifest schema for Nexus-IO (`nexus.toml`, `nexus.json`, `nexus.yaml`). Every service is strictly opt-in.",
+  "type": "object",
+  "required": ["api_version", "kind", "metadata"],
+  "additionalProperties": false,
+  "properties": {
+    "api_version": {
+      "type": "string",
+      "const": "nexus.io/v1",
+      "description": "Manifest schema version. Must be \"nexus.io/v1\"."
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["Application", "Node", "Cluster"],
+      "description": "Declarative manifest kind."
+    },
+    "metadata": {
+      "type": "object",
+      "required": ["name", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "Application or service identifier (lowercase alphanumeric, '-', '_')."
+        },
+        "version": {
+          "type": "string",
+          "description": "Semantic version string (e.g. \"0.1.0\")."
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Arbitrary metadata labels attached to this manifest."
+        }
+      }
+    },
+    "topology": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["monolith", "modular", "mesh"],
+          "default": "modular",
+          "description": "Deployment topology preset."
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional Wasmtime virtual-memory & density tuning.",
+      "properties": {
+        "density_profile": {
+          "type": "string",
+          "enum": ["standard", "high_density", "ultra_compact", "custom"],
+          "default": "high_density"
+        },
+        "memory_reservation_bytes": { "type": "integer", "minimum": 65536 },
+        "memory_growth_bytes": { "type": "integer", "minimum": 0 },
+        "memory_guard_bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Default resource limits inherited by declared cells.",
+      "properties": {
+        "max_fuel": { "type": "integer", "minimum": 1 },
+        "max_output_bytes": { "type": "integer", "minimum": 1 },
+        "max_concurrent_execs": { "type": "integer", "minimum": 1 },
+        "deadline_ms": { "type": "integer", "minimum": 1 },
+        "max_memory_bytes": { "type": "integer", "minimum": 65536 },
+        "max_memories": { "type": "integer", "minimum": 1 },
+        "max_tables": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "gateway": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Zero-trust opt-in gateway and service listener configuration.",
+      "properties": {
+        "bind": {
+          "type": "string",
+          "description": "Gateway bind socket address (e.g. \"127.0.0.1:8443\")."
+        },
+        "enable_http_redirect": {
+          "type": "boolean",
+          "default": false
+        },
+        "services": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rpc": { "type": "boolean", "default": false, "description": "Enable NexusDb RPC & SurrealQL HTTP/WS endpoints." },
+            "cells": { "type": "boolean", "default": false, "description": "Enable /apps/{cell_id} cell execution gateway." },
+            "s3": { "type": "boolean", "default": false, "description": "Enable S3-compatible CAS blob proxy." },
+            "graphql": { "type": "boolean", "default": false, "description": "Enable NexusDb GraphQL endpoint." },
+            "sqlite": { "type": "boolean", "default": false, "description": "Enable SQLite compatibility endpoint." },
+            "pgwire": { "type": "boolean", "default": false, "description": "Enable PostgreSQL v3 wire protocol listener." },
+            "pgwire_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "mysqlwire": { "type": "boolean", "default": false, "description": "Enable MySQL v10 wire protocol listener." },
+            "mysqlwire_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "metrics": { "type": "boolean", "default": false, "description": "Enable Prometheus/JSON metrics endpoint." }
+          }
+        },
+        "web": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "root": { "type": "string", "description": "Web application root directory (relative to manifest or absolute)." },
+            "dist": { "type": "string", "description": "Framework dist directory mounted at /dist/*." },
+            "spa_fallback": { "type": "boolean", "default": true },
+            "coop": { "type": "string", "enum": ["same-origin", "same-origin-allow-popups", "unsafe-none", "none"] },
+            "coep": { "type": "string", "enum": ["require-corp", "credentialless", "unsafe-none", "none"] }
+          }
+        },
+        "proxy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "upstreams": {
+              "type": "object",
+              "additionalProperties": { "type": "string", "format": "uri" }
+            }
+          }
+        }
+      }
+    },
+    "cells": {
+      "type": "object",
+      "description": "Declared portable execution cells keyed by cell identifier.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["artifact"],
+        "additionalProperties": false,
+        "properties": {
+          "artifact": {
+            "type": "string",
+            "pattern": "^(blake3:[0-9a-fA-F]{64}|oci://.+@sha256:[0-9a-fA-F]{64})$",
+            "description": "Immutable content-addressed artifact reference (blake3:<hex> or digest-pinned oci://...@sha256:<hex>)."
+          },
+          "replicas": { "type": "integer", "minimum": 1, "default": 1 },
+          "wasi": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "args": { "type": "array", "items": { "type": "string" } },
+              "secret_refs": { "type": "array", "items": { "type": "string" } }
+            }
+          },
+          "resources": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "max_fuel": { "type": "integer", "minimum": 1 },
+              "max_output_bytes": { "type": "integer", "minimum": 1 },
+              "max_concurrent_execs": { "type": "integer", "minimum": 1 },
+              "deadline_ms": { "type": "integer", "minimum": 1 },
+              "max_memory_bytes": { "type": "integer", "minimum": 65536 },
+              "max_memories": { "type": "integer", "minimum": 1 },
+              "max_tables": { "type": "integer", "minimum": 1 }
+            }
+          },
+          "database": {
+            "type": "object",
+            "description": "Cell-scoped NexusDb binding configuration."
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "allow": { "type": "array", "items": { "type": "string" } }
+            }
+          },
+          "placement": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "target": { "type": "string", "enum": ["local", "mesh"], "default": "local" },
+              "requires": { "type": "array", "items": { "type": "string" } },
+              "labels": { "type": "array", "items": { "type": "string" } }
+            }
+          },
+          "lifecycle": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "hibernation": { "type": "string", "enum": ["pinned", "elastic"], "default": "elastic" },
+              "ttl_seconds": { "type": "integer", "minimum": 1, "default": 60 }
+            }
+          },
+          "migration": {
+            "type": "string",
+            "enum": ["fenced_checkpoint", "stateless_restart", "pinned"]
+          }
+        }
+      }
+    }
+  }
+}

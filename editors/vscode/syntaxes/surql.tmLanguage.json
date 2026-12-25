@@ -1,0 +1,53 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "SurrealQL (NexusDb)",
+  "scopeName": "source.surql",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#keywords" },
+    { "include": "#variables" },
+    { "include": "#numbers" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-dash.surql", "match": "--.*$" },
+        { "name": "comment.line.double-slash.surql", "match": "//.*$" },
+        { "name": "comment.block.surql", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        { "name": "string.quoted.single.surql", "begin": "'", "end": "'", "patterns": [{ "name": "constant.character.escape.surql", "match": "\\\\." }] },
+        { "name": "string.quoted.double.surql", "begin": "\"", "end": "\"", "patterns": [{ "name": "constant.character.escape.surql", "match": "\\\\." }] }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.surql",
+          "match": "(?i)\\b(SELECT|CREATE|INSERT|UPDATE|UPSERT|DELETE|RELATE|DEFINE|REMOVE|INFO|LIVE|KILL|SHOW|CHANGES|BEGIN|COMMIT|CANCEL|TRANSACTION|RETURN|LET|IF|ELSE|THEN|END|FOR|IN|WHERE|FROM|INTO|SET|CONTENT|MERGE|PATCH|UNSET|ORDER|BY|GROUP|LIMIT|START|FETCH|SPLIT|OMIT|TIMEOUT|PARALLEL|EXPLAIN|TABLE|FIELD|INDEX|EVENT|ACCESS|USER|API|FUNCTION|SEQUENCE|NAMESPACE|DATABASE|SCHEMAFULL|SCHEMALESS|PERMISSIONS|TYPE|ASSERT|DEFAULT|VALUE|READONLY|UNIQUE|SEARCH|HNSW|MTREE|VECTOR|ON|AS|AND|OR|NOT|IS|CONTAINS|INSIDE|OUTSIDE|INTERSECTS|NEAR|KNN|ASC|DESC|AFTER|BEFORE|DIFF|NONE|NULL|TRUE|FALSE)\\b"
+        }
+      ]
+    },
+    "variables": {
+      "patterns": [
+        { "name": "variable.parameter.surql", "match": "\\$[a-zA-Z_][a-zA-Z0-9_]*" },
+        { "name": "entity.name.type.record.surql", "match": "\\b[a-zA-Z_][a-zA-Z0-9_]*:[a-zA-Z0-9_]+\\b" }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.surql", "match": "\\b[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h|d|w|y|f|dec)?\\b" }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        { "name": "keyword.operator.graph.surql", "match": "->|<-|<->" },
+        { "name": "keyword.operator.comparison.surql", "match": "==|!=|<=|>=|=~|!~|\\?=|\\*=|<|>|=" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "Nexus-UX Signal": {
+    "prefix": "nx-signal",
+    "body": ["data-signal=\"{ ${1:count}: ${2:0} }\""],
+    "description": "Declare local reactive Nexus-UX state."
+  },
+  "Nexus-UX Global Signal": {
+    "prefix": "nx-global",
+    "body": ["data-signal_global=\"{ ${1:appState}: ${2:{}} }\""],
+    "description": "Declare global reactive Nexus-UX state accessible via #name."
+  },
+  "Nexus-UX Keyed For Loop": {
+    "prefix": "nx-for",
+    "body": [
+      "<template data-for=\"${1:item} in ${2:items}\" data-key=\"${1:item}.${3:id}\">",
+      "  <div data-bind=\"${1:item}.${4:name}\">$0</div>",
+      "</template>"
+    ],
+    "description": "Keyed zero-allocation Nexus-UX list rendering."
+  },
+  "Nexus-UX Conditional If": {
+    "prefix": "nx-if",
+    "body": [
+      "<template data-if=\"${1:condition}\">",
+      "  $0",
+      "</template>"
+    ],
+    "description": "Physical conditional rendering with deterministic teardown."
+  },
+  "Nexus-UX Click Handler": {
+    "prefix": "nx-click",
+    "body": ["data-on-click:prevent=\"${1:count++}\""],
+    "description": "Declarative click event handler with :prevent modifier."
+  },
+  "Nexus-UX MCP Debug": {
+    "prefix": "nx-debug-mcp",
+    "body": ["data-debug=\"{ mcp: '${1:http://127.0.0.1:8787/mcp}' }\""],
+    "description": "Enable Nexus-UX diagnostics routed to a live nexus mcp server."
+  }
+}

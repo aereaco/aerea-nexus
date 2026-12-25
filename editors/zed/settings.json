@@ -1,0 +1,26 @@
+{
+  "lsp": {
+    "nexus-lsp": {
+      "binary": {
+        "path": "nexus",
+        "arguments": ["lsp"]
+      }
+    }
+  },
+  "languages": {
+    "TOML": {
+      "language_servers": ["nexus-lsp", "..."]
+    },
+    "HTML": {
+      "language_servers": ["nexus-lsp", "..."]
+    }
+  },
+  "context_servers": {
+    "nexus-io": {
+      "command": {
+        "path": "nexus",
+        "args": ["mcp", "serve", "--stdio"]
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "nexus-io": {
+      "command": "nexus",
+      "args": ["mcp", "serve", "--stdio"],
+      "env": {
+        "NEXUS_API_URL": "https://127.0.0.1:8443"
+      }
+    }
+  }
+}

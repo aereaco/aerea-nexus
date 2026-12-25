@@ -1,0 +1,16 @@
+{
+  "name": "aerea-nexus",
+  "displayName": "Aerea-Nexus",
+  "description": "First-class MCP server and skills for Nexus-IO distributed runtime, NexusDb multi-model database, and Nexus-UX reactive HTML framework.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Aerea",
+    "url": "https://aerea.co"
+  },
+  "repository": "https://github.com/aereaco/aerea-nexus",
+  "suggestedPrompts": [
+    "Inspect the live Nexus-IO mesh status, OpenRaft quorum, and WireGuard peers",
+    "Query NexusDb schema and run a SurrealQL or GraphQL inspection query",
+    "Validate my nexus.toml manifest and Nexus-UX HTML directives"
+  ]
+}

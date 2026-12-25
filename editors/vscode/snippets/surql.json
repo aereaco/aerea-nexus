@@ -1,0 +1,21 @@
+{
+  "NexusDb Define Table": {
+    "prefix": "nx-table",
+    "body": [
+      "DEFINE TABLE IF NOT EXISTS ${1:items} SCHEMAFULL;",
+      "DEFINE FIELD ${2:name} ON ${1:items} TYPE string;",
+      "DEFINE INDEX idx_${1:items}_${2:name} ON ${1:items} FIELDS ${2:name};"
+    ],
+    "description": "Define a schemafull NexusDb table, field, and index."
+  },
+  "NexusDb Graph Relate": {
+    "prefix": "nx-relate",
+    "body": ["RELATE ${1:user:alice}->${2:follows}->${3:user:bob} SET created_at = time::now();"],
+    "description": "Create a native NexusDb graph edge."
+  },
+  "NexusDb Live Select": {
+    "prefix": "nx-live",
+    "body": ["LIVE SELECT * FROM ${1:items} WHERE ${2:active = true};"],
+    "description": "Subscribe to real-time NexusDb change notifications."
+  }
+}

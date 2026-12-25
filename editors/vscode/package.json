@@ -1,0 +1,148 @@
+{
+  "name": "aerea-nexus",
+  "displayName": "Aerea-Nexus (Nexus-IO, NexusDb & Nexus-UX)",
+  "description": "First-class IDE integration for Nexus-IO (`nexus.toml`, `nexus lsp`, `nexus mcp`), NexusDb (SurrealQL/GQL), and Nexus-UX HTML directives.",
+  "version": "0.1.0",
+  "publisher": "aerea",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aereaco/aerea-nexus"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Snippets",
+    "Other"
+  ],
+  "activationEvents": [
+    "workspaceContains:nexus.toml",
+    "onLanguage:surql",
+    "onLanguage:html",
+    "onView:nexusExplorer"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "surql",
+        "aliases": ["SurrealQL", "NexusDb SurrealQL", "surql"],
+        "extensions": [".surql"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "surql",
+        "scopeName": "source.surql",
+        "path": "./syntaxes/surql.tmLanguage.json"
+      }
+    ],
+    "html": {
+      "customData": [
+        "./schemas/nexus-html-data.json"
+      ]
+    },
+    "snippets": [
+      {
+        "language": "html",
+        "path": "./snippets/nexus-ux.json"
+      },
+      {
+        "language": "surql",
+        "path": "./snippets/surql.json"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "nexus-sidebar",
+          "title": "Aerea-Nexus",
+          "icon": "$(server-environment)"
+        }
+      ]
+    },
+    "views": {
+      "nexus-sidebar": [
+        {
+          "id": "nexusExplorer",
+          "name": "Nexus Mesh & Database"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "nexus.meshStatus",
+        "title": "Nexus: Show Mesh Status"
+      },
+      {
+        "command": "nexus.runSurrealQuery",
+        "title": "NexusDb: Run SurrealQL Query"
+      },
+      {
+        "command": "nexus.validateManifest",
+        "title": "Nexus: Validate nexus.toml Manifest"
+      },
+      {
+        "command": "nexus.initMcpConfig",
+        "title": "Nexus: Generate IDE MCP Config"
+      },
+      {
+        "command": "nexus.refreshExplorer",
+        "title": "Nexus: Refresh Explorer",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "nexus.refreshExplorer",
+          "when": "view == nexusExplorer",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Aerea-Nexus",
+      "properties": {
+        "nexus.binaryPath": {
+          "type": "string",
+          "default": "nexus",
+          "description": "Path to the `nexus` CLI binary (provides `nexus lsp` and `nexus mcp`)."
+        },
+        "nexus.apiUrl": {
+          "type": "string",
+          "default": "https://127.0.0.1:8443",
+          "description": "Target Nexus-IO daemon API URL."
+        },
+        "nexus.operatorKeyPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to Ed25519 operator identity JSON for signed /api/v1 requests."
+        },
+        "nexus.tlsCaPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to PEM CA certificate bundle for TLS verification."
+        },
+        "nexus.enableLsp": {
+          "type": "boolean",
+          "default": true,
+          "description": "Launch the built-in Rust `nexus lsp` language server."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  }
+}
