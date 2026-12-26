@@ -718,8 +718,10 @@ fn resolve_redirect(current: &ParsedUrl, location: &str) -> Result<String> {
 fn build_webpki_tls_connector() -> Result<tokio_rustls::TlsConnector> {
     let mut root_store = rustls::RootCertStore::empty();
     root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    // Public internet CDNs (GitHub Releases / Fastly / Cloudflare) require hybrid PQ preference
+    // with standard X25519/P-256 fallback (`MigrationHybrid`), unlike internal mesh PQ-only mTLS.
     let provider = Arc::new(build_rustls_provider_for_profile(
-        CryptoProfile::HybridPqStandard,
+        CryptoProfile::MigrationHybrid,
     ));
     let client_cfg = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
