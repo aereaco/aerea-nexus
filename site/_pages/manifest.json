@@ -1953,6 +1953,14 @@
     "category": "Docs"
   },
   {
+    "id": "collab-architecture",
+    "route": "/collab-architecture",
+    "path": "/_pages/docs/collab-architecture.md",
+    "title": "COLLAB-0: Nexus-Collab & Productivity Architecture Specification",
+    "parent": null,
+    "category": "Docs"
+  },
+  {
     "id": "error",
     "route": "/error",
     "path": "/_pages/error.html",
@@ -1984,6 +1992,14 @@
     "path": "/_pages/docs/maturity-matrix.md",
     "title": "Aerea-Nexus Per-Capability Maturity Matrix",
     "parent": null,
+    "category": "Docs"
+  },
+  {
+    "id": "neg-grammar-contract",
+    "route": "/ux/neg-grammar-contract",
+    "path": "/_pages/docs/ux/neg-grammar-contract.md",
+    "title": "Nexus Expression Grammar (NEG) — Language & Security Boundary Contract",
+    "parent": "ux-menu",
     "category": "Docs"
   },
   {
