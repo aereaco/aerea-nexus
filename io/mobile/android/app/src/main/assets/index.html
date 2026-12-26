@@ -216,13 +216,13 @@
         <div class="logo">N</div>
         <div>
           <h1>Aerea-Nexus</h1>
-          <small data-text="nodeId + ' · Nexus-IO Mobile Host'">Nexus-IO Mobile Host</small>
+          <small data-bind="nodeId + ' · Nexus-IO Mobile Host'">Nexus-IO Mobile Host</small>
         </div>
       </div>
       <div class="pill"
            data-class="{ 'ok': statusKind === 'ok', 'warn': statusKind === 'warn', 'err': statusKind === 'err' }">
         <span class="dot"></span>
-        <span data-text="statusLabel">LOADING</span>
+        <span data-bind="statusLabel">LOADING</span>
       </div>
     </header>
 
@@ -230,13 +230,13 @@
     <section data-show="tab === 'mesh'">
       <div class="alert" data-show="meshError !== ''">
         <strong>Mesh Runtime Notice:</strong>
-        <div data-text="meshError"></div>
+        <div data-bind="meshError"></div>
       </div>
 
       <div class="card">
         <div class="card-title">
           <span>PQ-WireGuard Mesh Control</span>
-          <span data-text="vpnSummary">stopped</span>
+          <span data-bind="vpnSummary">stopped</span>
         </div>
         <div class="btn-row">
           <button class="primary" data-on-click="window.__androidAction('startVpn')">Start Mesh VPN</button>
@@ -248,22 +248,22 @@
       <div class="card">
         <div class="card-title">
           <span>Node Identity &amp; Overlay</span>
-          <span data-text="'NXHB v' + abiVersion">NXHB v1</span>
+          <span data-bind="'NXHB v' + abiVersion">NXHB v1</span>
         </div>
         <div class="kv">
-          <div class="k">Node ID</div><div class="v" data-text="nodeId">—</div>
-          <div class="k">Organization</div><div class="v" data-text="orgId">—</div>
-          <div class="k">Mesh Group</div><div class="v" data-text="groupId">—</div>
-          <div class="k">Overlay IPv4</div><div class="v" data-text="overlayV4">—</div>
-          <div class="k">Overlay IPv6</div><div class="v" data-text="overlayV6">—</div>
-          <div class="k">WG PubKey</div><div class="v" data-text="wgPubkey">—</div>
+          <div class="k">Node ID</div><div class="v" data-bind="nodeId">—</div>
+          <div class="k">Organization</div><div class="v" data-bind="orgId">—</div>
+          <div class="k">Mesh Group</div><div class="v" data-bind="groupId">—</div>
+          <div class="k">Overlay IPv4</div><div class="v" data-bind="overlayV4">—</div>
+          <div class="k">Overlay IPv6</div><div class="v" data-bind="overlayV6">—</div>
+          <div class="k">WG PubKey</div><div class="v" data-bind="wgPubkey">—</div>
         </div>
       </div>
 
       <div class="card">
         <div class="card-title">
           <span>Cluster Mesh Peers</span>
-          <span data-text="peers.length + ' configured'">0 configured</span>
+          <span data-bind="peers.length + ' configured'">0 configured</span>
         </div>
         <div data-show="peers.length === 0" style="color: var(--muted); font-size: 12.5px;">
           No peers configured in <code>mesh-config.json</code> yet.
@@ -271,10 +271,10 @@
         <template data-for="peer in peers">
           <div class="peer-item">
             <div>
-              <div class="peer-name" data-text="peer.node_id">peer</div>
-              <div class="peer-meta" data-text="peer.endpoint || peer.api_addr || 'auto'">—</div>
+              <div class="peer-name" data-bind="peer.node_id">peer</div>
+              <div class="peer-meta" data-bind="peer.endpoint || peer.api_addr || 'auto'">—</div>
             </div>
-            <div class="peer-meta" data-text="peer.overlay_ipv4 || '—'">—</div>
+            <div class="peer-meta" data-bind="peer.overlay_ipv4 || '—'">—</div>
           </div>
         </template>
       </div>
@@ -285,13 +285,13 @@
       <div class="card">
         <div class="card-title">
           <span>Android Host Adapter</span>
-          <span data-text="nxhbReady ? 'BRIDGE ACTIVE' : 'WAITING'">WAITING</span>
+          <span data-bind="nxhbReady ? 'BRIDGE ACTIVE' : 'WAITING'">WAITING</span>
         </div>
         <div class="kv">
-          <div class="k">Device</div><div class="v" data-text="deviceModel">—</div>
-          <div class="k">Android SDK</div><div class="v" data-text="androidSdk">—</div>
+          <div class="k">Device</div><div class="v" data-bind="deviceModel">—</div>
+          <div class="k">Android SDK</div><div class="v" data-bind="androidSdk">—</div>
           <div class="k">Runtime Engine</div><div class="v">Rust libnexus_io.so + Nexus-UX</div>
-          <div class="k">Binary Bridge</div><div class="v" data-text="nxhbReady ? 'WebMessage ArrayBuffer (NXHB v1)' : 'Unavailable'">—</div>
+          <div class="k">Binary Bridge</div><div class="v" data-bind="nxhbReady ? 'WebMessage ArrayBuffer (NXHB v1)' : 'Unavailable'">—</div>
         </div>
       </div>
 
@@ -306,7 +306,7 @@
           <button data-on-click="window.__invokeNativeUi('alert-dialog', { title: 'Nexus-IO Rust ABI', message: 'Authorized by libnexus_io.so via binary NXHB v1!' })">Alert Dialog</button>
           <button data-on-click="window.__invokeNativeUi('share-sheet', { title: 'Aerea-Nexus Node', text: 'Connected to Aerea-Nexus Mesh' })">Share</button>
         </div>
-        <pre class="console" data-text="nxhbOutput"></pre>
+        <pre class="console" data-bind="nxhbOutput"></pre>
       </div>
     </section>
 
@@ -325,13 +325,13 @@
       <div class="card">
         <div class="card-title">
           <span>Signed CDN Releases (beta)</span>
-          <span data-text="cdnStatus">Not checked yet</span>
+          <span data-bind="cdnStatus">Not checked yet</span>
         </div>
         <div class="kv" style="margin-bottom: 12px;">
-          <div class="k">Latest Version</div><div class="v" data-text="cdnVersion">—</div>
-          <div class="k">Git Commit</div><div class="v" data-text="cdnSha">—</div>
-          <div class="k">APK Size</div><div class="v" data-text="cdnApkSizeMb">—</div>
-          <div class="k">APK SHA-256</div><div class="v" data-text="cdnApkSha256">—</div>
+          <div class="k">Latest Version</div><div class="v" data-bind="cdnVersion">—</div>
+          <div class="k">Git Commit</div><div class="v" data-bind="cdnSha">—</div>
+          <div class="k">APK Size</div><div class="v" data-bind="cdnApkSizeMb">—</div>
+          <div class="k">APK SHA-256</div><div class="v" data-bind="cdnApkSha256">—</div>
         </div>
         <div class="btn-row">
           <button class="primary" data-on-click="window.__checkCdnUpdate()">Check CDN Release</button>
@@ -389,11 +389,12 @@
           const vpnStr = String(snap.vpn_summary || 'stopped');
           let statusKind = 'warn';
           let statusLabel = vpnStr.toUpperCase();
-          if (meshOk && vpnStr.toLowerCase().includes('running')) {
+          const vpnLower = vpnStr.toLowerCase();
+          if (meshOk && (vpnLower.includes('active') || vpnLower.includes('running'))) {
             statusKind = 'ok'; statusLabel = 'CONNECTED';
-          } else if (meshErr) {
+          } else if (meshErr || vpnLower.includes('failed')) {
             statusKind = 'err'; statusLabel = 'ERROR';
-          } else if (vpnStr === 'stopped') {
+          } else if (vpnLower.startsWith('stopped')) {
             statusKind = 'warn'; statusLabel = 'STOPPED';
           }
           const id = snap.prepared_identity || {};
