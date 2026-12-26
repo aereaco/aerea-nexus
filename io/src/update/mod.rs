@@ -202,6 +202,20 @@ fn state_path_for_exe(exe_path: &Path) -> PathBuf {
 }
 
 fn backup_path_for_exe(exe_path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if exe_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        {
+            if let Some(stem) = exe_path.file_stem() {
+                let mut name = stem.to_os_string();
+                name.push(".old.exe");
+                return exe_path.with_file_name(name);
+            }
+        }
+    }
     let mut os = exe_path.as_os_str().to_os_string();
     os.push(".old");
     PathBuf::from(os)
@@ -444,10 +458,12 @@ pub async fn run_self_update(
 
     let exe_dir = exe_path.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(exe_dir)?;
+    let staging_ext = if cfg!(windows) { "exe" } else { "tmp" };
     let staging_path = exe_dir.join(format!(
-        ".nexus-update-{}-{}.tmp",
+        ".nexus-update-{}-{}.{}",
         std::process::id(),
-        now_ms()
+        now_ms(),
+        staging_ext
     ));
 
     // Stream download directly to disk while computing BLAKE3 + SHA-256 on the fly!

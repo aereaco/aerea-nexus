@@ -52,7 +52,7 @@ try {
         "$ChannelBase/$($Artifact.filename)"
     }
 
-    $StagingExe = Join-Path $InstallDir "nexus.exe.new"
+    $StagingExe = Join-Path $InstallDir "nexus.new.exe"
     Write-Host "[nexus-install] Downloading $($Artifact.filename) ($($Manifest.version), $([math]::Round($Artifact.size_bytes / 1MB, 2)) MB)..."
     Invoke-WebRequest -Uri $ArtifactUrl -OutFile $StagingExe -UseBasicParsing
 
@@ -83,12 +83,13 @@ try {
     }
 
     $TargetExe = Join-Path $InstallDir "nexus.exe"
-    $BackupExe = Join-Path $InstallDir "nexus.exe.old"
+    $BackupExe = Join-Path $InstallDir "nexus.old.exe"
     if (Test-Path $TargetExe) {
         Remove-Item -Force $BackupExe -ErrorAction SilentlyContinue
         Move-Item -Force -Path $TargetExe -Destination $BackupExe
     }
     Move-Item -Force -Path $StagingExe -Destination $TargetExe
+    Remove-Item -Force (Join-Path $InstallDir "nexus.exe.new") -ErrorAction SilentlyContinue
 
     $State = @{
         channel         = $Manifest.channel
