@@ -87,9 +87,21 @@ jobs:
 
   io-android-ndk:
     name: Android NDK (.so) & Gradle Host Build
+    needs: [ux-verify]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Refresh Bundled Nexus-UX Runtime into Android Assets
+        uses: actions/download-artifact@v4
+        with:
+          name: nexus-ux-dist
+          path: /tmp/nexus-ux-dist
+      - name: Copy nexus-ux.min.js into Android Host Assets
+        shell: bash
+        run: |
+          mkdir -p io/mobile/android/app/src/main/assets
+          cp /tmp/nexus-ux-dist/nexus-ux.min.js io/mobile/android/app/src/main/assets/nexus-ux.min.js
+          ls -lh io/mobile/android/app/src/main/assets/
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android

@@ -27,21 +27,26 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -86,16 +91,23 @@ class NexusHostActivity : Activity() {
         private const val NXHB_ABI_VERSION: Short = 1
         private const val NXHB_OP_PRESENT_NATIVE_UI: Short = 3
         private const val NXHB_FLAG_JSON = 1 shl 1
-        private const val DEFAULT_TRUSTED_URL = "https://127.0.0.1:8443/"
+        private const val LOCAL_CONSOLE_ORIGIN = "https://appassets.androidplatform.net"
+        private const val DEFAULT_TRUSTED_URL = "$LOCAL_CONSOLE_ORIGIN/assets/index.html"
+        private const val SHELL_URL = "https://nexus.aerea.co/"
 
         /**
-         * Explicit trusted-origin allowlist for the native Rust capability bridge.
-         * NEVER use wildcard `"*"` — only HTTPS origins explicitly trusted by the app may reach
-         * `nexusHostChannel` (with Rust `CapabilitySet` remaining the authoritative enforcer).
+         * Explicit trusted-origin allowlist for the native Rust capability bridge (`nexusHostChannel`).
+         * NEVER use wildcard `"*"` and NEVER include remote origins in the native ABI bridge.
          */
         private val DEFAULT_TRUSTED_ORIGINS: Set<String> = setOf(
+            LOCAL_CONSOLE_ORIGIN,
             "https://127.0.0.1:8443",
             "https://localhost:8443"
+        )
+
+        /** Origins permitted to navigate inside the host WebView (remote Shell has zero native ABI access). */
+        private val NAVIGABLE_ORIGINS: Set<String> = DEFAULT_TRUSTED_ORIGINS + setOf(
+            "https://nexus.aerea.co"
         )
 
         fun canonicalOrigin(rawUrl: String?): String? {
@@ -114,6 +126,8 @@ class NexusHostActivity : Activity() {
     private lateinit var workerThread: HandlerThread
     private lateinit var workerHandler: Handler
     private var trustedOrigins: Set<String> = DEFAULT_TRUSTED_ORIGINS
+    @Volatile
+    private var currentWebOrigin: String = LOCAL_CONSOLE_ORIGIN
 
     // Reusable off-heap direct buffers accessed exclusively on `workerThread`.
     private val directReqBuf: ByteBuffer = ByteBuffer.allocateDirect(64 * 1024)
@@ -186,17 +200,36 @@ class NexusHostActivity : Activity() {
         }
 
         val abiVer = NexusNativeAbi.hostAbiVersion()
+        @Suppress("DEPRECATION")
+        window.statusBarColor = 0xFF070B14.toInt()
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = 0xFF070B14.toInt()
+
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+
         webView = WebView(this).apply {
+            setBackgroundColor(0xFF070B14.toInt())
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: WebResourceRequest
+                ): WebResourceResponse? {
+                    return assetLoader.shouldInterceptRequest(request.url)
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
                     request: WebResourceRequest
                 ): Boolean {
                     val targetOrigin = canonicalOrigin(request.url.toString())
-                    if (targetOrigin != null && targetOrigin in trustedOrigins) {
-                        return false // Allow navigation within explicitly trusted origins
+                    if (targetOrigin != null && targetOrigin in NAVIGABLE_ORIGINS) {
+                        return false // Allow navigation within explicitly trusted console or Aerea-Nexus Shell
                     }
                     // Route untrusted/external URLs to the system browser — never load in privileged WebView!
                     try {
@@ -206,7 +239,8 @@ class NexusHostActivity : Activity() {
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
-                    val pageOrigin = canonicalOrigin(url) ?: return
+                    val pageOrigin = canonicalOrigin(url) ?: ""
+                    currentWebOrigin = pageOrigin
                     if (pageOrigin !in trustedOrigins) return
                     val bootstrap = """
                         (function() {
@@ -263,15 +297,140 @@ class NexusHostActivity : Activity() {
             }
         }
 
+        // Ultra-thin local console bridge (strictly gated to LOCAL_CONSOLE_ORIGIN; zero business logic).
+        webView.addJavascriptInterface(NexusAndroidConsoleBridge(abiVer), "nexusAndroidHost")
+
         setContentView(webView)
-        // Validate `nexus_url` intent extra against `trustedOrigins` before loading!
+        // Validate `nexus_url` intent extra against `NAVIGABLE_ORIGINS` before loading!
         val requestedUrl = intent.getStringExtra("nexus_url")
-        val safeUrl = if (canonicalOrigin(requestedUrl) in trustedOrigins) {
+        val safeUrl = if (canonicalOrigin(requestedUrl) in NAVIGABLE_ORIGINS) {
             requestedUrl!!
         } else {
             DEFAULT_TRUSTED_URL
         }
         webView.loadUrl(safeUrl)
+    }
+
+    @Deprecated("Deprecated in Android 13+")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (::webView.isInitialized && webView.canGoBack()) {
+            webView.goBack()
+        } else if (::webView.isInitialized && currentWebOrigin != LOCAL_CONSOLE_ORIGIN) {
+            webView.loadUrl(DEFAULT_TRUSTED_URL)
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    /**
+     * Ultra-thin UI bridge for the bundled Nexus-UX mobile console (`appassets.androidplatform.net`).
+     * Refuses all calls unless the active page is on `LOCAL_CONSOLE_ORIGIN`. Never exposes secrets.
+     */
+    inner class NexusAndroidConsoleBridge(private val abiVer: Int) {
+        private fun isLocalConsole(): Boolean = currentWebOrigin == LOCAL_CONSOLE_ORIGIN
+
+        private fun readJsonSafe(file: java.io.File): JSONObject? {
+            if (!file.isFile || !file.canRead()) return null
+            return try { JSONObject(file.readText(Charsets.UTF_8)) } catch (_: Exception) { null }
+        }
+
+        @JavascriptInterface
+        fun getHostSnapshot(): String {
+            if (!isLocalConsole()) return "{}"
+            val meshDir = java.io.File(filesDir, "nexus-mesh")
+            val statusObj = readJsonSafe(java.io.File(meshDir, "mesh-status.json"))
+            val prepObj = readJsonSafe(java.io.File(meshDir, "prepared-identity.json"))?.apply {
+                remove("wg_privkey_b64")
+                remove("pq_kem_sk_b64")
+                remove("ed25519_privkey")
+            }
+            val cfgRaw = readJsonSafe(java.io.File(meshDir, "mesh-config.json"))
+            val cfgSafe = JSONObject()
+            val peersOut = JSONArray()
+            if (cfgRaw != null) {
+                cfgSafe.put("node_id", cfgRaw.optString("node_id", ""))
+                cfgSafe.put("org_id", cfgRaw.optString("org_id", ""))
+                cfgSafe.put("group_id", cfgRaw.optString("group_id", ""))
+                val peersArr = cfgRaw.optJSONArray("static_peers") ?: cfgRaw.optJSONArray("peers")
+                if (peersArr != null) {
+                    for (i in 0 until peersArr.length()) {
+                        val p = peersArr.optJSONObject(i) ?: continue
+                        peersOut.put(
+                            JSONObject()
+                                .put("node_id", p.optString("node_id", ""))
+                                .put("endpoint", p.optString("endpoint", ""))
+                                .put("api_addr", p.optString("api_addr", ""))
+                                .put("overlay_ipv4", p.optString("overlay_ipv4", ""))
+                        )
+                    }
+                }
+            }
+            if (peersOut.length() == 0) {
+                val clusterRaw = readJsonSafe(java.io.File(meshDir, "cluster.json"))
+                val nodesObj = clusterRaw?.optJSONObject("nodes")
+                if (nodesObj != null) {
+                    val keys = nodesObj.keys()
+                    while (keys.hasNext()) {
+                        val nid = keys.next()
+                        val n = nodesObj.optJSONObject(nid) ?: continue
+                        peersOut.put(
+                            JSONObject()
+                                .put("node_id", n.optString("node_id", nid))
+                                .put("endpoint", n.optString("overlay_wg_endpoint", n.optString("mesh_addr", "")))
+                                .put("api_addr", n.optString("api_addr", ""))
+                                .put("overlay_ipv4", n.optString("overlay_ipv4", ""))
+                        )
+                    }
+                }
+            }
+
+            return JSONObject()
+                .put("abi_version", abiVer)
+                .put("vpn_summary", NexusVpnService.lastStatusSummary)
+                .put("device_model", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                .put("android_sdk", Build.VERSION.SDK_INT)
+                .put("mesh_status", statusObj ?: JSONObject.NULL)
+                .put("prepared_identity", prepObj ?: JSONObject.NULL)
+                .put("mesh_config", cfgSafe)
+                .put("peers", peersOut)
+                .toString()
+        }
+
+        @JavascriptInterface
+        fun startVpn() {
+            if (!isLocalConsole()) return
+            runOnUiThread { requestMeshVpnConsentAndStart() }
+        }
+
+        @JavascriptInterface
+        fun stopVpn() {
+            if (!isLocalConsole()) return
+            runOnUiThread {
+                try {
+                    startService(Intent(this@NexusHostActivity, NexusVpnService::class.java).apply {
+                        action = NexusVpnService.ACTION_STOP
+                    })
+                } catch (_: Exception) {}
+            }
+        }
+
+        @JavascriptInterface
+        fun openShell() {
+            if (!isLocalConsole()) return
+            runOnUiThread { webView.loadUrl(SHELL_URL) }
+        }
+
+        @JavascriptInterface
+        fun openExternal(url: String) {
+            if (!isLocalConsole()) return
+            if (!url.startsWith("https://")) return
+            runOnUiThread {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (_: Exception) {}
+            }
+        }
     }
 
     private fun handleIncomingNxhbOnWorker(reqBytes: ByteArray, replyProxy: JavaScriptReplyProxy) {
