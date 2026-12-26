@@ -46,6 +46,1913 @@
     }
   });
 
+  // ux/src/engine/negAst.ts
+  function isDisallowedCallable(v) {
+    return v === Function || v === eval || v === AsyncFnCtor || v === GenFnCtor || v === AsyncGenFnCtor;
+  }
+  function isGlobalObj(t) {
+    return t === globalThis || typeof window !== "undefined" && t === window;
+  }
+  function canReadProp(t, k) {
+    if (typeof k !== "string")
+      return true;
+    if (BLOCKED_READ.has(k))
+      return false;
+    if (k === "constructor" && typeof t === "function")
+      return false;
+    if (DISALLOWED_IDS.has(k) && isGlobalObj(t))
+      return false;
+    return true;
+  }
+  function assertWriteProp(t, k) {
+    if (typeof k === "string" && (BLOCKED_WRITE.has(k) || DISALLOWED_IDS.has(k) && isGlobalObj(t))) {
+      throw new TypeError(`[NEG Security] Disallowed property mutation: "${k}"`);
+    }
+  }
+  function assertSafeCall(fn, args) {
+    if (isDisallowedCallable(fn)) {
+      throw new TypeError("[NEG Security] Dynamic code execution is disallowed");
+    }
+    if ((fn === globalThis.setTimeout || fn === globalThis.setInterval) && typeof args[0] === "string") {
+      throw new TypeError("[NEG Security] String timer callbacks are disallowed");
+    }
+  }
+  function isIdStart(c) {
+    return c >= 65 && c <= 90 || c >= 97 && c <= 122 || c === 95 || c === 36;
+  }
+  function isDig(c) {
+    return c >= 48 && c <= 57;
+  }
+  function isIdPart(c) {
+    return isIdStart(c) || isDig(c);
+  }
+  function decodeEsc(src, idx) {
+    if (idx >= src.length)
+      return ["", idx];
+    const e = src[idx];
+    if (e === "\r")
+      return ["", src[idx + 1] === "\n" ? idx + 2 : idx + 1];
+    if (e in ESC_MAP)
+      return [ESC_MAP[e], idx + 1];
+    if (e === "x") {
+      const h = src.slice(idx + 1, idx + 3);
+      if (/^[0-9a-fA-F]{2}$/.test(h))
+        return [String.fromCharCode(parseInt(h, 16)), idx + 3];
+    } else if (e === "u") {
+      if (src[idx + 1] === "{") {
+        const end = src.indexOf("}", idx + 2);
+        if (end !== -1) {
+          const cp = parseInt(src.slice(idx + 2, end), 16);
+          if (!Number.isNaN(cp))
+            return [String.fromCodePoint(cp), end + 1];
+        }
+      } else {
+        const h = src.slice(idx + 1, idx + 5);
+        if (/^[0-9a-fA-F]{4}$/.test(h))
+          return [String.fromCharCode(parseInt(h, 16)), idx + 5];
+      }
+    }
+    return [e, idx + 1];
+  }
+  function canRegex(prev) {
+    if (!prev)
+      return true;
+    if (prev[0] === T_ID)
+      return REGEX_PREV_KW.has(prev[1]);
+    if (prev[0] === T_P)
+      return prev[1] !== ")" && prev[1] !== "]" && prev[1] !== "}" && prev[1] !== "++" && prev[1] !== "--";
+    return false;
+  }
+  function tokenize(src) {
+    const out = [];
+    const len = src.length;
+    let i = 0;
+    const tplStack = [];
+    let braces = 0;
+    const readTpl = (start, head) => {
+      let val = "";
+      while (i < len) {
+        const ch = src[i];
+        if (ch === "\\") {
+          const [d, n] = decodeEsc(src, i + 1);
+          val += d;
+          i = n;
+          continue;
+        }
+        if (ch === "`") {
+          i++;
+          out.push([head ? T_TPL0 : T_TPLT, val, start]);
+          return;
+        }
+        if (ch === "$" && src[i + 1] === "{") {
+          i += 2;
+          tplStack.push(braces++);
+          out.push([head ? T_TPLH : T_TPLM, val, start]);
+          return;
+        }
+        val += ch;
+        i++;
+      }
+      throw new SyntaxError(`Unterminated template at ${start}`);
+    };
+    while (i < len) {
+      const ch = src[i];
+      const code = ch.charCodeAt(0);
+      if (code <= 32) {
+        i++;
+        continue;
+      }
+      if (ch === "/" && src[i + 1] === "/") {
+        i += 2;
+        while (i < len && src[i] !== "\n" && src[i] !== "\r")
+          i++;
+        continue;
+      }
+      if (ch === "/" && src[i + 1] === "*") {
+        const end = src.indexOf("*/", i + 2);
+        if (end === -1)
+          throw new SyntaxError(`Unterminated comment at ${i}`);
+        i = end + 2;
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        const q = ch, start = i++;
+        let val = "", closed = false;
+        while (i < len) {
+          const c = src[i];
+          if (c === "\\") {
+            const [d, n] = decodeEsc(src, i + 1);
+            val += d;
+            i = n;
+            continue;
+          }
+          if (c === q) {
+            i++;
+            closed = true;
+            break;
+          }
+          val += c;
+          i++;
+        }
+        if (!closed)
+          throw new SyntaxError(`Unterminated string at ${start}`);
+        out.push([T_STR, val, start]);
+        continue;
+      }
+      if (ch === "`") {
+        const s = i++;
+        readTpl(s, true);
+        continue;
+      }
+      if (ch === "}" && tplStack.length > 0 && tplStack[tplStack.length - 1] === braces - 1) {
+        const s = i++;
+        braces--;
+        tplStack.pop();
+        readTpl(s, false);
+        continue;
+      }
+      if (ch === "/" && canRegex(out[out.length - 1])) {
+        const start = i++;
+        let pat = "", inCls = false, closed = false;
+        while (i < len) {
+          const c = src[i];
+          if (c === "\\") {
+            if (i + 1 >= len)
+              break;
+            pat += c + src[i + 1];
+            i += 2;
+            continue;
+          }
+          if (c === "[")
+            inCls = true;
+          else if (c === "]")
+            inCls = false;
+          else if (c === "/" && !inCls) {
+            i++;
+            closed = true;
+            break;
+          } else if (c === "\n" || c === "\r")
+            break;
+          pat += c;
+          i++;
+        }
+        if (!closed)
+          throw new SyntaxError(`Unterminated regex at ${start}`);
+        let flags = "";
+        while (i < len && /[a-zA-Z]/.test(src[i]))
+          flags += src[i++];
+        out.push([T_REG, pat, start, flags]);
+        continue;
+      }
+      if (isDig(code) || ch === "." && i + 1 < len && isDig(src.charCodeAt(i + 1))) {
+        const start = i;
+        if (ch === "0" && /[xXbBoO]/.test(src[i + 1] || "")) {
+          i += 2;
+          while (i < len && /[0-9a-fA-F_]/.test(src[i]))
+            i++;
+        } else {
+          while (i < len && (isDig(src.charCodeAt(i)) || src[i] === "_"))
+            i++;
+          if (src[i] === "." && src[i + 1] !== ".") {
+            i++;
+            while (i < len && (isDig(src.charCodeAt(i)) || src[i] === "_"))
+              i++;
+          }
+          if (src[i] === "e" || src[i] === "E") {
+            i++;
+            if (src[i] === "+" || src[i] === "-")
+              i++;
+            while (i < len && (isDig(src.charCodeAt(i)) || src[i] === "_"))
+              i++;
+          }
+        }
+        out.push([T_NUM, src.slice(start, i).replace(/_/g, ""), start]);
+        continue;
+      }
+      if (isIdStart(code)) {
+        const start = i++;
+        while (i < len && isIdPart(src.charCodeAt(i)))
+          i++;
+        out.push([T_ID, src.slice(start, i), start]);
+        continue;
+      }
+      let mp = null;
+      for (const p of MULTI_PUNCTS) {
+        if (src.startsWith(p, i)) {
+          if (p === "?." && i + 2 < len && isDig(src.charCodeAt(i + 2)))
+            continue;
+          mp = p;
+          break;
+        }
+      }
+      if (mp) {
+        out.push([T_P, mp, i]);
+        i += mp.length;
+        continue;
+      }
+      if (ch === "{")
+        braces++;
+      else if (ch === "}")
+        braces--;
+      out.push([T_P, ch, i]);
+      i++;
+    }
+    out.push([T_EOF, "", len]);
+    return out;
+  }
+  function parseTokens(t, asProgram) {
+    let i = 0;
+    const last = t.length - 1;
+    const pk = (o = 0) => t[i + o < last ? i + o : last];
+    const nx = () => {
+      const tok = pk();
+      if (tok[0] !== T_EOF)
+        i++;
+      return tok;
+    };
+    const isP = (v, o = 0) => {
+      const tok = pk(o);
+      return tok[0] === T_P && tok[1] === v;
+    };
+    const isI = (v, o = 0) => {
+      const tok = pk(o);
+      return tok[0] === T_ID && (v === void 0 || tok[1] === v);
+    };
+    const eatP = (v) => isP(v) ? (i++, true) : false;
+    const reqP = (v) => {
+      if (!eatP(v))
+        throw new SyntaxError(`Expected '${v}' at ${pk()[2]}`);
+    };
+    const reqI = () => {
+      const tok = pk();
+      if (tok[0] !== T_ID)
+        throw new SyntaxError(`Expected id at ${tok[2]}`);
+      i++;
+      return tok[1];
+    };
+    const reqProp = () => {
+      const tok = nx();
+      if (tok[0] === T_ID || tok[0] === T_STR || tok[0] === T_NUM)
+        return tok[1];
+      throw new SyntaxError(`Expected prop at ${tok[2]}`);
+    };
+    const pPat = (allowDef) => {
+      if (eatP("..."))
+        return [N_RESTPAT, pPat(false)];
+      let pat;
+      if (eatP("{")) {
+        const ps = [];
+        let rest;
+        while (!isP("}") && pk()[0] !== T_EOF) {
+          if (eatP("...")) {
+            rest = reqI();
+            eatP(",");
+            break;
+          }
+          const kt = nx();
+          if (kt[0] !== T_ID && kt[0] !== T_STR && kt[0] !== T_NUM)
+            throw new SyntaxError(`Bad key at ${kt[2]}`);
+          let vp;
+          if (eatP(":"))
+            vp = pPat(true);
+          else {
+            vp = [N_IDPAT, kt[1]];
+            if (eatP("="))
+              vp = [N_DEFPAT, vp, pAssign()];
+          }
+          ps.push([kt[1], vp]);
+          if (!eatP(","))
+            break;
+        }
+        reqP("}");
+        pat = [N_OBJPAT, ps, rest];
+      } else if (eatP("[")) {
+        const els = [];
+        while (!isP("]") && pk()[0] !== T_EOF) {
+          if (isP(",")) {
+            els.push(null);
+            i++;
+            continue;
+          }
+          els.push(pPat(true));
+          if (!eatP(","))
+            break;
+        }
+        reqP("]");
+        pat = [N_ARRPAT, els];
+      } else
+        pat = [N_IDPAT, reqI()];
+      return allowDef && eatP("=") ? [N_DEFPAT, pat, pAssign()] : pat;
+    };
+    const pParams = () => {
+      const ps = [];
+      reqP("(");
+      while (!isP(")") && pk()[0] !== T_EOF) {
+        ps.push(pPat(true));
+        if (!eatP(","))
+          break;
+      }
+      reqP(")");
+      return ps;
+    };
+    const pBlock = () => {
+      reqP("{");
+      const b = [];
+      while (!isP("}") && pk()[0] !== T_EOF)
+        b.push(pStmt());
+      reqP("}");
+      return [N_BLK, b];
+    };
+    const pVar = (semi) => {
+      const dk = nx()[1];
+      const d = [];
+      do {
+        const id = pPat(false);
+        d.push([id, eatP("=") ? pAssign() : null]);
+      } while (eatP(","));
+      if (semi)
+        eatP(";");
+      return [N_VAR, dk, d];
+    };
+    const pFn = (isAsync = false) => {
+      nx();
+      const n = isI() ? nx()[1] : null;
+      return [N_FN, n, pParams(), pBlock(), isAsync];
+    };
+    const pStmt = () => {
+      if (eatP(";"))
+        return [N_EMPTY];
+      if (isP("{"))
+        return pBlock();
+      if (isI("const") || isI("let") || isI("var"))
+        return pVar(true);
+      if (isI("if")) {
+        nx();
+        reqP("(");
+        const test = pSeq();
+        reqP(")");
+        const c = pStmt();
+        return [N_IF, test, c, isI("else") ? (nx(), pStmt()) : null];
+      }
+      if (isI("for")) {
+        nx();
+        reqP("(");
+        if (isI("const") || isI("let") || isI("var")) {
+          const s = i, dk = nx()[1], pat = pPat(false);
+          if (isI("of") || isI("in")) {
+            const isOf = nx()[1] === "of", r = pSeq();
+            reqP(")");
+            return [isOf ? N_FOROF : N_FORIN, dk, pat, r, pStmt()];
+          }
+          i = s;
+          const init2 = pVar(false);
+          reqP(";");
+          const test2 = isP(";") ? null : pSeq();
+          reqP(";");
+          const upd2 = isP(")") ? null : pSeq();
+          reqP(")");
+          return [N_FOR, init2, test2, upd2, pStmt()];
+        }
+        if (!isP(";")) {
+          const s = i;
+          try {
+            const pat = pPat(false);
+            if (isI("of") || isI("in")) {
+              const isOf = nx()[1] === "of", r = pSeq();
+              reqP(")");
+              return [isOf ? N_FOROF : N_FORIN, null, pat, r, pStmt()];
+            }
+          } catch {
+          }
+          i = s;
+        }
+        const init = isP(";") ? null : pSeq();
+        reqP(";");
+        const test = isP(";") ? null : pSeq();
+        reqP(";");
+        const upd = isP(")") ? null : pSeq();
+        reqP(")");
+        return [N_FOR, init, test, upd, pStmt()];
+      }
+      if (isI("while")) {
+        nx();
+        reqP("(");
+        const test = pSeq();
+        reqP(")");
+        return [N_WHILE, test, pStmt()];
+      }
+      if (isI("try")) {
+        nx();
+        const blk = pBlock();
+        let cp = null, h = null, fin = null;
+        if (isI("catch")) {
+          nx();
+          if (eatP("(")) {
+            cp = pPat(false);
+            reqP(")");
+          }
+          h = pBlock();
+        }
+        if (isI("finally")) {
+          nx();
+          fin = pBlock();
+        }
+        if (!h && !fin)
+          throw new SyntaxError("Missing catch/finally");
+        return [N_TRY, blk, cp, h, fin];
+      }
+      if (isI("return")) {
+        nx();
+        if (isP(";") || isP("}") || pk()[0] === T_EOF) {
+          eatP(";");
+          return [N_RET, null];
+        }
+        const arg = pSeq();
+        eatP(";");
+        return [N_RET, arg];
+      }
+      if (isI("throw")) {
+        nx();
+        const arg = pSeq();
+        eatP(";");
+        return [N_THROW, arg];
+      }
+      if (isI("break")) {
+        nx();
+        eatP(";");
+        return [N_BRK];
+      }
+      if (isI("continue")) {
+        nx();
+        eatP(";");
+        return [N_CONT];
+      }
+      if (isI("async") && isI("function", 1) && isI(void 0, 2)) {
+        nx();
+        const fn = pFn(true);
+        return fn[1] ? [N_VAR, "var", [[[N_IDPAT, fn[1]], fn]]] : [N_ESTMT, fn];
+      }
+      if (isI("function") && isI(void 0, 1)) {
+        const fn = pFn();
+        return fn[1] ? [N_VAR, "var", [[[N_IDPAT, fn[1]], fn]]] : [N_ESTMT, fn];
+      }
+      const e2 = pSeq();
+      eatP(";");
+      return [N_ESTMT, e2];
+    };
+    const pArgs = () => {
+      reqP("(");
+      const args = [];
+      while (!isP(")") && pk()[0] !== T_EOF) {
+        args.push(eatP("...") ? [N_SPR, pAssign()] : pAssign());
+        if (!eatP(","))
+          break;
+      }
+      reqP(")");
+      return args;
+    };
+    const pPrim = () => {
+      const tok = pk();
+      if (tok[0] === T_NUM) {
+        nx();
+        return [N_LIT, Number(tok[1])];
+      }
+      if (tok[0] === T_STR || tok[0] === T_TPL0) {
+        nx();
+        return [N_LIT, tok[1]];
+      }
+      if (tok[0] === T_REG) {
+        nx();
+        return [N_REG, tok[1], tok[3] || ""];
+      }
+      if (tok[0] === T_TPLH) {
+        const qs = [nx()[1]], es = [];
+        while (true) {
+          es.push(pSeq());
+          const nt = nx();
+          qs.push(nt[1]);
+          if (nt[0] === T_TPLT)
+            break;
+          if (nt[0] !== T_TPLM)
+            throw new SyntaxError(`Bad template at ${nt[2]}`);
+        }
+        return [N_TPL, qs, es];
+      }
+      if (tok[0] === T_ID) {
+        const v = tok[1];
+        if (v === "true") {
+          nx();
+          return [N_LIT, true];
+        }
+        if (v === "false") {
+          nx();
+          return [N_LIT, false];
+        }
+        if (v === "null") {
+          nx();
+          return [N_LIT, null];
+        }
+        if (v === "this") {
+          nx();
+          return [N_THIS];
+        }
+        if (v === "async" && isI("function", 1)) {
+          nx();
+          return pFn(true);
+        }
+        if (v === "function")
+          return pFn();
+        nx();
+        return [N_ID, v];
+      }
+      if (eatP("(")) {
+        const e2 = pSeq();
+        reqP(")");
+        return e2;
+      }
+      if (eatP("[")) {
+        const els = [];
+        while (!isP("]") && pk()[0] !== T_EOF) {
+          if (isP(",")) {
+            els.push(null);
+            i++;
+            continue;
+          }
+          els.push(eatP("...") ? [N_SPR, pAssign()] : pAssign());
+          if (!eatP(","))
+            break;
+        }
+        reqP("]");
+        return [N_ARR, els];
+      }
+      if (eatP("{")) {
+        const ps = [];
+        while (!isP("}") && pk()[0] !== T_EOF) {
+          if (eatP("..."))
+            ps.push([N_SPR, pAssign()]);
+          else if (eatP("[")) {
+            const ke = pAssign();
+            reqP("]");
+            ps.push([ke, true, isP("(") ? [N_FN, null, pParams(), pBlock()] : (reqP(":"), pAssign())]);
+          } else {
+            let isAsyncMethod = false;
+            if (isI("async") && !isP(":", 1) && !isP(",", 1) && !isP("}", 1) && !isP("(", 1)) {
+              isAsyncMethod = true;
+              nx();
+            }
+            const kt = nx();
+            if (kt[0] !== T_ID && kt[0] !== T_STR && kt[0] !== T_NUM)
+              throw new SyntaxError(`Bad key at ${kt[2]}`);
+            const val = isP("(") ? [N_FN, null, pParams(), pBlock(), isAsyncMethod] : eatP(":") ? pAssign() : kt[0] === T_ID ? [N_ID, kt[1]] : (() => {
+              throw new SyntaxError(`Expected ':' at ${kt[2]}`);
+            })();
+            ps.push([kt[1], false, val]);
+          }
+          if (!eatP(","))
+            break;
+        }
+        reqP("}");
+        return [N_OBJ, ps];
+      }
+      throw new SyntaxError(`Unexpected '${tok[1] || "EOF"}' at ${tok[2]}`);
+    };
+    const pNew = () => {
+      nx();
+      let cal = isI("new") ? pNew() : pPrim();
+      while (true) {
+        if (eatP("."))
+          cal = [N_MEM, cal, reqProp(), false];
+        else if (eatP("[")) {
+          const idx = pSeq();
+          reqP("]");
+          cal = [N_MEM, cal, idx, true];
+        } else
+          break;
+      }
+      return [N_NEW, cal, isP("(") ? pArgs() : []];
+    };
+    const pLhs = () => {
+      const base = isI("new") ? pNew() : pPrim();
+      const links = [];
+      let opt = false;
+      while (true) {
+        if (eatP("?.")) {
+          opt = true;
+          if (eatP("[")) {
+            const e2 = pSeq();
+            reqP("]");
+            links.push([1, e2, true]);
+          } else if (isP("("))
+            links.push([2, pArgs(), true]);
+          else
+            links.push([0, reqProp(), true]);
+        } else if (eatP("."))
+          links.push([0, reqProp(), false]);
+        else if (eatP("[")) {
+          const e2 = pSeq();
+          reqP("]");
+          links.push([1, e2, false]);
+        } else if (isP("("))
+          links.push([2, pArgs(), false]);
+        else
+          break;
+      }
+      if (!links.length)
+        return base;
+      if (opt)
+        return [N_CHN, base, links];
+      let cur = base;
+      for (const [lk, val] of links) {
+        cur = lk === 0 ? [N_MEM, cur, val, false] : lk === 1 ? [N_MEM, cur, val, true] : [N_CALL, cur, val];
+      }
+      return cur;
+    };
+    const pUnary = () => {
+      const tok = pk();
+      if (tok[0] === T_ID && tok[1] === "await") {
+        nx();
+        return [N_AWAIT, pUnary()];
+      }
+      if (tok[0] === T_P && (tok[1] === "!" || tok[1] === "-" || tok[1] === "+" || tok[1] === "~") || tok[0] === T_ID && (tok[1] === "typeof" || tok[1] === "void" || tok[1] === "delete")) {
+        nx();
+        return [N_UN, tok[1], pUnary()];
+      }
+      if (isP("++") || isP("--"))
+        return [N_UPD, nx()[1], pUnary(), true];
+      const e2 = pLhs();
+      return isP("++") || isP("--") ? [N_UPD, nx()[1], e2, false] : e2;
+    };
+    const pBin = (minP) => {
+      let l = pUnary();
+      while (true) {
+        const tok = pk();
+        const op = tok[0] === T_P || tok[0] === T_ID && (tok[1] === "in" || tok[1] === "instanceof") ? tok[1] : "";
+        const prec = BIN_PREC[op];
+        if (!prec || prec < minP)
+          break;
+        nx();
+        const r = pBin(op === "**" ? prec : prec + 1);
+        l = [op === "&&" || op === "||" || op === "??" ? N_LOG : N_BIN, op, l, r];
+      }
+      return l;
+    };
+    const pAssign = () => {
+      if (isI("async")) {
+        const s = i;
+        nx();
+        if (isI() && isP("=>", 1)) {
+          const n = nx()[1];
+          nx();
+          return [N_ARROW, [[N_IDPAT, n]], isP("{") ? pBlock() : pAssign(), true];
+        }
+        if (isP("(")) {
+          try {
+            const ps = pParams();
+            if (eatP("=>"))
+              return [N_ARROW, ps, isP("{") ? pBlock() : pAssign(), true];
+          } catch {
+          }
+        }
+        i = s;
+      }
+      if (isI() && isP("=>", 1)) {
+        const n = nx()[1];
+        nx();
+        return [N_ARROW, [[N_IDPAT, n]], isP("{") ? pBlock() : pAssign(), false];
+      }
+      if (isP("(")) {
+        const s = i;
+        try {
+          const ps = pParams();
+          if (eatP("=>"))
+            return [N_ARROW, ps, isP("{") ? pBlock() : pAssign(), false];
+        } catch {
+        }
+        i = s;
+      }
+      let l = pBin(1);
+      if (eatP("?")) {
+        const c = pAssign();
+        reqP(":");
+        l = [N_COND, l, c, pAssign()];
+      }
+      const tok = pk();
+      if (tok[0] === T_P && ASSIGN_OPS.has(tok[1])) {
+        nx();
+        return [N_ASN, tok[1], l, pAssign()];
+      }
+      return l;
+    };
+    const pSeq = () => {
+      const first = pAssign();
+      if (!isP(","))
+        return first;
+      const es = [first];
+      while (eatP(","))
+        es.push(pAssign());
+      return [N_SEQ, es];
+    };
+    if (asProgram) {
+      const body = [];
+      while (pk()[0] !== T_EOF)
+        body.push(pStmt());
+      return body;
+    }
+    const e = pSeq();
+    eatP(";");
+    if (pk()[0] !== T_EOF)
+      throw new SyntaxError(`Unexpected '${pk()[1]}' at ${pk()[2]}`);
+    return e;
+  }
+  function parseNegProgram(source) {
+    const tokens = tokenize(source);
+    try {
+      return { m: 0, a: parseTokens(tokens, false) };
+    } catch (e) {
+      if (e instanceof SyntaxError)
+        return { m: 1, a: parseTokens(tokens, true) };
+      throw e;
+    }
+  }
+  function mkEnv(s, t, p = null, x, f = false) {
+    return { s, t, p, x, f, l: /* @__PURE__ */ new Map() };
+  }
+  function envDecl(env, name, v, kind) {
+    if (kind === "var") {
+      let cur = env;
+      while (cur.p && !cur.f)
+        cur = cur.p;
+      cur.l.set(name, [v, false]);
+      return;
+    }
+    env.l.set(name, [v, kind === "const"]);
+  }
+  function envGet(env, name) {
+    if (DISALLOWED_IDS.has(name))
+      return void 0;
+    for (let e = env; e; e = e.p) {
+      if (e.l.has(name))
+        return e.l.get(name)[0];
+      if (e.x && Object.prototype.hasOwnProperty.call(e.x, name))
+        return e.x[name];
+    }
+    const v = env.s[name];
+    return isDisallowedCallable(v) ? void 0 : v;
+  }
+  function envSet(env, name, v) {
+    if (DISALLOWED_IDS.has(name) || BLOCKED_WRITE.has(name)) {
+      throw new TypeError(`[NEG Security] Disallowed assignment: "${name}"`);
+    }
+    for (let e = env; e; e = e.p) {
+      if (e.l.has(name)) {
+        const slot = e.l.get(name);
+        if (slot[1])
+          throw new TypeError(`Cannot assign to const "${name}"`);
+        slot[0] = v;
+        return v;
+      }
+      if (e.x && Object.prototype.hasOwnProperty.call(e.x, name)) {
+        e.x[name] = v;
+        return v;
+      }
+    }
+    env.s[name] = v;
+    return v;
+  }
+  function bindPat(env, p, val, kind) {
+    const put = (n, v) => kind ? envDecl(env, n, v, kind) : envSet(env, n, v);
+    if (p[0] === N_IDPAT) {
+      put(p[1], val);
+      return;
+    }
+    if (p[0] === N_DEFPAT) {
+      bindPat(env, p[1], val === void 0 ? evE(p[2], env) : val, kind);
+      return;
+    }
+    if (p[0] === N_RESTPAT) {
+      bindPat(env, p[1], val, kind);
+      return;
+    }
+    if (p[0] === N_OBJPAT) {
+      if (val == null)
+        throw new TypeError("Cannot destructure null/undefined");
+      const o = val;
+      const used = p[2] ? /* @__PURE__ */ new Set() : null;
+      for (const [k, vp] of p[1]) {
+        used?.add(k);
+        bindPat(env, vp, canReadProp(o, k) ? o[k] : void 0, kind);
+      }
+      if (p[2]) {
+        const r = {};
+        for (const k of Object.keys(o))
+          if (!used.has(k) && canReadProp(o, k))
+            r[k] = o[k];
+        put(p[2], r);
+      }
+      return;
+    }
+    const arr = Array.from(val);
+    for (let i = 0; i < p[1].length; i++) {
+      const el = p[1][i];
+      if (!el)
+        continue;
+      if (el[0] === N_RESTPAT) {
+        bindPat(env, el[1], arr.slice(i), kind);
+        break;
+      }
+      bindPat(env, el, arr[i], kind);
+    }
+  }
+  function evArgs(args, env) {
+    const out = [];
+    for (const a of args) {
+      if (a[0] === N_SPR) {
+        const it = evE(a[1], env);
+        if (it != null && typeof it[Symbol.iterator] === "function")
+          for (const x of it)
+            out.push(x);
+      } else
+        out.push(evE(a, env));
+    }
+    return out;
+  }
+  function cmpAssign(op, a, b) {
+    if (op === "+=")
+      return a + b;
+    if (op === "-=")
+      return a - b;
+    if (op === "*=")
+      return a * b;
+    if (op === "/=")
+      return a / b;
+    if (op === "%=")
+      return a % b;
+    if (op === "**=")
+      return a ** b;
+    return b;
+  }
+  function evList(stmts, env) {
+    for (const s of stmts) {
+      const r = evS(s, env);
+      if (r)
+        return r;
+    }
+    return null;
+  }
+  function evS(s, env) {
+    switch (s[0]) {
+      case N_EMPTY:
+        return null;
+      case N_BLK:
+        return evList(s[1], mkEnv(env.s, env.t, env));
+      case N_ESTMT:
+        evE(s[1], env);
+        return null;
+      case N_VAR:
+        for (const [id, init] of s[2])
+          bindPat(env, id, init ? evE(init, env) : void 0, s[1]);
+        return null;
+      case N_IF:
+        return evE(s[1], env) ? evS(s[2], env) : s[3] ? evS(s[3], env) : null;
+      case N_FOROF: {
+        const it = evE(s[3], env);
+        if (it == null || typeof it[Symbol.iterator] !== "function")
+          throw new TypeError("Not iterable");
+        let c = 0;
+        for (const item of it) {
+          if (++c > MAX_LOOPS)
+            throw new RangeError("[NEG Loop Guard] Loop limit exceeded");
+          const le = mkEnv(env.s, env.t, env);
+          bindPat(le, s[2], item, s[1]);
+          const r = evS(s[4], le);
+          if (r === BRK)
+            break;
+          if (r && r !== CONT)
+            return r;
+        }
+        return null;
+      }
+      case N_FORIN: {
+        const o = evE(s[3], env);
+        if (o == null)
+          return null;
+        let c = 0;
+        for (const k in o) {
+          if (++c > MAX_LOOPS)
+            throw new RangeError("[NEG Loop Guard] Loop limit exceeded");
+          const le = mkEnv(env.s, env.t, env);
+          bindPat(le, s[2], k, s[1]);
+          const r = evS(s[4], le);
+          if (r === BRK)
+            break;
+          if (r && r !== CONT)
+            return r;
+        }
+        return null;
+      }
+      case N_FOR: {
+        const fe = mkEnv(env.s, env.t, env);
+        if (s[1])
+          s[1][0] === N_VAR ? evS(s[1], fe) : evE(s[1], fe);
+        let c = 0;
+        while (!s[2] || evE(s[2], fe)) {
+          if (++c > MAX_LOOPS)
+            throw new RangeError("[NEG Loop Guard] Loop limit exceeded");
+          const r = evS(s[4], fe);
+          if (r === BRK)
+            break;
+          if (r && r !== CONT)
+            return r;
+          if (s[3])
+            evE(s[3], fe);
+        }
+        return null;
+      }
+      case N_WHILE: {
+        let c = 0;
+        while (evE(s[1], env)) {
+          if (++c > MAX_LOOPS)
+            throw new RangeError("[NEG Loop Guard] Loop limit exceeded");
+          const r = evS(s[2], env);
+          if (r === BRK)
+            break;
+          if (r && r !== CONT)
+            return r;
+        }
+        return null;
+      }
+      case N_TRY: {
+        let sig = null;
+        try {
+          sig = evS(s[1], env);
+        } catch (err) {
+          if (s[3]) {
+            const ce = mkEnv(env.s, env.t, env);
+            if (s[2])
+              bindPat(ce, s[2], err, "let");
+            sig = evS(s[3], ce);
+          } else {
+            if (s[4])
+              evS(s[4], env);
+            throw err;
+          }
+        } finally {
+          if (s[4]) {
+            const fs = evS(s[4], env);
+            if (fs)
+              sig = fs;
+          }
+        }
+        return sig;
+      }
+      case N_RET:
+        return { t: 3, v: s[1] ? evE(s[1], env) : void 0 };
+      case N_THROW:
+        throw evE(s[1], env);
+      case N_BRK:
+        return BRK;
+      case N_CONT:
+        return CONT;
+    }
+    return null;
+  }
+  function mKey(p, c, env) {
+    if (!c)
+      return p;
+    const k = evE(p, env);
+    return typeof k === "symbol" ? k : String(k);
+  }
+  function evE(e, env) {
+    switch (e[0]) {
+      case N_LIT:
+        return e[1];
+      case N_REG:
+        return new RegExp(e[1], e[2]);
+      case N_ID:
+        return envGet(env, e[1]);
+      case N_THIS:
+        return env.t;
+      case N_TPL: {
+        let out = e[1][0];
+        for (let i = 0; i < e[2].length; i++)
+          out += String(evE(e[2][i], env)) + e[1][i + 1];
+        return out;
+      }
+      case N_ARR: {
+        const out = [];
+        for (const el of e[1]) {
+          if (el === null)
+            out.length++;
+          else if (el[0] === N_SPR) {
+            const it = evE(el[1], env);
+            if (it != null && typeof it[Symbol.iterator] === "function")
+              for (const x of it)
+                out.push(x);
+          } else
+            out.push(evE(el, env));
+        }
+        return out;
+      }
+      case N_OBJ: {
+        const out = {};
+        for (const p of e[1]) {
+          if (p[0] === N_SPR) {
+            const src = evE(p[1], env);
+            if (src && typeof src === "object") {
+              for (const k of Object.keys(src))
+                if (!BLOCKED_WRITE.has(k))
+                  out[k] = src[k];
+            }
+          } else {
+            const k = p[1] ? evE(p[0], env) : p[0];
+            if (typeof k === "string" && BLOCKED_READ.has(k))
+              continue;
+            out[k] = evE(p[2], env);
+          }
+        }
+        return out;
+      }
+      case N_SEQ: {
+        let v;
+        for (const x of e[1])
+          v = evE(x, env);
+        return v;
+      }
+      case N_UN: {
+        if (e[1] === "typeof")
+          return typeof evE(e[2], env);
+        if (e[1] === "delete") {
+          if (e[2][0] !== N_MEM)
+            throw new TypeError("[NEG Security] delete requires an object property");
+          const o = evE(e[2][1], env), k = mKey(e[2][2], e[2][3], env);
+          if (o == null)
+            return true;
+          assertWriteProp(o, k);
+          return delete o[k];
+        }
+        const v = evE(e[2], env);
+        return e[1] === "!" ? !v : e[1] === "-" ? -v : e[1] === "+" ? +v : e[1] === "~" ? ~v : void 0;
+      }
+      case N_UPD: {
+        const d = e[1] === "++" ? 1 : -1;
+        if (e[2][0] === N_ID) {
+          const prev = Number(envGet(env, e[2][1])), next = prev + d;
+          envSet(env, e[2][1], next);
+          return e[3] ? next : prev;
+        }
+        if (e[2][0] === N_MEM) {
+          const o = evE(e[2][1], env), k = mKey(e[2][2], e[2][3], env);
+          assertWriteProp(o, k);
+          const prev = Number(o[k]), next = prev + d;
+          o[k] = next;
+          return e[3] ? next : prev;
+        }
+        throw new SyntaxError("Invalid update target");
+      }
+      case N_LOG: {
+        const l = evE(e[2], env);
+        if (e[1] === "&&")
+          return l ? evE(e[3], env) : l;
+        if (e[1] === "||")
+          return l ? l : evE(e[3], env);
+        return l != null ? l : evE(e[3], env);
+      }
+      case N_BIN: {
+        const l = evE(e[2], env), r = evE(e[3], env);
+        switch (e[1]) {
+          case "===":
+            return l === r;
+          case "!==":
+            return l !== r;
+          case "==":
+            return l == r;
+          case "!=":
+            return l != r;
+          case "<":
+            return l < r;
+          case "<=":
+            return l <= r;
+          case ">":
+            return l > r;
+          case ">=":
+            return l >= r;
+          case "+":
+            return l + r;
+          case "-":
+            return l - r;
+          case "*":
+            return l * r;
+          case "/":
+            return l / r;
+          case "%":
+            return l % r;
+          case "**":
+            return l ** r;
+          case "<<":
+            return l << r;
+          case ">>":
+            return l >> r;
+          case ">>>":
+            return l >>> r;
+          case "&":
+            return l & r;
+          case "|":
+            return l | r;
+          case "^":
+            return l ^ r;
+          case "in":
+            return typeof r === "object" && r !== null ? l in r : false;
+          case "instanceof":
+            return typeof r === "function" ? l instanceof r : false;
+        }
+        return void 0;
+      }
+      case N_COND:
+        return evE(e[1], env) ? evE(e[2], env) : evE(e[3], env);
+      case N_ASN: {
+        const op = e[1], lhs = e[2], rhs = e[3];
+        if (lhs[0] === N_ID) {
+          if (op === "=")
+            return envSet(env, lhs[1], evE(rhs, env));
+          const cur = envGet(env, lhs[1]);
+          if (op === "??=")
+            return cur != null ? cur : envSet(env, lhs[1], evE(rhs, env));
+          if (op === "&&=")
+            return cur ? envSet(env, lhs[1], evE(rhs, env)) : cur;
+          if (op === "||=")
+            return cur ? cur : envSet(env, lhs[1], evE(rhs, env));
+          return envSet(env, lhs[1], cmpAssign(op, cur, evE(rhs, env)));
+        }
+        if (lhs[0] === N_MEM) {
+          const o = evE(lhs[1], env);
+          if (o == null)
+            throw new TypeError("Cannot set properties of null/undefined");
+          const k = mKey(lhs[2], lhs[3], env);
+          assertWriteProp(o, k);
+          if (op === "=")
+            return o[k] = evE(rhs, env);
+          const cur = o[k];
+          if (op === "??=")
+            return cur != null ? cur : o[k] = evE(rhs, env);
+          if (op === "&&=")
+            return cur ? o[k] = evE(rhs, env) : cur;
+          if (op === "||=")
+            return cur ? cur : o[k] = evE(rhs, env);
+          return o[k] = cmpAssign(op, cur, evE(rhs, env));
+        }
+        throw new SyntaxError("Invalid assignment target");
+      }
+      case N_MEM: {
+        const o = evE(e[1], env);
+        if (o == null)
+          throw new TypeError(`Cannot read properties of ${o} (reading '${e[3] ? "computed" : e[2]}')`);
+        const k = mKey(e[2], e[3], env);
+        if (!canReadProp(o, k))
+          return void 0;
+        const v = o[k];
+        return isDisallowedCallable(v) ? void 0 : v;
+      }
+      case N_CALL: {
+        let self = void 0, fn;
+        if (e[1][0] === N_MEM) {
+          const o = evE(e[1][1], env);
+          if (o == null)
+            throw new TypeError(`Cannot read properties of ${o} (reading '${e[1][3] ? "computed" : e[1][2]}')`);
+          const k = mKey(e[1][2], e[1][3], env);
+          if (!canReadProp(o, k))
+            throw new TypeError(`[NEG Security] Disallowed property: "${String(k)}"`);
+          self = o;
+          fn = o[k];
+        } else
+          fn = evE(e[1], env);
+        const args = evArgs(e[2], env);
+        assertSafeCall(fn, args);
+        if (typeof fn !== "function")
+          throw new TypeError(`${String(fn)} is not a function`);
+        return Reflect.apply(fn, self, args);
+      }
+      case N_NEW: {
+        const ctor = evE(e[1], env);
+        const args = evArgs(e[2], env);
+        if (isDisallowedCallable(ctor))
+          throw new TypeError("[NEG Security] Dynamic constructor is disallowed");
+        if (typeof ctor !== "function")
+          throw new TypeError(`${String(ctor)} is not a constructor`);
+        return Reflect.construct(ctor, args);
+      }
+      case N_CHN: {
+        let cur = evE(e[1], env), self = void 0;
+        for (const [lk, val, opt] of e[2]) {
+          if (opt && cur == null)
+            return void 0;
+          if (lk === 0 || lk === 1) {
+            if (cur == null)
+              throw new TypeError(`Cannot read properties of ${cur}`);
+            const k = lk === 1 ? mKey(val, true, env) : val;
+            if (!canReadProp(cur, k))
+              return void 0;
+            self = cur;
+            cur = cur[k];
+            if (isDisallowedCallable(cur))
+              cur = void 0;
+          } else {
+            const args = evArgs(val, env);
+            assertSafeCall(cur, args);
+            if (typeof cur !== "function")
+              throw new TypeError(`${String(cur)} is not a function`);
+            cur = Reflect.apply(cur, self, args);
+            self = void 0;
+          }
+        }
+        return cur;
+      }
+      case N_ARROW: {
+        const ps = e[1], b = e[2], isAsync = Boolean(e[3]);
+        if (isAsync) {
+          return async (...args) => {
+            const fe = mkEnv(env.s, env.t, env, void 0, true);
+            for (let i = 0; i < ps.length; i++) {
+              if (ps[i][0] === N_RESTPAT) {
+                await bindPatA(fe, ps[i][1], args.slice(i), "let");
+                break;
+              }
+              await bindPatA(fe, ps[i], args[i], "let");
+            }
+            if (b[0] === N_BLK) {
+              const s = await evSA(b, fe);
+              return s && s.t === 3 ? s.v : void 0;
+            }
+            return await evEA(b, fe);
+          };
+        }
+        return (...args) => {
+          const fe = mkEnv(env.s, env.t, env, void 0, true);
+          for (let i = 0; i < ps.length; i++) {
+            if (ps[i][0] === N_RESTPAT) {
+              bindPat(fe, ps[i][1], args.slice(i), "let");
+              break;
+            }
+            bindPat(fe, ps[i], args[i], "let");
+          }
+          if (b[0] === N_BLK) {
+            const s = evS(b, fe);
+            return s && s.t === 3 ? s.v : void 0;
+          }
+          return evE(b, fe);
+        };
+      }
+      case N_FN: {
+        const n = e[1], ps = e[2], b = e[3], isAsync = Boolean(e[4]);
+        if (isAsync) {
+          const fn2 = async function(...args) {
+            const fe = mkEnv(env.s, this, env, void 0, true);
+            if (n)
+              envDecl(fe, n, fn2, "const");
+            for (let i = 0; i < ps.length; i++) {
+              if (ps[i][0] === N_RESTPAT) {
+                await bindPatA(fe, ps[i][1], args.slice(i), "let");
+                break;
+              }
+              await bindPatA(fe, ps[i], args[i], "let");
+            }
+            const s = await evSA(b, fe);
+            return s && s.t === 3 ? s.v : void 0;
+          };
+          return fn2;
+        }
+        const fn = function(...args) {
+          const fe = mkEnv(env.s, this, env, void 0, true);
+          if (n)
+            envDecl(fe, n, fn, "const");
+          for (let i = 0; i < ps.length; i++) {
+            if (ps[i][0] === N_RESTPAT) {
+              bindPat(fe, ps[i][1], args.slice(i), "let");
+              break;
+            }
+            bindPat(fe, ps[i], args[i], "let");
+          }
+          const s = evS(b, fe);
+          return s && s.t === 3 ? s.v : void 0;
+        };
+        return fn;
+      }
+      case N_AWAIT:
+        return evE(e[1], env);
+    }
+    return void 0;
+  }
+  async function bindPatA(env, p, val, kind) {
+    const put = (n, v) => kind ? envDecl(env, n, v, kind) : envSet(env, n, v);
+    if (p[0] === N_IDPAT) {
+      put(p[1], val);
+      return;
+    }
+    if (p[0] === N_DEFPAT) {
+      await bindPatA(env, p[1], val === void 0 ? await evEA(p[2], env) : val, kind);
+      return;
+    }
+    if (p[0] === N_RESTPAT) {
+      await bindPatA(env, p[1], val, kind);
+      return;
+    }
+    if (p[0] === N_OBJPAT) {
+      if (val == null)
+        throw new TypeError("Cannot destructure null/undefined");
+      const o = val;
+      const used = p[2] ? /* @__PURE__ */ new Set() : null;
+      for (const [k, vp] of p[1]) {
+        used?.add(k);
+        await bindPatA(env, vp, canReadProp(o, k) ? o[k] : void 0, kind);
+      }
+      if (p[2]) {
+        const r = {};
+        for (const k of Object.keys(o))
+          if (!used.has(k) && canReadProp(o, k))
+            r[k] = o[k];
+        put(p[2], r);
+      }
+      return;
+    }
+    const arr = Array.from(val);
+    for (let i = 0; i < p[1].length; i++) {
+      const el = p[1][i];
+      if (!el)
+        continue;
+      if (el[0] === N_RESTPAT) {
+        await bindPatA(env, el[1], arr.slice(i), kind);
+        break;
+      }
+      await bindPatA(env, el, arr[i], kind);
+    }
+  }
+  async function evArgsA(args, env) {
+    const out = [];
+    for (const a of args) {
+      if (a[0] === N_SPR) {
+        const it = await evEA(a[1], env);
+        if (it != null && typeof it[Symbol.iterator] === "function")
+          for (const x of it)
+            out.push(x);
+      } else
+        out.push(await evEA(a, env));
+    }
+    return out;
+  }
+  async function mKeyA(p, c, env) {
+    if (!c)
+      return p;
+    const k = await evEA(p, env);
+    return typeof k === "symbol" ? k : String(k);
+  }
+  async function evListA(stmts, env) {
+    for (const s of stmts) {
+      const r = await evSA(s, env);
+      if (r)
+        return r;
+    }
+    return null;
+  }
+  async function evSA(s, env) {
+    switch (s[0]) {
+      case N_EMPTY:
+        return null;
+      case N_BLK:
+        return await evListA(s[1], mkEnv(env.s, env.t, env));
+      case N_ESTMT:
+        await evEA(s[1], env);
+        return null;
+      case N_VAR:
+        for (const [id, init] of s[2])
+          await bindPatA(env, id, init ? await evEA(init, env) : void 0, s[1]);
+        return null;
+      case N_IF:
+        return await evEA(s[1], env) ? await evSA(s[2], env) : s[3] ? await evSA(s[3], env) : null;
+      case N_FOROF: {
+        const it = await evEA(s[3], env);
+        if (it == null || typeof it[Symbol.iterator] !== "function")
+          throw new TypeError("Not iterable");
+        let c = 0;
+        for (const item of it) {
+          if (++c > MAX_LOOPS)
+            throw new RangeError("[NEG Loop Guard] Loop limit exceeded");
+          const le = mkEnv(env.s, env.t, env);
+          await bindPatA(le, s[2], item, s[1]);
+          const r = await evSA(s[4], le);
+          if (r === BRK)
+            break;
+          if (r && r !== CONT)
+            return r;
+        }
+        return null;
+      }
+      case N_FORIN: {
+        const o = await evEA(s[3], env);
+        if (o == null)
+          return null;
+        let c = 0;
+        for (const k in o) {
+          if (++c > MAX_LOOPS)
+            throw new RangeError("[NEG Loop Guard] Loop limit exceeded");
+          const le = mkEnv(env.s, env.t, env);
+          await bindPatA(le, s[2], k, s[1]);
+          const r = await evSA(s[4], le);
+          if (r === BRK)
+            break;
+          if (r && r !== CONT)
+            return r;
+        }
+        return null;
+      }
+      case N_FOR: {
+        const fe = mkEnv(env.s, env.t, env);
+        if (s[1])
+          s[1][0] === N_VAR ? await evSA(s[1], fe) : await evEA(s[1], fe);
+        let c = 0;
+        while (!s[2] || await evEA(s[2], fe)) {
+          if (++c > MAX_LOOPS)
+            throw new RangeError("[NEG Loop Guard] Loop limit exceeded");
+          const r = await evSA(s[4], fe);
+          if (r === BRK)
+            break;
+          if (r && r !== CONT)
+            return r;
+          if (s[3])
+            await evEA(s[3], fe);
+        }
+        return null;
+      }
+      case N_WHILE: {
+        let c = 0;
+        while (await evEA(s[1], env)) {
+          if (++c > MAX_LOOPS)
+            throw new RangeError("[NEG Loop Guard] Loop limit exceeded");
+          const r = await evSA(s[2], env);
+          if (r === BRK)
+            break;
+          if (r && r !== CONT)
+            return r;
+        }
+        return null;
+      }
+      case N_TRY: {
+        let sig = null;
+        try {
+          sig = await evSA(s[1], env);
+        } catch (err) {
+          if (s[3]) {
+            const ce = mkEnv(env.s, env.t, env);
+            if (s[2])
+              await bindPatA(ce, s[2], err, "let");
+            sig = await evSA(s[3], ce);
+          } else {
+            if (s[4])
+              await evSA(s[4], env);
+            throw err;
+          }
+        } finally {
+          if (s[4]) {
+            const fs = await evSA(s[4], env);
+            if (fs)
+              sig = fs;
+          }
+        }
+        return sig;
+      }
+      case N_RET:
+        return { t: 3, v: s[1] ? await evEA(s[1], env) : void 0 };
+      case N_THROW:
+        throw await evEA(s[1], env);
+      case N_BRK:
+        return BRK;
+      case N_CONT:
+        return CONT;
+    }
+    return null;
+  }
+  async function evEA(e, env) {
+    switch (e[0]) {
+      case N_AWAIT:
+        return await evEA(e[1], env);
+      case N_LIT:
+      case N_REG:
+      case N_ID:
+      case N_THIS:
+      case N_ARROW:
+      case N_FN:
+        return evE(e, env);
+      case N_TPL: {
+        let out = e[1][0];
+        for (let i = 0; i < e[2].length; i++)
+          out += String(await evEA(e[2][i], env)) + e[1][i + 1];
+        return out;
+      }
+      case N_ARR: {
+        const out = [];
+        for (const el of e[1]) {
+          if (el === null)
+            out.length++;
+          else if (el[0] === N_SPR) {
+            const it = await evEA(el[1], env);
+            if (it != null && typeof it[Symbol.iterator] === "function")
+              for (const x of it)
+                out.push(x);
+          } else
+            out.push(await evEA(el, env));
+        }
+        return out;
+      }
+      case N_OBJ: {
+        const out = {};
+        for (const p of e[1]) {
+          if (p[0] === N_SPR) {
+            const src = await evEA(p[1], env);
+            if (src && typeof src === "object") {
+              for (const k of Object.keys(src))
+                if (!BLOCKED_WRITE.has(k))
+                  out[k] = src[k];
+            }
+          } else {
+            const k = p[1] ? await evEA(p[0], env) : p[0];
+            if (typeof k === "string" && BLOCKED_READ.has(k))
+              continue;
+            out[k] = await evEA(p[2], env);
+          }
+        }
+        return out;
+      }
+      case N_SEQ: {
+        let v;
+        for (const x of e[1])
+          v = await evEA(x, env);
+        return v;
+      }
+      case N_UN: {
+        if (e[1] === "typeof")
+          return typeof await evEA(e[2], env);
+        if (e[1] === "delete") {
+          if (e[2][0] !== N_MEM)
+            throw new TypeError("[NEG Security] delete requires an object property");
+          const o = await evEA(e[2][1], env), k = await mKeyA(e[2][2], e[2][3], env);
+          if (o == null)
+            return true;
+          assertWriteProp(o, k);
+          return delete o[k];
+        }
+        const v = await evEA(e[2], env);
+        return e[1] === "!" ? !v : e[1] === "-" ? -v : e[1] === "+" ? +v : e[1] === "~" ? ~v : void 0;
+      }
+      case N_UPD: {
+        const d = e[1] === "++" ? 1 : -1;
+        if (e[2][0] === N_ID) {
+          const prev = Number(envGet(env, e[2][1])), next = prev + d;
+          envSet(env, e[2][1], next);
+          return e[3] ? next : prev;
+        }
+        if (e[2][0] === N_MEM) {
+          const o = await evEA(e[2][1], env), k = await mKeyA(e[2][2], e[2][3], env);
+          assertWriteProp(o, k);
+          const prev = Number(o[k]), next = prev + d;
+          o[k] = next;
+          return e[3] ? next : prev;
+        }
+        throw new SyntaxError("Invalid update target");
+      }
+      case N_LOG: {
+        const l = await evEA(e[2], env);
+        if (e[1] === "&&")
+          return l ? await evEA(e[3], env) : l;
+        if (e[1] === "||")
+          return l ? l : await evEA(e[3], env);
+        return l != null ? l : await evEA(e[3], env);
+      }
+      case N_BIN: {
+        const l = await evEA(e[2], env), r = await evEA(e[3], env);
+        return evE([N_BIN, e[1], [N_LIT, l], [N_LIT, r]], env);
+      }
+      case N_COND:
+        return await evEA(e[1], env) ? await evEA(e[2], env) : await evEA(e[3], env);
+      case N_ASN: {
+        const op = e[1], lhs = e[2], rhs = e[3];
+        if (lhs[0] === N_ID) {
+          if (op === "=")
+            return envSet(env, lhs[1], await evEA(rhs, env));
+          const cur = envGet(env, lhs[1]);
+          if (op === "??=")
+            return cur != null ? cur : envSet(env, lhs[1], await evEA(rhs, env));
+          if (op === "&&=")
+            return cur ? envSet(env, lhs[1], await evEA(rhs, env)) : cur;
+          if (op === "||=")
+            return cur ? cur : envSet(env, lhs[1], await evEA(rhs, env));
+          return envSet(env, lhs[1], cmpAssign(op, cur, await evEA(rhs, env)));
+        }
+        if (lhs[0] === N_MEM) {
+          const o = await evEA(lhs[1], env);
+          if (o == null)
+            throw new TypeError("Cannot set properties of null/undefined");
+          const k = await mKeyA(lhs[2], lhs[3], env);
+          assertWriteProp(o, k);
+          if (op === "=")
+            return o[k] = await evEA(rhs, env);
+          const cur = o[k];
+          if (op === "??=")
+            return cur != null ? cur : o[k] = await evEA(rhs, env);
+          if (op === "&&=")
+            return cur ? o[k] = await evEA(rhs, env) : cur;
+          if (op === "||=")
+            return cur ? cur : o[k] = await evEA(rhs, env);
+          return o[k] = cmpAssign(op, cur, await evEA(rhs, env));
+        }
+        throw new SyntaxError("Invalid assignment target");
+      }
+      case N_MEM: {
+        const o = await evEA(e[1], env);
+        if (o == null)
+          throw new TypeError(`Cannot read properties of ${o}`);
+        const k = await mKeyA(e[2], e[3], env);
+        if (!canReadProp(o, k))
+          return void 0;
+        const v = o[k];
+        return isDisallowedCallable(v) ? void 0 : v;
+      }
+      case N_CALL: {
+        let self = void 0, fn;
+        if (e[1][0] === N_MEM) {
+          const o = await evEA(e[1][1], env);
+          if (o == null)
+            throw new TypeError(`Cannot read properties of ${o}`);
+          const k = await mKeyA(e[1][2], e[1][3], env);
+          if (!canReadProp(o, k))
+            throw new TypeError(`[NEG Security] Disallowed property: "${String(k)}"`);
+          self = o;
+          fn = o[k];
+        } else
+          fn = await evEA(e[1], env);
+        const args = await evArgsA(e[2], env);
+        assertSafeCall(fn, args);
+        if (typeof fn !== "function")
+          throw new TypeError(`${String(fn)} is not a function`);
+        return Reflect.apply(fn, self, args);
+      }
+      case N_NEW: {
+        const ctor = await evEA(e[1], env);
+        const args = await evArgsA(e[2], env);
+        if (isDisallowedCallable(ctor))
+          throw new TypeError("[NEG Security] Dynamic constructor is disallowed");
+        if (typeof ctor !== "function")
+          throw new TypeError(`${String(ctor)} is not a constructor`);
+        return Reflect.construct(ctor, args);
+      }
+      case N_CHN: {
+        let cur = await evEA(e[1], env), self = void 0;
+        for (const [lk, val, opt] of e[2]) {
+          if (opt && cur == null)
+            return void 0;
+          if (lk === 0 || lk === 1) {
+            if (cur == null)
+              throw new TypeError(`Cannot read properties of ${cur}`);
+            const k = lk === 1 ? await mKeyA(val, true, env) : val;
+            if (!canReadProp(cur, k))
+              return void 0;
+            self = cur;
+            cur = cur[k];
+            if (isDisallowedCallable(cur))
+              cur = void 0;
+          } else {
+            const args = await evArgsA(val, env);
+            assertSafeCall(cur, args);
+            if (typeof cur !== "function")
+              throw new TypeError(`${String(cur)} is not a function`);
+            cur = Reflect.apply(cur, self, args);
+            self = void 0;
+          }
+        }
+        return cur;
+      }
+    }
+    return void 0;
+  }
+  function executeNegProgram(program, thisValue, scope, extras) {
+    const root = mkEnv(scope, thisValue, null, extras, true);
+    if (program.m === 0)
+      return evE(program.a, root);
+    const sig = evList(program.a, root);
+    return sig && sig.t === 3 ? sig.v : void 0;
+  }
+  var AsyncFnCtor, GenFnCtor, AsyncGenFnCtor, DISALLOWED_IDS, BLOCKED_READ, BLOCKED_WRITE, T_EOF, T_ID, T_NUM, T_STR, T_REG, T_TPL0, T_TPLH, T_TPLM, T_TPLT, T_P, N_IDPAT, N_DEFPAT, N_RESTPAT, N_OBJPAT, N_ARRPAT, N_BLK, N_EMPTY, N_ESTMT, N_VAR, N_IF, N_FOROF, N_FORIN, N_FOR, N_WHILE, N_TRY, N_RET, N_THROW, N_BRK, N_CONT, N_LIT, N_REG, N_ID, N_THIS, N_TPL, N_ARR, N_OBJ, N_SEQ, N_UN, N_UPD, N_BIN, N_LOG, N_COND, N_ASN, N_MEM, N_CALL, N_NEW, N_CHN, N_ARROW, N_FN, N_SPR, N_AWAIT, REGEX_PREV_KW, MULTI_PUNCTS, BIN_PREC, ASSIGN_OPS, ESC_MAP, BRK, CONT, MAX_LOOPS;
+  var init_negAst = __esm({
+    "ux/src/engine/negAst.ts"() {
+      AsyncFnCtor = Object.getPrototypeOf(async function() {
+      }).constructor;
+      GenFnCtor = Object.getPrototypeOf(function* () {
+      }).constructor;
+      AsyncGenFnCtor = Object.getPrototypeOf(async function* () {
+      }).constructor;
+      DISALLOWED_IDS = /* @__PURE__ */ new Set([
+        "eval",
+        "Function",
+        "AsyncFunction",
+        "GeneratorFunction",
+        "AsyncGeneratorFunction"
+      ]);
+      BLOCKED_READ = /* @__PURE__ */ new Set(["__proto__"]);
+      BLOCKED_WRITE = /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor"]);
+      T_EOF = 0;
+      T_ID = 1;
+      T_NUM = 2;
+      T_STR = 3;
+      T_REG = 4;
+      T_TPL0 = 5;
+      T_TPLH = 6;
+      T_TPLM = 7;
+      T_TPLT = 8;
+      T_P = 9;
+      N_IDPAT = 0;
+      N_DEFPAT = 1;
+      N_RESTPAT = 2;
+      N_OBJPAT = 3;
+      N_ARRPAT = 4;
+      N_BLK = 5;
+      N_EMPTY = 6;
+      N_ESTMT = 7;
+      N_VAR = 8;
+      N_IF = 9;
+      N_FOROF = 10;
+      N_FORIN = 11;
+      N_FOR = 12;
+      N_WHILE = 13;
+      N_TRY = 14;
+      N_RET = 15;
+      N_THROW = 16;
+      N_BRK = 17;
+      N_CONT = 18;
+      N_LIT = 19;
+      N_REG = 20;
+      N_ID = 21;
+      N_THIS = 22;
+      N_TPL = 23;
+      N_ARR = 24;
+      N_OBJ = 25;
+      N_SEQ = 26;
+      N_UN = 27;
+      N_UPD = 28;
+      N_BIN = 29;
+      N_LOG = 30;
+      N_COND = 31;
+      N_ASN = 32;
+      N_MEM = 33;
+      N_CALL = 34;
+      N_NEW = 35;
+      N_CHN = 36;
+      N_ARROW = 37;
+      N_FN = 38;
+      N_SPR = 39;
+      N_AWAIT = 40;
+      REGEX_PREV_KW = /* @__PURE__ */ new Set([
+        "return",
+        "throw",
+        "case",
+        "delete",
+        "void",
+        "typeof",
+        "in",
+        "instanceof",
+        "of",
+        "new",
+        "else",
+        "do",
+        "const",
+        "let",
+        "var",
+        "if",
+        "for",
+        "while",
+        "try",
+        "catch",
+        "finally",
+        "function",
+        "await"
+      ]);
+      MULTI_PUNCTS = [
+        ">>>=",
+        "===",
+        "!==",
+        ">>>",
+        "<<=",
+        ">>=",
+        "**=",
+        "&&=",
+        "||=",
+        "??=",
+        "...",
+        "==",
+        "!=",
+        "<=",
+        ">=",
+        "&&",
+        "||",
+        "??",
+        "?.",
+        "=>",
+        "++",
+        "--",
+        "+=",
+        "-=",
+        "*=",
+        "/=",
+        "%=",
+        "**",
+        "<<",
+        ">>"
+      ];
+      BIN_PREC = {
+        "??": 1,
+        "||": 2,
+        "&&": 3,
+        "|": 4,
+        "^": 5,
+        "&": 6,
+        "==": 7,
+        "!=": 7,
+        "===": 7,
+        "!==": 7,
+        "<": 8,
+        "<=": 8,
+        ">": 8,
+        ">=": 8,
+        "in": 8,
+        "instanceof": 8,
+        "<<": 9,
+        ">>": 9,
+        ">>>": 9,
+        "+": 10,
+        "-": 10,
+        "*": 11,
+        "/": 11,
+        "%": 11,
+        "**": 12
+      };
+      ASSIGN_OPS = /* @__PURE__ */ new Set(["=", "+=", "-=", "*=", "/=", "%=", "**=", "??=", "&&=", "||="]);
+      ESC_MAP = {
+        n: "\n",
+        r: "\r",
+        t: "	",
+        b: "\b",
+        f: "\f",
+        v: "\v",
+        "0": "\0",
+        "\\": "\\",
+        "'": "'",
+        '"': '"',
+        "`": "`",
+        $: "$",
+        "\n": ""
+      };
+      BRK = { t: 1 };
+      CONT = { t: 2 };
+      MAX_LOOPS = 1e5;
+    }
+  });
+
   // ux/src/engine/mcp.ts
   var mcp_exports = {};
   __export(mcp_exports, {
@@ -62,24 +1969,52 @@
         pendingRequests = /* @__PURE__ */ new Map();
         onConnectCallback;
         notificationListeners = /* @__PURE__ */ new Set();
-        constructor(serverUrl) {
+        disconnected = false;
+        reconnectAttempts = 0;
+        reconnectTimer = null;
+        requestTimeoutMs;
+        constructor(serverUrl, options) {
           this.url = serverUrl;
+          this.requestTimeoutMs = options?.requestTimeoutMs ?? 3e4;
+        }
+        get isConnected() {
+          return this.eventSource !== null && this.eventSource.readyState === 1;
         }
         /**
          * Connect to the MCP server via SSE.
          */
         connect() {
+          this.disconnected = false;
           return new Promise((resolve, reject) => {
+            let settled = false;
             try {
+              this.eventSource?.close();
               this.eventSource = new EventSource(this.url);
               this.eventSource.onopen = () => {
+                this.reconnectAttempts = 0;
                 if (this.onConnectCallback)
                   this.onConnectCallback();
-                resolve();
+                if (!settled) {
+                  settled = true;
+                  resolve();
+                }
               };
               this.eventSource.onerror = (err) => {
-                reportError(new Error(`MCP Connection failed: ${this.url}`));
-                reject(err);
+                if (!settled) {
+                  settled = true;
+                  reportError(new Error(`MCP Connection failed: ${this.url}`));
+                  reject(err);
+                }
+                if (!this.disconnected && this.reconnectAttempts < 5) {
+                  const delay = Math.min(1e3 * 2 ** this.reconnectAttempts++, 16e3);
+                  if (this.reconnectTimer)
+                    clearTimeout(this.reconnectTimer);
+                  this.reconnectTimer = setTimeout(() => {
+                    if (!this.disconnected)
+                      this.connect().catch(() => {
+                      });
+                  }, delay);
+                }
               };
               this.eventSource.onmessage = (event) => {
                 try {
@@ -90,12 +2025,16 @@
                 }
               };
             } catch (e) {
-              reject(e);
+              if (!settled) {
+                settled = true;
+                reject(e);
+              }
             }
           });
         }
         /**
          * Send a JSON-RPC 2.0 request to the MCP server via POST.
+         * Supports both immediate HTTP JSON-RPC responses and async SSE-delivered responses.
          */
         sendRequest(method, params = {}) {
           const id = ++this.requestId;
@@ -106,14 +2045,47 @@
             params
           });
           return new Promise((resolve, reject) => {
-            this.pendingRequests.set(id, (res) => resolve(res));
+            const timer = setTimeout(() => {
+              if (this.pendingRequests.delete(id)) {
+                reject(new Error(`MCP request "${method}" timed out after ${this.requestTimeoutMs}ms`));
+              }
+            }, this.requestTimeoutMs);
+            this.pendingRequests.set(id, {
+              resolve: (res) => resolve(res),
+              reject,
+              timer
+            });
             fetch(this.url, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body
+            }).then(async (resp) => {
+              if (!resp.ok) {
+                const entry = this.pendingRequests.get(id);
+                if (entry) {
+                  clearTimeout(entry.timer);
+                  this.pendingRequests.delete(id);
+                  entry.reject(new Error(`MCP HTTP ${resp.status} for "${method}"`));
+                }
+                return;
+              }
+              const contentType = resp.headers?.get?.("content-type") || "";
+              if (contentType.includes("application/json")) {
+                try {
+                  const json = await resp.json();
+                  if (json && typeof json === "object" && "id" in json) {
+                    this.handleIncoming(json);
+                  }
+                } catch {
+                }
+              }
             }).catch((err) => {
-              this.pendingRequests.delete(id);
-              reject(err);
+              const entry = this.pendingRequests.get(id);
+              if (entry) {
+                clearTimeout(entry.timer);
+                this.pendingRequests.delete(id);
+                entry.reject(err instanceof Error ? err : new Error(String(err)));
+              }
             });
           });
         }
@@ -122,10 +2094,16 @@
          */
         handleIncoming(payload) {
           if (payload.id !== void 0) {
-            const resolve = this.pendingRequests.get(payload.id);
-            if (resolve) {
+            const entry = this.pendingRequests.get(payload.id);
+            if (entry) {
+              clearTimeout(entry.timer);
               this.pendingRequests.delete(payload.id);
-              resolve(payload.result || payload.error);
+              if (payload.error) {
+                const msg = typeof payload.error === "object" && payload.error && "message" in payload.error ? String(payload.error.message) : String(payload.error);
+                entry.reject(new Error(msg));
+              } else {
+                entry.resolve(payload.result);
+              }
             }
           } else if (payload.method) {
             for (const listener of this.notificationListeners) {
@@ -139,14 +2117,29 @@
         onConnect(cb) {
           this.onConnectCallback = cb;
         }
-        onNotification(cb) {
-          this.notificationListeners.add(cb);
+        onNotification(topicOrCb, maybeCb) {
+          const wrapped = typeof topicOrCb === "string" && typeof maybeCb === "function" ? (event, data) => {
+            if (event === topicOrCb)
+              maybeCb(data);
+          } : topicOrCb;
+          this.notificationListeners.add(wrapped);
           return () => {
-            this.notificationListeners.delete(cb);
+            this.notificationListeners.delete(wrapped);
           };
         }
         disconnect() {
+          this.disconnected = true;
+          if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+          }
           this.eventSource?.close();
+          this.eventSource = null;
+          for (const [id, entry] of this.pendingRequests.entries()) {
+            clearTimeout(entry.timer);
+            entry.reject(new Error("MCP client disconnected"));
+            this.pendingRequests.delete(id);
+          }
         }
       };
     }
@@ -222,8 +2215,8 @@ ${suggestion}`);
     runtimeContext.isDevMode = debugValue !== null;
     if (debugValue && debugValue.trim().startsWith("{")) {
       try {
-        const config = new Function(`return (${debugValue})`)();
-        if (config.mcp && !runtimeContext.mcp) {
+        const config = executeNegProgram(parseNegProgram(debugValue), void 0, {});
+        if (config && typeof config === "object" && config.mcp && !runtimeContext.mcp) {
           Promise.resolve().then(() => (init_mcp(), mcp_exports)).then(({ MCPClient: MCPClient2 }) => {
             runtimeContext.mcp = new MCPClient2(config.mcp);
             runtimeContext.mcp.connect().catch(() => {
@@ -250,6 +2243,7 @@ ${suggestion}`);
   var init_debug = __esm({
     "ux/src/engine/debug.ts"() {
       init_consts();
+      init_negAst();
       errMsg = (e) => e instanceof Error ? e.message : String(e);
       toError = (e) => e instanceof Error ? e : new Error(String(e));
       UXError = class _UXError extends Error {
@@ -632,10 +2626,11 @@ ${suggestion}`);
 
   // ux/src/engine/reactivity.ts
   var ZCZS_SUPPORTED = typeof SharedArrayBuffer !== "undefined";
+  var OVERFLOW_SEGMENT_SIZE = 1024;
   var SignalHeap = class {
-    _floatHeap;
-    _intHeap;
-    _boolHeap;
+    _segments;
+    _seg0Capacity;
+    _totalCapacity;
     _stringHeap;
     _stringPool;
     _objectHeap;
@@ -647,15 +2642,23 @@ ${suggestion}`);
     _shared = false;
     constructor(size = 1024, shared = false) {
       this._shared = shared && ZCZS_SUPPORTED;
+      this._seg0Capacity = size;
+      this._totalCapacity = size;
       if (this._shared) {
         const sab = new SharedArrayBuffer(size * 16);
-        this._floatHeap = new Float64Array(sab, 0, size);
-        this._intHeap = new Int32Array(sab, size * 8, size);
-        this._boolHeap = new Uint8Array(sab, size * 12, size);
+        this._segments = [{
+          float: new Float64Array(sab, 0, size),
+          int: new Int32Array(sab, size * 8, size),
+          bool: new Uint8Array(sab, size * 12, size),
+          capacity: size
+        }];
       } else {
-        this._floatHeap = new Float64Array(size);
-        this._intHeap = new Int32Array(size);
-        this._boolHeap = new Uint8Array(size);
+        this._segments = [{
+          float: new Float64Array(size),
+          int: new Int32Array(size),
+          bool: new Uint8Array(size),
+          capacity: size
+        }];
       }
       this._stringHeap = /* @__PURE__ */ new Map();
       this._stringPool = /* @__PURE__ */ new Map();
@@ -664,15 +2667,51 @@ ${suggestion}`);
       this._indexMap = /* @__PURE__ */ new Map();
       this._typeMap = /* @__PURE__ */ new Map();
     }
+    _ensureCapacityFor(index) {
+      while (index >= this._totalCapacity) {
+        const cap = OVERFLOW_SEGMENT_SIZE;
+        this._segments.push({
+          float: new Float64Array(cap),
+          int: new Int32Array(cap),
+          bool: new Uint8Array(cap),
+          capacity: cap
+        });
+        this._totalCapacity += cap;
+      }
+    }
+    _locate(index) {
+      if (index < 0 || index >= this._totalCapacity)
+        return null;
+      if (index < this._seg0Capacity) {
+        return { seg: this._segments[0], offset: index };
+      }
+      const rel = index - this._seg0Capacity;
+      const segIdx = 1 + Math.floor(rel / OVERFLOW_SEGMENT_SIZE);
+      const seg = this._segments[segIdx];
+      return seg ? { seg, offset: rel % OVERFLOW_SEGMENT_SIZE } : null;
+    }
     _allocateSlot(key, type) {
       if (this._indexMap.has(key)) {
         this._typeMap.set(key, type);
         return this._indexMap.get(key);
       }
       const index = this._freeSlots.length > 0 ? this._freeSlots.pop() : this._nextIndex++;
+      this._ensureCapacityFor(index);
       this._indexMap.set(key, index);
       this._typeMap.set(key, type);
       return index;
+    }
+    get capacity() {
+      return this._totalCapacity;
+    }
+    get activeCount() {
+      return this._indexMap.size;
+    }
+    get freeSlotCount() {
+      return this._freeSlots.length;
+    }
+    get segmentCount() {
+      return this._segments.length;
     }
     allocateForValue(key, value) {
       if (typeof value === "number") {
@@ -745,30 +2784,36 @@ ${suggestion}`);
     }
     setNumeric(key, value) {
       const index = this.allocateNumeric(key);
-      if (index < this._floatHeap.length)
-        this._floatHeap[index] = value;
+      const loc = this._locate(index);
+      if (loc)
+        loc.seg.float[loc.offset] = value;
     }
     getNumeric(key) {
       const index = this._indexMap.get(key);
-      return index !== void 0 && index < this._floatHeap.length ? this._floatHeap[index] : void 0;
+      const loc = index !== void 0 ? this._locate(index) : null;
+      return loc ? loc.seg.float[loc.offset] : void 0;
     }
     setInt(key, value) {
       const index = this.allocateInt(key);
-      if (index < this._intHeap.length)
-        this._intHeap[index] = value;
+      const loc = this._locate(index);
+      if (loc)
+        loc.seg.int[loc.offset] = value;
     }
     getInt(key) {
       const index = this._indexMap.get(key);
-      return index !== void 0 && index < this._intHeap.length ? this._intHeap[index] : void 0;
+      const loc = index !== void 0 ? this._locate(index) : null;
+      return loc ? loc.seg.int[loc.offset] : void 0;
     }
     setBoolean(key, value) {
       const index = this.allocateBoolean(key);
-      if (index < this._boolHeap.length)
-        this._boolHeap[index] = value ? 1 : 0;
+      const loc = this._locate(index);
+      if (loc)
+        loc.seg.bool[loc.offset] = value ? 1 : 0;
     }
     getBoolean(key) {
       const index = this._indexMap.get(key);
-      return index !== void 0 && index < this._boolHeap.length ? this._boolHeap[index] === 1 : void 0;
+      const loc = index !== void 0 ? this._locate(index) : null;
+      return loc ? loc.seg.bool[loc.offset] === 1 : void 0;
     }
     setString(key, value) {
       this._allocateSlot(key, "string");
@@ -803,6 +2848,12 @@ ${suggestion}`);
     delete(key) {
       const idx = this._indexMap.get(key);
       if (idx !== void 0) {
+        const loc = this._locate(idx);
+        if (loc) {
+          loc.seg.float[loc.offset] = 0;
+          loc.seg.int[loc.offset] = 0;
+          loc.seg.bool[loc.offset] = 0;
+        }
         this._freeSlots.push(idx);
       }
       const strVal = this._stringHeap.get(key);
@@ -830,19 +2881,18 @@ ${suggestion}`);
       const slotCount = Math.floor(sab.byteLength / 16);
       if (slotCount <= 0)
         return;
-      const prevFloat = this._floatHeap;
-      const prevInt = this._intHeap;
-      const prevBool = this._boolHeap;
+      const prevSeg0 = this._segments[0];
       const newFloat = new Float64Array(sab, 0, slotCount);
       const newInt = new Int32Array(sab, slotCount * 8, slotCount);
       const newBool = new Uint8Array(sab, slotCount * 12, slotCount);
-      newFloat.set(prevFloat.subarray(0, Math.min(prevFloat.length, slotCount)));
-      newInt.set(prevInt.subarray(0, Math.min(prevInt.length, slotCount)));
-      newBool.set(prevBool.subarray(0, Math.min(prevBool.length, slotCount)));
+      newFloat.set(prevSeg0.float.subarray(0, Math.min(prevSeg0.float.length, slotCount)));
+      newInt.set(prevSeg0.int.subarray(0, Math.min(prevSeg0.int.length, slotCount)));
+      newBool.set(prevSeg0.bool.subarray(0, Math.min(prevSeg0.bool.length, slotCount)));
       this._shared = true;
-      this._floatHeap = newFloat;
-      this._intHeap = newInt;
-      this._boolHeap = newBool;
+      const delta = slotCount - this._seg0Capacity;
+      this._seg0Capacity = slotCount;
+      this._totalCapacity += delta;
+      this._segments[0] = { float: newFloat, int: newInt, bool: newBool, capacity: slotCount };
       /* @__PURE__ */ console.log("[SignalHeap] Attached SharedArrayBuffer");
     }
   };
@@ -1279,6 +3329,9 @@ ${suggestion}`);
       }
       return this._value;
     }
+    stop() {
+      stop(this._runner);
+    }
   };
   function computed(getter) {
     return new ComputedRefImpl(getter);
@@ -1501,28 +3554,32 @@ ${suggestion}`);
     return [runner, cleanup];
   }
   function unifiedRef(initialValue, key, typeHints) {
+    const allocatedKeys = /* @__PURE__ */ new Set();
     const heapKey = key || `unified_${Math.random().toString(36).slice(2)}`;
     if (typeHints) {
       Object.entries(typeHints).forEach(([k, type]) => {
         const fullKey = `${heapKey}.${k}`;
-        if (type === "number")
+        if (type === "number") {
           heap.allocateNumeric(fullKey);
-        else if (type === "boolean")
+          allocatedKeys.add(fullKey);
+        } else if (type === "boolean") {
           heap.allocateBoolean(fullKey);
+          allocatedKeys.add(fullKey);
+        }
       });
     } else {
       Object.entries(initialValue).forEach(([k, v]) => {
         const fullKey = `${heapKey}.${k}`;
-        if (typeof v === "number")
+        if (typeof v === "number" || typeof v === "boolean") {
           heap.set(fullKey, v);
-        else if (typeof v === "boolean")
-          heap.set(fullKey, v);
+          allocatedKeys.add(fullKey);
+        }
       });
     }
     let state = reactive(initialValue);
     const ownerId = heapKey;
     ownership.acquire(state, ownerId);
-    return customRef((track2, trigger2) => ({
+    const uRef = customRef((track2, trigger2) => ({
       get() {
         track2();
         ownership.validateBorrow(state, "immutable");
@@ -1533,7 +3590,9 @@ ${suggestion}`);
         if (newValue && typeof newValue === "object") {
           Object.entries(newValue).forEach(([k, v]) => {
             if (typeof v === "number" || typeof v === "boolean") {
-              heap.set(`${heapKey}.${k}`, v);
+              const fullKey = `${heapKey}.${k}`;
+              heap.set(fullKey, v);
+              allocatedKeys.add(fullKey);
             }
             state[k] = v;
           });
@@ -1543,6 +3602,14 @@ ${suggestion}`);
         trigger2();
       }
     }));
+    uRef.dispose = () => {
+      ownership.release(state, ownerId);
+      for (const fullKey of allocatedKeys) {
+        heap.delete(fullKey);
+      }
+      allocatedKeys.clear();
+    };
+    return uRef;
   }
   function unifiedComputed(getter, key) {
     const heapKey = key || `computed_${Math.random().toString(36).slice(2)}`;
@@ -2283,18 +4350,28 @@ ${suggestion}`);
     }
     return proxy;
   }
+  var BLOCKED_GLOBAL_KEYS = /* @__PURE__ */ new Set([
+    "eval",
+    "Function",
+    "AsyncFunction",
+    "GeneratorFunction",
+    "AsyncGeneratorFunction",
+    "__proto__",
+    "prototype",
+    "constructor"
+  ]);
   var defaultReflectProxy = null;
   function createReflectProxy(_runtime, _el) {
     if (defaultReflectProxy)
       return defaultReflectProxy;
     defaultReflectProxy = new Proxy({}, {
       has(_, key) {
-        if (typeof key !== "string")
+        if (typeof key !== "string" || BLOCKED_GLOBAL_KEYS.has(key))
           return false;
         return key === "localStorage" || key === "sessionStorage" || key === "indexedDB" || key === "fetch" || key in globalThis;
       },
       get(_, key) {
-        if (typeof key !== "string")
+        if (typeof key !== "string" || BLOCKED_GLOBAL_KEYS.has(key))
           return void 0;
         if (key === "localStorage")
           return reactiveLocalStorage || (typeof localStorage !== "undefined" ? localStorage : void 0);
@@ -2311,7 +4388,7 @@ ${suggestion}`);
         return void 0;
       },
       set(_, key, value) {
-        if (typeof key === "string" && key in globalThis) {
+        if (typeof key === "string" && !BLOCKED_GLOBAL_KEYS.has(key) && key in globalThis) {
           globalThis[key] = value;
           return true;
         }
@@ -2709,7 +4786,48 @@ ${suggestion}`);
     await getIndexedDBProxy()[BUILD_STORE].put({ id: key, data, meta, updatedAt: Date.now() }, key);
   }
   function minifyJS(js) {
-    return js.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ").trim();
+    let out = "";
+    let i = 0;
+    let q = null;
+    let esc = false;
+    while (i < js.length) {
+      const ch = js[i];
+      if (esc) {
+        out += ch;
+        esc = false;
+        i++;
+        continue;
+      }
+      if (q) {
+        out += ch;
+        if (ch === "\\")
+          esc = true;
+        else if (ch === q)
+          q = null;
+        i++;
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === "`") {
+        q = ch;
+        out += ch;
+        i++;
+        continue;
+      }
+      if (ch === "/" && js[i + 1] === "/") {
+        i += 2;
+        while (i < js.length && js[i] !== "\n")
+          i++;
+        continue;
+      }
+      if (ch === "/" && js[i + 1] === "*") {
+        const end = js.indexOf("*/", i + 2);
+        i = end === -1 ? js.length : end + 2;
+        continue;
+      }
+      out += ch;
+      i++;
+    }
+    return out.replace(/\s+/g, " ").trim();
   }
   function collectStyles(root, shouldMinify) {
     const sheets = [];
@@ -2829,6 +4947,9 @@ ${scripts}
       };
       runtime.setGlobalSignal("$build", doBuild);
       return () => {
+        if (runtime.globalSignals().$build === doBuild) {
+          runtime.setGlobalSignal("$build", void 0);
+        }
       };
     }
   };
@@ -2934,9 +5055,13 @@ ${scripts}
     try {
       const scripts = Array.from(container.querySelectorAll("script"));
       for (const oldScript of scripts) {
-        const newScript = document.createElement("script");
-        Array.from(oldScript.attributes).forEach((attr) => newScript.setAttribute(attr.name, attr.value));
-        newScript.textContent = oldScript.textContent;
+        if (isScriptExecuted(oldScript))
+          continue;
+        if (oldScript.closest("[data-ignore], [data-markdown], pre, code"))
+          continue;
+        const newScript = createActivatedScript(oldScript);
+        if (!newScript)
+          continue;
         if (oldScript.closest("head") || !oldScript.parentNode) {
           document.head.appendChild(newScript);
           oldScript.remove();
@@ -3336,7 +5461,10 @@ ${scripts}
         const stateRef = unifiedRef(initialGhostState);
         const scopeProxy = createScopeProxy(stateRef);
         const addCleanup = addScopeToNode(el, scopeProxy);
-        computedCleanup.push(addCleanup);
+        computedCleanup.push(() => {
+          addCleanup();
+          stateRef.dispose();
+        });
         let activeWatchers = [];
         computedCleanup.push(() => {
           activeWatchers.forEach((stop2) => stop2());
@@ -3346,22 +5474,27 @@ ${scripts}
           activeWatchers.forEach((stop2) => stop2());
           activeWatchers = [];
           if (typeof computedDefs === "object" && computedDefs !== null) {
-            Object.entries(computedDefs).forEach(([propName, getter]) => {
-              if (typeof getter !== "function")
-                return;
-              const computedVal = unifiedComputed(() => {
-                try {
-                  return getter();
-                } catch (e) {
-                  if (runtime.isDevMode)
-                    runtime.warn(`[Computed Error] Failed to evaluate getter for "${propName}":`, e);
-                  return null;
-                }
-              }, propName);
-              const stop2 = runtime.watch(computedVal, (val) => {
-                stateRef.value[propName] = val;
-              }, { immediate: true });
-              activeWatchers.push(stop2);
+            runtime.untrack(() => {
+              Object.entries(computedDefs).forEach(([propName, getter]) => {
+                if (typeof getter !== "function")
+                  return;
+                const computedVal = unifiedComputed(() => {
+                  try {
+                    return getter();
+                  } catch (e) {
+                    if (runtime.isDevMode)
+                      runtime.warn(`[Computed Error] Failed to evaluate getter for "${propName}":`, e);
+                    return null;
+                  }
+                }, propName);
+                const stopWatch = runtime.watch(computedVal, (val) => {
+                  stateRef.value[propName] = val;
+                }, { immediate: true });
+                activeWatchers.push(() => {
+                  stopWatch();
+                  computedVal.stop?.();
+                });
+              });
             });
           }
         });
@@ -3377,7 +5510,10 @@ ${scripts}
           stateObj = attrStateRef.value;
           attrComputedStateMap.set(el, stateObj);
           const addCleanup = addScopeToNode(el, scopeProxy);
-          computedCleanup.push(addCleanup);
+          computedCleanup.push(() => {
+            addCleanup();
+            attrStateRef.dispose();
+          });
         }
         const expression = value;
         const computedVal = runtime.computed(() => {
@@ -3390,16 +5526,26 @@ ${scripts}
           }
         });
         if (isGlobal || !stateObj) {
-          const stop2 = runtime.watch(computedVal, (val) => {
-            runtime.setGlobalSignal(propArg, val);
-          }, { immediate: true });
-          computedCleanup.push(stop2);
+          const stopWatch = runtime.untrack(
+            () => runtime.watch(computedVal, (val) => {
+              runtime.setGlobalSignal(propArg, val);
+            }, { immediate: true })
+          );
+          computedCleanup.push(() => {
+            stopWatch();
+            computedVal.stop?.();
+          });
         } else {
           const targetState = stateObj;
-          const stop2 = runtime.watch(computedVal, (val) => {
-            targetState[propArg] = val;
-          }, { immediate: true });
-          computedCleanup.push(stop2);
+          const stopWatch = runtime.untrack(
+            () => runtime.watch(computedVal, (val) => {
+              targetState[propArg] = val;
+            }, { immediate: true })
+          );
+          computedCleanup.push(() => {
+            stopWatch();
+            computedVal.stop?.();
+          });
         }
       }
       return () => {
@@ -5211,7 +7357,7 @@ ${scripts}
         }
       });
       return () => {
-        stop2();
+        runtime.stop(stop2);
         stopCanvasDrag();
         element.removeEventListener("wheel", onWheel);
         element.removeEventListener("pointerdown", onActivate);
@@ -5334,7 +7480,7 @@ ${scripts}
         }
       });
       return () => {
-        stop2();
+        runtime.stop(stop2);
         stopNodeDrag();
       };
     }
@@ -5641,7 +7787,7 @@ ${scripts}
         });
       });
       return () => {
-        stop2();
+        runtime.stop(stop2);
         element.removeAttribute("data-flow-edges-expr");
       };
     }
@@ -5878,7 +8024,7 @@ ${scripts}
         lens.setAttribute("height", String(viewBB.height));
       });
       return () => {
-        stop2();
+        runtime.stop(stop2);
         stopMinimapDrag();
       };
     }
@@ -5932,7 +8078,7 @@ ${scripts}
         }
       });
       return () => {
-        stop2();
+        runtime.stop(stop2);
       };
     }
   };
@@ -6021,7 +8167,7 @@ ${scripts}
         }
       });
       return () => {
-        stopPos();
+        runtime.stop(stopPos);
         stopDrag();
       };
     }
@@ -6350,17 +8496,20 @@ ${scripts}
       const defaultName = parsedAttr?.argument || "search-match";
       let timerId = null;
       let activeHighlightName = defaultName;
-      let ownsHighlight = false;
+      let ownedHighlight = null;
       let lastCount = 0;
       let lastTicksKey = "";
       let disposed = false;
       const clearHighlight = (name) => {
-        if (!ownsHighlight)
+        if (!ownedHighlight)
           return;
-        ownsHighlight = false;
+        const mine = ownedHighlight;
+        ownedHighlight = null;
         try {
           const cssAny = globalThis.CSS;
-          cssAny?.highlights?.delete(name);
+          if (cssAny?.highlights?.get(name) === mine) {
+            cssAny.highlights.delete(name);
+          }
         } catch {
         }
       };
@@ -6422,8 +8571,9 @@ ${scripts}
           try {
             const ranges = collectHighlightRanges(el, tokens);
             if (ranges.length > 0) {
-              cssAny.CSS.highlights.set(highlightName, new cssAny.Highlight(...ranges));
-              ownsHighlight = true;
+              const nextHighlight = new cssAny.Highlight(...ranges);
+              cssAny.CSS.highlights.set(highlightName, nextHighlight);
+              ownedHighlight = nextHighlight;
               const ticks = includeTicks ? computeScrollTicks(el, ranges) : [];
               emitUpdate(onUpdate, ranges.length, ticks);
               el.dispatchEvent(
@@ -6793,6 +8943,7 @@ ${scripts}
     wrapper.innerHTML = content;
     switch (position) {
       case "replace":
+        teardownSubtree(target, false);
         target.innerHTML = "";
         target.appendChild(wrapper);
         break;
@@ -6894,8 +9045,10 @@ ${scripts}
         const iterationCleanupFns = [];
         activeCleanup = () => iterationCleanupFns.forEach((fn) => fn());
         const runImports = async () => {
-          const tasks = ids.map(async (id) => {
+          for (const id of ids) {
             const item = config[id];
+            if (!item)
+              continue;
             try {
               const itemTasks = [];
               if (item.link) {
@@ -6923,13 +9076,12 @@ ${scripts}
             } catch (e) {
               reportError(new Error(`Nexus Import [${id}]: Error ${e}`), el);
             }
-          });
-          await Promise.all(tasks);
+          }
         };
         runImports().then(finalize).catch(() => finalize());
       });
       return () => {
-        stopEffect();
+        runtime.stop(stopEffect);
         if (activeCleanup)
           activeCleanup();
       };
@@ -6986,6 +9138,7 @@ ${scripts}
       inlineCodes.push(`<code data-ignore class="nexus-inline-code">${escapeHtml(code)}</code>`);
       return id;
     });
+    html = html.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;").replace(/([^\n>])>/g, "$1&gt;");
     html = html.replace(/(?:^>[^\n]*(?:\n>[^\n]*)*)/gm, (block) => {
       const lines = block.split("\n").map((l) => l.replace(/^>\s?/, ""));
       const alertMatch = lines[0].trim().match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i);
@@ -8842,18 +10995,20 @@ ${match}</ul>
           const title = meta?.title;
           const icon = meta?.icon;
           if (title || icon) {
-            const globals2 = runtime.globalSignals ? runtime.globalSignals() : {};
-            const recent = globals2.recent || [];
-            const idx = recent.findIndex((r) => r.path === activeTab.route);
-            if (idx >= 0 && (recent[idx].title !== title || recent[idx].icon !== icon)) {
-              const updated = [...recent];
-              updated[idx] = {
-                ...updated[idx],
-                title: title || updated[idx].title,
-                icon: icon || updated[idx].icon || "material-symbols-light:article-outline"
-              };
-              runtime.setGlobalSignal("recent", updated);
-            }
+            runtime.untrack(() => {
+              const globals2 = runtime.globalSignals ? runtime.globalSignals() : {};
+              const recent = globals2.recent || [];
+              const idx = recent.findIndex((r) => r.path === activeTab.route);
+              if (idx >= 0 && (recent[idx].title !== title || recent[idx].icon !== icon)) {
+                const updated = [...recent];
+                updated[idx] = {
+                  ...updated[idx],
+                  title: title || updated[idx].title,
+                  icon: icon || updated[idx].icon || "material-symbols-light:article-outline"
+                };
+                runtime.setGlobalSignal("recent", updated);
+              }
+            });
           }
         });
         const stopTitleEffect = runtime.effect(() => {
@@ -8868,8 +11023,8 @@ ${match}</ul>
         });
         return () => {
           stopTabWatch?.();
-          stopRecentEffect?.();
-          stopTitleEffect?.();
+          runtime.stop(stopRecentEffect);
+          runtime.stop(stopTitleEffect);
           if ("navigation" in globalThis) {
             globalThis.navigation.removeEventListener("navigate", onNavigate);
           }
@@ -8896,6 +11051,7 @@ ${match}</ul>
     syncAllOverlayScrollbars: () => syncAllOverlayScrollbars,
     triggerContainerMotion: () => triggerContainerMotion
   });
+  init_consts();
   var globalConfig = {
     mode: "overlay",
     autohide: 800,
@@ -9138,7 +11294,17 @@ ${match}</ul>
     }
   };
   function ensureOverlayInstance(el) {
-    return getInst(el) || new OverlayScrollbarInstance(el);
+    let inst = getInst(el);
+    if (!inst) {
+      inst = new OverlayScrollbarInstance(el);
+      const enhanced = el;
+      if (!enhanced[CLEANUP_FUNCTIONS_KEY])
+        enhanced[CLEANUP_FUNCTIONS_KEY] = /* @__PURE__ */ new Map();
+      enhanced[CLEANUP_FUNCTIONS_KEY].set("__overlayScrollbar__", () => {
+        inst?.destroy();
+      });
+    }
+    return inst;
   }
   function syncAllOverlayScrollbars() {
     activeInstances.forEach((inst) => inst.scheduleUpdate());
@@ -9190,7 +11356,6 @@ ${match}</ul>
     }, autohideMs);
     elementTimers.set(target, timer);
   }
-  var globalListenerRegistered = false;
   var scanFrameId = null;
   function scanScrollContainers() {
     scanFrameId = null;
@@ -9217,56 +11382,75 @@ ${match}</ul>
       return;
     scanFrameId = requestAnimationFrame(scanScrollContainers);
   }
+  var globalListenerCleanups = [];
+  var globalListenerRefCount = 0;
   function setupGlobalListeners() {
-    if (globalListenerRegistered || typeof document === "undefined")
-      return;
-    globalListenerRegistered = true;
-    window.addEventListener("resize", () => syncAllOverlayScrollbars(), { passive: true });
-    const onGlobalScroll = (e) => {
-      const target = e.target;
-      if (target instanceof HTMLElement && isScrollContainer(target)) {
-        attachOverlayScrollbar(target, true);
-      }
-    };
-    document.addEventListener("scroll", onGlobalScroll, { capture: true, passive: true });
-    const onPointerOver = (e) => {
-      let target = e.target;
-      let depth = 0;
-      while (target && depth < 5 && target !== document.body && target !== document.documentElement) {
-        if (isScrollContainer(target)) {
-          const inst = getInst(target);
-          if (!inst)
-            attachOverlayScrollbar(target, false);
-          else
-            inst.scheduleUpdate();
-          break;
+    globalListenerRefCount++;
+    if (globalListenerCleanups.length === 0 && typeof document !== "undefined") {
+      const onResize = () => syncAllOverlayScrollbars();
+      const onGlobalScroll = (e) => {
+        const target = e.target;
+        if (target instanceof HTMLElement && isScrollContainer(target)) {
+          attachOverlayScrollbar(target, true);
         }
-        target = target.parentElement;
-        depth++;
+      };
+      const onPointerOver = (e) => {
+        let target = e.target;
+        let depth = 0;
+        while (target && depth < 5 && target !== document.body && target !== document.documentElement) {
+          if (isScrollContainer(target)) {
+            const inst = getInst(target);
+            if (!inst)
+              attachOverlayScrollbar(target, false);
+            else
+              inst.scheduleUpdate();
+            break;
+          }
+          target = target.parentElement;
+          depth++;
+        }
+      };
+      const onMutated = () => scheduleScanScrollContainers();
+      const onNav = () => setTimeout(scheduleScanScrollContainers, 50);
+      window.addEventListener("resize", onResize, { passive: true });
+      document.addEventListener("scroll", onGlobalScroll, { capture: true, passive: true });
+      document.addEventListener("pointerover", onPointerOver, { capture: true, passive: true });
+      document.addEventListener("ux:dom-mutated", onMutated, { passive: true });
+      window.addEventListener("hashchange", onNav, { passive: true });
+      window.addEventListener("popstate", onNav, { passive: true });
+      const bootTimer = setTimeout(scheduleScanScrollContainers, 300);
+      globalListenerCleanups = [
+        () => window.removeEventListener("resize", onResize),
+        () => document.removeEventListener("scroll", onGlobalScroll, { capture: true }),
+        () => document.removeEventListener("pointerover", onPointerOver, { capture: true }),
+        () => document.removeEventListener("ux:dom-mutated", onMutated),
+        () => window.removeEventListener("hashchange", onNav),
+        () => window.removeEventListener("popstate", onNav),
+        () => clearTimeout(bootTimer),
+        () => {
+          if (scanFrameId !== null) {
+            cancelAnimationFrame(scanFrameId);
+            scanFrameId = null;
+          }
+        }
+      ];
+      scheduleScanScrollContainers();
+    }
+    let released = false;
+    return () => {
+      if (released)
+        return;
+      released = true;
+      globalListenerRefCount = Math.max(0, globalListenerRefCount - 1);
+      if (globalListenerRefCount === 0) {
+        globalListenerCleanups.forEach((fn) => fn());
+        globalListenerCleanups = [];
       }
     };
-    document.addEventListener("pointerover", onPointerOver, { capture: true, passive: true });
-    document.addEventListener("ux:dom-mutated", () => {
-      scheduleScanScrollContainers();
-    }, { passive: true });
-    window.addEventListener("hashchange", () => {
-      setTimeout(scheduleScanScrollContainers, 50);
-    }, { passive: true });
-    window.addEventListener("popstate", () => {
-      setTimeout(scheduleScanScrollContainers, 50);
-    }, { passive: true });
-    scheduleScanScrollContainers();
-    setTimeout(scheduleScanScrollContainers, 300);
   }
   var scrollbarModule = {
     name: "scrollbar",
     attribute: "scrollbar",
-    onRegister() {
-      if (typeof document !== "undefined") {
-        ensureScrollbarStyles(document);
-        setupGlobalListeners();
-      }
-    },
     handle: (el, value, runtime, parsedAttr) => {
       const isIgnore = el.hasAttribute("data-scrollbar_ignore") || parsedAttr?.modifiers && parsedAttr.modifiers.includes("ignore");
       if (isIgnore) {
@@ -9275,7 +11459,7 @@ ${match}</ul>
         return;
       }
       ensureScrollbarStyles(el.getRootNode(), globalConfig);
-      setupGlobalListeners();
+      const releaseGlobalListeners = setupGlobalListeners();
       const isGlobal = el.hasAttribute("data-scrollbar_global") || parsedAttr?.modifiers && parsedAttr.modifiers.includes("global") || el.tagName.toLowerCase() === "html";
       let config = {};
       if (value && value.trim()) {
@@ -9299,24 +11483,26 @@ ${match}</ul>
         globalConfig = { ...globalConfig, ...config };
         el.setAttribute("data-scrollbar_global", "true");
         ensureScrollbarStyles(el.getRootNode(), globalConfig);
-        setupGlobalListeners();
         syncAllOverlayScrollbars();
-        return;
+        return () => releaseGlobalListeners();
       }
       const merged = { ...globalConfig, ...config };
       if (merged.mode === "none") {
         el.classList.add("scrollbar-none");
-        return;
+        return () => releaseGlobalListeners();
       }
       if (merged.mode === "overlay") {
         const overlayInst = ensureOverlayInstance(el);
         overlayInst.scheduleUpdate();
         requestAnimationFrame(() => overlayInst.update());
-        setTimeout(() => overlayInst.update(), 100);
+        const initTimer = setTimeout(() => overlayInst.update(), 100);
         return () => {
+          clearTimeout(initTimer);
           overlayInst.destroy();
+          releaseGlobalListeners();
         };
       }
+      return () => releaseGlobalListeners();
     }
   };
   var scrollbar_default = scrollbarModule;
@@ -9613,7 +11799,7 @@ ${match}</ul>
               const draggableChildren = [];
               for (let i = 0; i < element.children.length; i++) {
                 const child = element.children[i];
-                if (child.hasAttribute("data-drag") && child.getAttribute("draggable") === "true" && getComputedStyle(child).display !== "none" && !child[IS_TEMPLATE_KEY] && child.closest("[data-teleport\\:drop]") === element) {
+                if (child.hasAttribute("data-drag") && child.getAttribute("draggable") === "true" && getComputedStyle(child).display !== "none" && !child[IS_TEMPLATE_KEY] && child.closest("[data-teleport_drop], [data-teleport\\:drop]") === element) {
                   draggableChildren.push(child);
                 }
               }
@@ -9981,7 +12167,7 @@ ${match}</ul>
           }
         }
       };
-      addScopeToNode(el, helpers);
+      const cleanupScope = addScopeToNode(el, helpers);
       const cleanupEffect2 = runtime.bind(el, "", () => {
         const themeToApply = currentTheme.value;
         const isDark = activeModeName.value === "dark" || activeModeName.value === "system" && systemDark.value;
@@ -10001,6 +12187,7 @@ ${match}</ul>
           mq.removeEventListener("change", listener);
         if (cleanupEffect2)
           cleanupEffect2();
+        cleanupScope();
       };
     }
   };
@@ -10714,7 +12901,7 @@ ${match}</ul>
     name: "mcp",
     key: "$mcp",
     sprites: (context) => {
-      const client = context.mcp;
+      const getClient = () => context.mcp;
       class StreamBuffer {
         buffer = "";
         lastFlush = 0;
@@ -10735,16 +12922,20 @@ ${match}</ul>
         }
       }
       return {
+        get connected() {
+          return Boolean(getClient()?.isConnected);
+        },
         /**
          * AI Sampling: $mcp.ask(prompt)
          */
         ask: (prompt) => {
+          const client = getClient();
           if (!client)
             return "Error: No MCP Server configured.";
           const output = reactive({ value: "" });
           const buffer = new StreamBuffer(output);
           const unsubscribe = client.onNotification("notifications/sampling/delta", (params) => {
-            if (params.delta?.text) {
+            if (params?.delta?.text) {
               buffer.append(params.delta.text);
             }
           });
@@ -10755,6 +12946,8 @@ ${match}</ul>
               buffer.append(res.content.text);
               buffer.flush();
             }
+          }).catch(() => {
+            buffer.flush();
           }).finally(() => {
             unsubscribe?.();
           });
@@ -10764,6 +12957,7 @@ ${match}</ul>
          * Resource Reading: $mcp.read(uri)
          */
         read: async (uri) => {
+          const client = getClient();
           if (!client)
             throw new Error("No MCP Server configured.");
           const res = await client.sendRequest("resources/read", { uri });
@@ -10773,10 +12967,16 @@ ${match}</ul>
          * Tool Calling: $mcp.call(name, args)
          */
         call: async (name, args = {}) => {
+          const client = getClient();
           if (!client)
             throw new Error("No MCP Server configured.");
           const res = await client.sendRequest("tools/call", { name, arguments: args });
           return res?.content?.[0] || null;
+        },
+        onNotification: (topic, cb) => {
+          const client = getClient();
+          return client ? client.onNotification(topic, cb) : () => {
+          };
         }
       };
     }
@@ -11213,8 +13413,6 @@ ${match}</ul>
     quadtreeDebounce = null;
     fadeTimer = null;
     prewarmHook = null;
-    eyeTrackingActive = false;
-    voiceIntentActive = false;
     constructor() {
       if (typeof window !== "undefined")
         this.init();
@@ -11378,8 +13576,13 @@ ${match}</ul>
         this.candidateMap.set(id, el);
         this.candidateRects.push({ id, left: r.left, top: r.top, width: r.width, height: r.height });
         if (isLowTier && !el.__nxsPrewarmAttached) {
+          const onEnter = () => this.prewarmElement(el);
           el.__nxsPrewarmAttached = true;
-          el.addEventListener("pointerenter", () => this.prewarmElement(el), { passive: true });
+          el.addEventListener("pointerenter", onEnter, { passive: true });
+          this.cleanupFns.push(() => {
+            el.removeEventListener("pointerenter", onEnter);
+            delete el.__nxsPrewarmAttached;
+          });
         }
       }
     }
@@ -11494,14 +13697,15 @@ ${match}</ul>
     setPrewarmHook(fn) {
       this.prewarmHook = fn;
     }
-    enableEyeTracking(_options = {}) {
-      this.eyeTrackingActive = true;
-    }
-    enableVoiceIntent(_options = {}) {
-      this.voiceIntentActive = true;
-    }
     dispose() {
+      if (this.fadeTimer) {
+        clearTimeout(this.fadeTimer);
+        this.fadeTimer = null;
+      }
+      this.activePredictiveNodes.forEach((n) => n.classList.remove("nexus-predictive-warm"));
+      this.activePredictiveNodes.clear();
       this.cleanupFns.forEach((fn) => fn());
+      this.cleanupFns = [];
       this.candidateMap.clear();
       this.candidateRects = [];
     }
@@ -11969,13 +14173,22 @@ ${match}</ul>
     name: "selector",
     key: "$",
     onRegister(runtime) {
-      runtime._selectorResolver = (selector) => {
+      runtime._selectorResolver = (selector, el) => {
         if (typeof document === "undefined")
           return null;
-        return resolveSelector(document.body, selector);
+        const root = el instanceof HTMLElement ? el : document.body;
+        return resolveSelector(root, selector);
       };
     },
-    sprites(runtime) {
+    resolveForElement(el) {
+      return (selector) => {
+        if (typeof document === "undefined")
+          return null;
+        const root = el instanceof HTMLElement ? el : el.parentElement || document.body;
+        return resolveSelector(root, selector);
+      };
+    },
+    sprites(_runtime) {
       const fn = (selector) => {
         if (typeof document === "undefined")
           return null;
@@ -13122,6 +15335,93 @@ ${match}</ul>
     getContainerSignal: () => getContainerSignal,
     scopeRule: () => scopeRule3
   });
+  init_consts();
+
+  // ux/src/engine/observers.ts
+  var registry = /* @__PURE__ */ new Map();
+  function registerObserver(name, module) {
+    registry.set(name, {
+      module,
+      activeCleanups: /* @__PURE__ */ new Map()
+    });
+  }
+  function attachObserver(name, el, runtime) {
+    const entry = registry.get(name);
+    if (!entry)
+      return void 0;
+    for (const existing of entry.activeCleanups.keys()) {
+      if (existing === el || existing.contains(el))
+        return void 0;
+    }
+    for (const [existing, existingCleanup] of Array.from(entry.activeCleanups.entries())) {
+      if (el.contains(existing)) {
+        existingCleanup();
+        entry.activeCleanups.delete(existing);
+      }
+    }
+    const cleanup = entry.module.observe(el, runtime);
+    if (cleanup) {
+      entry.activeCleanups.set(el, cleanup);
+      return () => {
+        cleanup();
+        entry.activeCleanups.delete(el);
+      };
+    }
+    return void 0;
+  }
+  var sharedResizeObserver = null;
+  var resizeCallbacks = /* @__PURE__ */ new Map();
+  function ensureSharedResizeObserver() {
+    if (sharedResizeObserver)
+      return sharedResizeObserver;
+    if (typeof ResizeObserver === "undefined")
+      return null;
+    sharedResizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const cbs = resizeCallbacks.get(entry.target);
+        if (!cbs)
+          continue;
+        for (const cb of cbs) {
+          try {
+            cb(entry);
+          } catch {
+          }
+        }
+      }
+    });
+    return sharedResizeObserver;
+  }
+  function observeElementResize(el, cb) {
+    let set = resizeCallbacks.get(el);
+    if (!set) {
+      set = /* @__PURE__ */ new Set();
+      resizeCallbacks.set(el, set);
+      ensureSharedResizeObserver()?.observe(el);
+    }
+    set.add(cb);
+    return () => {
+      const existing = resizeCallbacks.get(el);
+      if (!existing)
+        return;
+      existing.delete(cb);
+      if (existing.size === 0) {
+        resizeCallbacks.delete(el);
+        sharedResizeObserver?.unobserve(el);
+      }
+    };
+  }
+  function disposeObservers() {
+    registry.forEach((entry) => {
+      entry.activeCleanups.forEach((cleanup) => cleanup());
+      entry.activeCleanups.clear();
+    });
+    registry.clear();
+    if (sharedResizeObserver) {
+      sharedResizeObserver.disconnect();
+      sharedResizeObserver = null;
+    }
+    resizeCallbacks.clear();
+  }
 
   // ux/src/modules/scopes/media.ts
   var media_exports = {};
@@ -13164,9 +15464,83 @@ ${match}</ul>
   var media_default = mediaScopeModule;
 
   // ux/src/modules/scopes/container.ts
-  var getContainerSignal = (query, _element) => getMediaSignal(query);
-  var dispose2 = dispose;
-  var scopeRule3 = (q, body) => getContainerSignal(q).value ? body() : void 0;
+  function parseContainerQuery(query) {
+    const out = [];
+    const re = /\(\s*(min-width|max-width|width|min-height|max-height|height)\s*:\s*([0-9.]+)\s*(px|rem|em)?\s*\)/gi;
+    let m;
+    while ((m = re.exec(query)) !== null) {
+      const prop = m[1].toLowerCase();
+      const rawVal = parseFloat(m[2]);
+      const unit = (m[3] || "px").toLowerCase();
+      const px = unit === "rem" || unit === "em" ? rawVal * 16 : rawVal;
+      const dim = prop.endsWith("height") ? "height" : "width";
+      const op = prop.startsWith("min-") ? "min" : prop.startsWith("max-") ? "max" : "eq";
+      out.push({ dim, op, px });
+    }
+    return out;
+  }
+  function evaluateConstraints(constraints, width, height) {
+    if (constraints.length === 0)
+      return false;
+    for (const c of constraints) {
+      const v = c.dim === "width" ? width : height;
+      if (c.op === "min" && v < c.px)
+        return false;
+      if (c.op === "max" && v > c.px)
+        return false;
+      if (c.op === "eq" && Math.round(v) !== Math.round(c.px))
+        return false;
+    }
+    return true;
+  }
+  var containerRegistry = /* @__PURE__ */ new WeakMap();
+  var activeCleanups = /* @__PURE__ */ new Set();
+  var getContainerSignal = (query, element) => {
+    if (!element || !(element instanceof Element)) {
+      return getMediaSignal(query);
+    }
+    let entry = containerRegistry.get(element);
+    if (!entry) {
+      const queries = /* @__PURE__ */ new Map();
+      const unobserve = observeElementResize(element, (resizeEntry) => {
+        const box = resizeEntry.contentRect;
+        const w = box ? box.width : element.clientWidth || 0;
+        const h = box ? box.height : element.clientHeight || 0;
+        queries.forEach(({ constraints: constraints2, signal: signal2 }) => {
+          const next = evaluateConstraints(constraints2, w, h);
+          if (signal2.value !== next)
+            signal2.value = next;
+        });
+      });
+      const cleanup = () => {
+        unobserve();
+        containerRegistry.delete(element);
+        activeCleanups.delete(cleanup);
+      };
+      activeCleanups.add(cleanup);
+      const enhanced = element;
+      if (!enhanced[CLEANUP_FUNCTIONS_KEY])
+        enhanced[CLEANUP_FUNCTIONS_KEY] = /* @__PURE__ */ new Map();
+      enhanced[CLEANUP_FUNCTIONS_KEY].set("__containerScope__", cleanup);
+      entry = { queries, unobserve: cleanup };
+      containerRegistry.set(element, entry);
+    }
+    const existing = entry.queries.get(query);
+    if (existing)
+      return existing.signal;
+    const constraints = parseContainerQuery(query);
+    const rect = typeof element.getBoundingClientRect === "function" ? element.getBoundingClientRect() : null;
+    const initW = rect?.width || element.clientWidth || 0;
+    const initH = rect?.height || element.clientHeight || 0;
+    const signal = ref(evaluateConstraints(constraints, initW, initH));
+    entry.queries.set(query, { constraints, signal });
+    return signal;
+  };
+  var dispose2 = () => {
+    activeCleanups.forEach((fn) => fn());
+    activeCleanups.clear();
+  };
+  var scopeRule3 = (q, body, el) => getContainerSignal(q, el).value ? body() : void 0;
   var containerScopeModule = {
     name: "container",
     rule: "container",
@@ -13425,6 +15799,9 @@ ${match}</ul>
   var nativeScopeModule = {
     name: "native",
     rule: "native",
+    onRegister() {
+      registerScopeProvider("$native", () => nativeScope);
+    },
     scopeRule: scopeRule4
   };
   var native_default = nativeScopeModule;
@@ -13626,7 +16003,7 @@ ${match}</ul>
         rec.cleanup();
         rec.cleanup = void 0;
       }
-      if (typeof rec.timer === "number") {
+      if (rec.timer !== null && rec.timer !== void 0) {
         clearTimeout(rec.timer);
         rec.timer = null;
       }
@@ -13746,7 +16123,9 @@ ${match}</ul>
     "delay",
     DEFAULT_DEBOUNCE_TIME,
     (run, wait, _el, rec, map) => {
+      clearTimer(rec);
       const runner = () => {
+        rec.timer = null;
         map.delete("delay");
         run();
       };
@@ -14214,7 +16593,7 @@ ${match}</ul>
       const handler = (event) => {
         if (event instanceof CustomEvent && event.detail && typeof event.detail.script === "string") {
           try {
-            new Function("element", "runtime", event.detail.script)(el, runtime);
+            runtime.evaluate(el, event.detail.script, { element: el, runtime });
           } catch (e) {
             reportError(new Error(`Execute script error: ${errMsg(e)}`), el);
           }
@@ -15219,6 +17598,12 @@ ${bridge}`, {
       cleanups.clear();
       delete enhanced[CLEANUP_FUNCTIONS_KEY];
     }
+    const timerMap = enhanced[TIMER_MAP_KEY];
+    if (timerMap) {
+      timerMap.forEach((rec) => clearTimer(rec));
+      timerMap.clear();
+      delete enhanced[TIMER_MAP_KEY];
+    }
     delete enhanced[LOCAL_SCOPES_KEY];
     delete enhanced[DATA_STACK_KEY];
     delete enhanced[COMPONENT_CONTEXT_KEY];
@@ -15354,10 +17739,9 @@ ${bridge}`, {
       } else {
         const newNode = toChild.cloneNode(true);
         if (newNode instanceof HTMLScriptElement) {
-          const activeScript = document.createElement("script");
-          Array.from(newNode.attributes).forEach((attr) => activeScript.setAttribute(attr.name, attr.value));
-          activeScript.textContent = newNode.textContent;
-          fromHead.appendChild(activeScript);
+          const activeScript = createActivatedScript(newNode);
+          if (activeScript)
+            fromHead.appendChild(activeScript);
         } else {
           fromHead.appendChild(newNode);
         }
@@ -15369,14 +17753,37 @@ ${bridge}`, {
       }
     });
   }
+  var EXECUTED_SCRIPTS = /* @__PURE__ */ new WeakSet();
+  function isExecutableScriptType(typeAttr) {
+    if (!typeAttr)
+      return true;
+    const normalized = typeAttr.trim().toLowerCase();
+    return normalized === "" || normalized === "text/javascript" || normalized === "application/javascript" || normalized === "module";
+  }
+  function createActivatedScript(script) {
+    if (EXECUTED_SCRIPTS.has(script))
+      return null;
+    if (!isExecutableScriptType(script.getAttribute("type")))
+      return null;
+    const activeScript = document.createElement("script");
+    Array.from(script.attributes).forEach((attr) => activeScript.setAttribute(attr.name, attr.value));
+    activeScript.textContent = script.textContent;
+    EXECUTED_SCRIPTS.add(script);
+    EXECUTED_SCRIPTS.add(activeScript);
+    return activeScript;
+  }
+  function isScriptExecuted(script) {
+    return EXECUTED_SCRIPTS.has(script);
+  }
   function morphScript(fromScript, toScript) {
     if (fromScript.textContent === toScript.textContent && fromScript.getAttribute("src") === toScript.getAttribute("src")) {
+      EXECUTED_SCRIPTS.add(fromScript);
       return;
     }
-    const activeScript = document.createElement("script");
-    Array.from(toScript.attributes).forEach((attr) => activeScript.setAttribute(attr.name, attr.value));
-    activeScript.textContent = toScript.textContent;
-    fromScript.parentNode?.replaceChild(activeScript, fromScript);
+    const activeScript = createActivatedScript(toScript);
+    if (activeScript) {
+      fromScript.parentNode?.replaceChild(activeScript, fromScript);
+    }
   }
   function getElementKey(node) {
     if (node.nodeType === Node.ELEMENT_NODE) {
@@ -15456,15 +17863,20 @@ ${bridge}`, {
         if (runCallback(config, "beforeNodeAdded", newNode) !== false) {
           fromParent.insertBefore(newNode, currentFromChild);
           runCallback(config, "afterNodeAdded", newNode);
-          if (newNode instanceof HTMLElement) {
+          if (newNode instanceof HTMLScriptElement) {
+            if (!newNode.closest("[data-ignore], [data-markdown], pre, code")) {
+              const activeScript = createActivatedScript(newNode);
+              if (activeScript)
+                newNode.parentNode?.replaceChild(activeScript, newNode);
+            }
+          } else if (newNode instanceof HTMLElement) {
             const scripts = newNode.querySelectorAll("script");
             scripts.forEach((script) => {
               if (script.closest("[data-ignore], [data-markdown], pre, code"))
                 return;
-              const activeScript = document.createElement("script");
-              Array.from(script.attributes).forEach((attr) => activeScript.setAttribute(attr.name, attr.value));
-              activeScript.textContent = script.textContent;
-              script.parentNode?.replaceChild(activeScript, script);
+              const activeScript = createActivatedScript(script);
+              if (activeScript)
+                script.parentNode?.replaceChild(activeScript, script);
             });
           }
         }
@@ -15842,6 +18254,7 @@ ${bridge}`, {
 
   // ux/src/engine/evaluator.ts
   init_debug();
+  init_negAst();
   registerScopeProvider("__global", (_, runtime) => runtime.globalSignals());
   var currentEvalDepth = 0;
   var MAX_EVAL_DEPTH = 50;
@@ -16096,13 +18509,13 @@ ${bridge}`, {
   var compiledExpressionCache = /* @__PURE__ */ new Map();
   var LRU_REFRESH_THRESHOLD = Math.floor(MAX_COMPILED_CACHE_SIZE * 0.75);
   function compileExpression(expression, el) {
-    let func = compiledExpressionCache.get(expression);
-    if (func) {
+    let program = compiledExpressionCache.get(expression);
+    if (program) {
       if (compiledExpressionCache.size > LRU_REFRESH_THRESHOLD) {
         compiledExpressionCache.delete(expression);
-        compiledExpressionCache.set(expression, func);
+        compiledExpressionCache.set(expression, program);
       }
-      return func;
+      return program;
     }
     const processedExpression = preProcessExpression(expression);
     const diagnostic = validateExpression(expression, el);
@@ -16116,20 +18529,12 @@ ${bridge}`, {
       );
     }
     try {
-      func = new Function("scope", `with (scope) { return (${processedExpression}) }`);
+      program = parseNegProgram(processedExpression);
     } catch (e) {
       if (e instanceof SyntaxError) {
-        try {
-          func = new Function("scope", `with (scope) { ${processedExpression} }`);
-        } catch (e2) {
-          if (e2 instanceof SyntaxError) {
-            syntaxError("eval", expression, e2.message, el instanceof HTMLElement ? el : void 0);
-          }
-          throw e2;
-        }
-      } else {
-        throw e;
+        syntaxError("eval", expression, e.message, el instanceof HTMLElement ? el : void 0);
       }
+      throw e;
     }
     if (compiledExpressionCache.size >= MAX_COMPILED_CACHE_SIZE) {
       const oldestKey = compiledExpressionCache.keys().next().value;
@@ -16137,19 +18542,20 @@ ${bridge}`, {
         compiledExpressionCache.delete(oldestKey);
       }
     }
-    compiledExpressionCache.set(expression, func);
-    return func;
+    compiledExpressionCache.set(expression, program);
+    return program;
   }
-  function executeCompiledExpression(func, el, expression, scope, runtime, callExtras) {
+  function executeCompiledExpression(program, el, expression, scope, runtime, callExtras) {
     if (currentEvalDepth > MAX_EVAL_DEPTH) {
       console.warn(`[Nexus Loop Guard] Stopped runaway evaluation at depth ${currentEvalDepth} for expression: "${expression}"`);
       return void 0;
     }
     currentEvalDepth++;
     try {
-      const currentScope = callExtras && hasOwnKeys(callExtras) ? Object.assign(Object.create(scope), callExtras) : scope;
-      const result = func.call(el, currentScope);
+      const extras = callExtras && hasOwnKeys(callExtras) ? callExtras : void 0;
+      const result = executeNegProgram(program, el, scope, extras);
       if (typeof result === "function") {
+        const currentScope = extras ? Object.assign(Object.create(scope), extras) : scope;
         return result.call(el, currentScope);
       }
       return result;
@@ -16272,40 +18678,6 @@ ${bridge}`, {
   // ux/src/engine/modules.ts
   init_debug();
   init_consts();
-
-  // ux/src/engine/observers.ts
-  var registry = /* @__PURE__ */ new Map();
-  function registerObserver(name, module) {
-    registry.set(name, {
-      module,
-      activeCleanups: /* @__PURE__ */ new Map()
-    });
-  }
-  function attachObserver(name, el, runtime) {
-    const entry = registry.get(name);
-    if (!entry)
-      return void 0;
-    if (entry.activeCleanups.has(el))
-      return void 0;
-    const cleanup = entry.module.observe(el, runtime);
-    if (cleanup) {
-      entry.activeCleanups.set(el, cleanup);
-      return () => {
-        cleanup();
-        entry.activeCleanups.delete(el);
-      };
-    }
-    return void 0;
-  }
-  function disposeObservers() {
-    registry.forEach((entry) => {
-      entry.activeCleanups.forEach((cleanup) => cleanup());
-      entry.activeCleanups.clear();
-    });
-    registry.clear();
-  }
-
-  // ux/src/engine/modules.ts
   init_debug();
   var globalReactiveState = reactive({});
   var ModuleCoordinator = class {
@@ -16324,10 +18696,28 @@ ${bridge}`, {
     markerDispenser = 1;
     isBooting = true;
     constructor() {
-      registerScopeProvider("_scopes", () => this._scopesRegistry);
+      const scopeBoundCache = /* @__PURE__ */ new WeakMap();
+      registerScopeProvider("_scopes", (el) => {
+        let bound = scopeBoundCache.get(el);
+        if (!bound) {
+          const element = el instanceof Element ? el : void 0;
+          bound = new Proxy(this._scopesRegistry, {
+            get: (target, prop) => {
+              if (typeof prop === "string" && typeof target[prop] === "function") {
+                const fn = target[prop];
+                return (arg, body) => fn(arg, body, element);
+              }
+              return Reflect.get(target, prop);
+            }
+          });
+          scopeBoundCache.set(el, bound);
+        }
+        return bound;
+      });
       this.runtimeContext = {
         effect,
         stop,
+        untrack,
         reactive,
         toRaw,
         isReactive,
@@ -16435,6 +18825,8 @@ ${bridge}`, {
         runtime: this.runtimeContext
       };
     }
+    initializedRoots = /* @__PURE__ */ new Set();
+    globalInitDone = false;
     dispose() {
       this.attributeModules.clear();
       this.actionModules.clear();
@@ -16442,29 +18834,60 @@ ${bridge}`, {
       this.listenerModules.clear();
       this.observerModules.clear();
       this.utilityModules.clear();
+      this.spriteModules.clear();
+      this.scopeModules.clear();
+      this.initializedRoots.clear();
+      this.globalInitDone = false;
       disposeObservers();
+      topology.dispose();
     }
     initializeModules(rootElement) {
-      this.utilityModules.forEach((module, name) => {
-        if (module.onGlobalInit) {
-          try {
-            module.onGlobalInit(this.runtimeContext);
-          } catch (e) {
-            this.runtimeContext.reportError(
-              toError(e),
-              void 0,
-              `Failed to initialize module: ${name}`
-            );
+      if (!this.globalInitDone) {
+        this.globalInitDone = true;
+        this.utilityModules.forEach((module, name) => {
+          if (module.onGlobalInit) {
+            try {
+              module.onGlobalInit(this.runtimeContext);
+            } catch (e) {
+              this.runtimeContext.reportError(
+                toError(e),
+                void 0,
+                `Failed to initialize module: ${name}`
+              );
+            }
           }
-        }
-      });
+        });
+        this.scopeModules.forEach((module, name) => {
+          if (module.onGlobalInit) {
+            try {
+              module.onGlobalInit(this.runtimeContext);
+            } catch (e) {
+              this.runtimeContext.reportError(
+                toError(e),
+                void 0,
+                `Failed to initialize scope module: ${name}`
+              );
+            }
+          }
+        });
+      }
       this.processElement(rootElement);
+      for (const existing of this.initializedRoots) {
+        if (existing === rootElement || existing.contains(rootElement)) {
+          this.isBooting = false;
+          return;
+        }
+      }
+      this.initializedRoots.add(rootElement);
       const cleanup = attachObserver("mutationObserver", rootElement, this.runtimeContext);
       if (cleanup) {
         const enhanced = rootElement;
         if (!enhanced[CLEANUP_FUNCTIONS_KEY])
           enhanced[CLEANUP_FUNCTIONS_KEY] = /* @__PURE__ */ new Map();
-        enhanced[CLEANUP_FUNCTIONS_KEY].set("__rootMutationObserver__", cleanup);
+        enhanced[CLEANUP_FUNCTIONS_KEY].set("__rootMutationObserver__", () => {
+          cleanup();
+          this.initializedRoots.delete(rootElement);
+        });
       }
       this.listenerModules.forEach((module, name) => {
         try {
@@ -16552,7 +18975,11 @@ ${bridge}`, {
       const sprites = module.sprites(this.runtimeContext);
       const spriteKey = module.key || `$${name}`;
       this.runtimeContext.sprites[spriteKey] = sprites;
-      registerScopeProvider(spriteKey, () => sprites);
+      if (typeof module.resolveForElement === "function") {
+        registerScopeProvider(spriteKey, (el, rt) => module.resolveForElement(el, rt));
+      } else {
+        registerScopeProvider(spriteKey, () => sprites);
+      }
       if (sprites && typeof sprites === "object") {
         Object.entries(sprites).forEach(([spriteName, handler]) => {
           this.registerActionModule(spriteName, {
@@ -16595,6 +19022,9 @@ ${bridge}`, {
      * Now supports recursive Isolation Firewalls via data-ignore.
      */
     processElement(element, forceReWalk = false, isolationLevel = "none") {
+      untrack(() => this._processElementUntracked(element, forceReWalk, isolationLevel));
+    }
+    _processElementUntracked(element, forceReWalk = false, isolationLevel = "none") {
       let currentIsolation = isolationLevel;
       if (element.hasAttribute("data-ignore-off")) {
         currentIsolation = "none";
@@ -16873,11 +19303,12 @@ ${bridge}`, {
       }
     }
     scan() {
-      const roots = document.querySelectorAll(ROOT_SELECTOR);
-      roots.forEach((root) => {
-        if (root instanceof HTMLElement) {
-          this._coordinator.initializeModules(root);
-        }
+      const rawRoots = Array.from(document.querySelectorAll(ROOT_SELECTOR)).filter((n) => n instanceof HTMLElement);
+      const topLevelRoots = rawRoots.filter(
+        (candidate) => !rawRoots.some((other) => other !== candidate && other.contains(candidate))
+      );
+      topLevelRoots.forEach((root) => {
+        this._coordinator.initializeModules(root);
       });
     }
     get coordinator() {

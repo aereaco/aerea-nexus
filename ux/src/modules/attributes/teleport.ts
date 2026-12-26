@@ -95,7 +95,7 @@ export const teleportAttribute: AttributeModule = {
                   (child.getAttribute('draggable') === 'true') &&
                   getComputedStyle(child).display !== 'none' &&
                   !(child as any)[IS_TEMPLATE_KEY] &&
-                  child.closest('[data-teleport\\:drop]') === element) {
+                  child.closest('[data-teleport_drop], [data-teleport\\:drop]') === element) {
                 draggableChildren.push(child);
               }
             }

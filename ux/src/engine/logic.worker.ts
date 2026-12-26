@@ -1,11 +1,40 @@
 /**
  * Logic Worker
- * Executes heavy logic off the main thread.
- * Shares state via SharedArrayBuffer if available.
+ * Executes heavy logic off the main thread without `new Function` / `unsafe-eval`.
+ * Shares numeric state via SharedArrayBuffer (`_heapView`) when available.
  */
 
+import { parseNegProgram, executeNegProgram, type CompiledNegProgram } from './negAst.ts';
+
 let _heapView: Float64Array | null = null;
-const compiledFnCache = new Map<string, (...args: unknown[]) => unknown>();
+const compiledFnCache = new Map<string, CompiledNegProgram>();
+
+const WORKER_SAFE_GLOBALS: Record<string, unknown> = {
+  Math,
+  Number,
+  String,
+  Boolean,
+  Array,
+  Object,
+  Date,
+  RegExp,
+  JSON,
+  Map,
+  Set,
+  Error,
+  TypeError,
+  RangeError,
+  Float64Array,
+  Int32Array,
+  Uint8Array,
+  parseInt,
+  parseFloat,
+  isNaN,
+  isFinite,
+  Infinity,
+  NaN,
+  undefined,
+};
 
 function describeWorkerFnError(err: unknown): string {
   if (err instanceof ReferenceError) {
@@ -38,17 +67,27 @@ export function handleWorkerMessage(e: MessageEvent): void {
     case 'EXECUTE_FN':
       (async () => {
         try {
-          let compiledFn = compiledFnCache.get(fn);
-          if (!compiledFn) {
-            compiledFn = new Function(`return (${fn})`)() as (...args: unknown[]) => unknown;
+          if (typeof fn !== 'string' || !fn.trim()) {
+            throw new TypeError('Invalid worker function source');
+          }
+          let program = compiledFnCache.get(fn);
+          if (!program) {
+            program = parseNegProgram(fn);
             if (compiledFnCache.size > 256) {
               const firstKey = compiledFnCache.keys().next().value;
               if (firstKey !== undefined) compiledFnCache.delete(firstKey);
             }
-            compiledFnCache.set(fn, compiledFn);
+            compiledFnCache.set(fn, program);
+          }
+          const workerScope = _heapView
+            ? { ...WORKER_SAFE_GLOBALS, __heap: _heapView }
+            : WORKER_SAFE_GLOBALS;
+          const evaluated = executeNegProgram(program, undefined, workerScope);
+          if (typeof evaluated !== 'function') {
+            throw new TypeError('Worker EXECUTE_FN payload must evaluate to a function');
           }
           const callArgs = Array.isArray(args) ? args : [];
-          const result = await compiledFn(...callArgs);
+          const result = await (evaluated as (...a: unknown[]) => unknown)(...callArgs);
           self.postMessage({ type: 'RESULT', id, payload: result });
         } catch (err: unknown) {
           const message = describeWorkerFnError(err);
@@ -72,6 +111,23 @@ function postLog(...args: unknown[]) {
 
 // Registry of tasks available to the worker
 const tasks: Record<string, (data: unknown) => unknown> = {
+  'READ_HEAP': (data: unknown) => {
+    const { index } = (data || {}) as { index: number };
+    if (!_heapView || typeof index !== 'number' || index < 0 || index >= _heapView.length) {
+      return undefined;
+    }
+    return _heapView[index];
+  },
+
+  'WRITE_HEAP': (data: unknown) => {
+    const { index, value } = (data || {}) as { index: number; value: number };
+    if (!_heapView || typeof index !== 'number' || index < 0 || index >= _heapView.length) {
+      return false;
+    }
+    _heapView[index] = value;
+    return true;
+  },
+
   'PREDICT_TRAJECTORY': (data: unknown) => {
     const { history, candidates } = data as {
       history: { x: number; y: number; z: number; t: number }[];

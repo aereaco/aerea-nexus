@@ -62,6 +62,7 @@ export interface RuntimeContext {
   // Reactivity (Vue)
   effect: typeof import('./reactivity.ts').effect;
   stop: typeof import('./reactivity.ts').stop;
+  untrack: typeof import('./reactivity.ts').untrack;
   reactive: typeof import('./reactivity.ts').reactive;
   toRaw: typeof import('./reactivity.ts').toRaw;
   isReactive: typeof import('./reactivity.ts').isReactive;

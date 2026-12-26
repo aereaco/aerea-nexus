@@ -337,7 +337,7 @@ export const flowAttribute: AttributeModule = {
     });
 
     return () => {
-      stop();
+      runtime.stop(stop);
       stopCanvasDrag();
       element.removeEventListener('wheel', onWheel);
       element.removeEventListener('pointerdown', onActivate);
@@ -467,7 +467,7 @@ export const flowNodeAttribute: AttributeModule = {
     });
 
     return () => {
-      stop();
+      runtime.stop(stop);
       stopNodeDrag();
     };
   }
@@ -777,7 +777,7 @@ export const flowEdgesAttribute: AttributeModule = {
     });
 
     return () => {
-      stop();
+      runtime.stop(stop);
       element.removeAttribute('data-flow-edges-expr');
     };
   }
@@ -1028,7 +1028,7 @@ export const flowMinimapAttribute: AttributeModule = {
     });
 
     return () => {
-      stop();
+      runtime.stop(stop);
       stopMinimapDrag();
     };
   }
@@ -1094,7 +1094,7 @@ export const flowEdgeToolbarAttribute: AttributeModule = {
     });
 
     return () => {
-      stop();
+      runtime.stop(stop);
     };
   }
 };
@@ -1188,7 +1188,7 @@ export const flowEdgeReconnectAttribute: AttributeModule = {
     });
 
     return () => {
-      stopPos();
+      runtime.stop(stopPos);
       stopDrag();
     };
   }

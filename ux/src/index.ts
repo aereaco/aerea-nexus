@@ -170,11 +170,14 @@ export class UX {
   }
 
   public scan() {
-    const roots = document.querySelectorAll(ROOT_SELECTOR);
-    roots.forEach(root => {
-      if (root instanceof HTMLElement) {
-        this._coordinator.initializeModules(root);
-      }
+    const rawRoots = Array.from(document.querySelectorAll(ROOT_SELECTOR))
+      .filter((n): n is HTMLElement => n instanceof HTMLElement);
+    // Deduplicate nested roots so exactly one top-level MutationObserver & listener set attaches per tree
+    const topLevelRoots = rawRoots.filter(
+      (candidate) => !rawRoots.some((other) => other !== candidate && other.contains(candidate))
+    );
+    topLevelRoots.forEach(root => {
+      this._coordinator.initializeModules(root);
     });
   }
 

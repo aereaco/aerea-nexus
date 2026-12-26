@@ -196,7 +196,7 @@ export class ModuleCoordinator {
   public utilityModules: Map<string, UtilityModule> = new Map();
   public spriteModules: Map<string, SpriteModule> = new Map();
   public scopeModules: Map<string, ScopeModule> = new Map();
-  private _scopesRegistry: Record<string, (arg: string, body: () => any) => any> = {};
+  private _scopesRegistry: Record<string, (arg: string, body: () => any, el?: Element) => any> = {};
   private directiveOrder: string[] = [];
   
   public runtimeContext: RuntimeContext;
@@ -205,10 +205,28 @@ export class ModuleCoordinator {
   private isBooting = true;
 
   constructor() {
-    registerScopeProvider('_scopes', () => this._scopesRegistry);
+    const scopeBoundCache = new WeakMap<Node, Record<string, (arg: string, body: () => any) => any>>();
+    registerScopeProvider('_scopes', (el) => {
+      let bound = scopeBoundCache.get(el);
+      if (!bound) {
+        const element = el instanceof Element ? el : undefined;
+        bound = new Proxy(this._scopesRegistry, {
+          get: (target, prop: string | symbol) => {
+            if (typeof prop === 'string' && typeof target[prop] === 'function') {
+              const fn = target[prop];
+              return (arg: string, body: () => any) => fn(arg, body, element);
+            }
+            return Reflect.get(target, prop);
+          }
+        }) as Record<string, (arg: string, body: () => any) => any>;
+        scopeBoundCache.set(el, bound);
+      }
+      return bound;
+    });
     this.runtimeContext = {
       effect: reactivity.effect,
       stop: reactivity.stop,
+      untrack: reactivity.untrack,
       reactive: reactivity.reactive,
       toRaw: reactivity.toRaw,
       isReactive: reactivity.isReactive,
@@ -327,6 +345,9 @@ export class ModuleCoordinator {
     };
   }
 
+  private initializedRoots = new Set<HTMLElement>();
+  private globalInitDone = false;
+
   public dispose(): void {
     this.attributeModules.clear();
     this.actionModules.clear();
@@ -334,39 +355,70 @@ export class ModuleCoordinator {
     this.listenerModules.clear();
     this.observerModules.clear();
     this.utilityModules.clear();
+    this.spriteModules.clear();
+    this.scopeModules.clear();
+    this.initializedRoots.clear();
+    this.globalInitDone = false;
     
-    // Cleanup all registered observers
+    // Cleanup all registered observers & background topology/predictive resources
     disposeObservers();
+    topology.dispose();
   }
 
   public initializeModules(rootElement: HTMLElement): void {
-    this.utilityModules.forEach((module, name) => {
-      if (module.onGlobalInit) {
-        try {
-          module.onGlobalInit(this.runtimeContext);
-        } catch (e) {
-          this.runtimeContext.reportError(
-            toError(e),
-            undefined,
-            `Failed to initialize module: ${name}`
-          );
+    if (!this.globalInitDone) {
+      this.globalInitDone = true;
+      this.utilityModules.forEach((module, name) => {
+        if (module.onGlobalInit) {
+          try {
+            module.onGlobalInit(this.runtimeContext);
+          } catch (e) {
+            this.runtimeContext.reportError(
+              toError(e),
+              undefined,
+              `Failed to initialize module: ${name}`
+            );
+          }
         }
-      }
-    });
+      });
+      this.scopeModules.forEach((module, name) => {
+        if (module.onGlobalInit) {
+          try {
+            module.onGlobalInit(this.runtimeContext);
+          } catch (e) {
+            this.runtimeContext.reportError(
+              toError(e),
+              undefined,
+              `Failed to initialize scope module: ${name}`
+            );
+          }
+        }
+      });
+    }
+
     this.processElement(rootElement);
 
-    // Auto-attach mutation observer to root for dynamic content processing.
-    // Any DOM nodes added to the root subtree will be automatically processed
-    // by the engine, and removed nodes will have their cleanups invoked.
+    // Skip attaching duplicate observers/listeners if an ancestor root already owns this subtree
+    for (const existing of this.initializedRoots) {
+      if (existing === rootElement || existing.contains(rootElement)) {
+        this.isBooting = false;
+        return;
+      }
+    }
+    this.initializedRoots.add(rootElement);
+
+    // Auto-attach single mutation observer to root for dynamic content processing.
     const cleanup = attachObserver('mutationObserver', rootElement, this.runtimeContext);
     if (cleanup) {
       const enhanced = rootElement as NexusEnhancedElement;
       if (!enhanced[CLEANUP_FUNCTIONS_KEY]) enhanced[CLEANUP_FUNCTIONS_KEY] = new Map();
-      enhanced[CLEANUP_FUNCTIONS_KEY]!.set('__rootMutationObserver__', cleanup);
+      enhanced[CLEANUP_FUNCTIONS_KEY]!.set('__rootMutationObserver__', () => {
+        cleanup();
+        this.initializedRoots.delete(rootElement);
+      });
     }
 
-    // Auto-attach listener modules to root for global event interception
-    // (e.g. SPA link rewriting, history bridging).
+    // Auto-attach listener modules once per top-level root
     this.listenerModules.forEach((module, name) => {
       try {
         const cleanupFn = module.listen(rootElement, this.runtimeContext);
@@ -465,7 +517,11 @@ export class ModuleCoordinator {
 
     // Expose the sprite object or callable function (e.g. $, $animate, $svg, $flow)
     // as a live expression scope provider so bindings like $(...), $animate(...), or $svg.connect(...) resolve.
-    registerScopeProvider(spriteKey, () => sprites);
+    if (typeof (module as any).resolveForElement === 'function') {
+      registerScopeProvider(spriteKey, (el, rt) => (module as any).resolveForElement(el, rt));
+    } else {
+      registerScopeProvider(spriteKey, () => sprites);
+    }
 
     if (sprites && typeof sprites === 'object') {
       Object.entries(sprites).forEach(([spriteName, handler]) => {
@@ -513,6 +569,14 @@ export class ModuleCoordinator {
    * Now supports recursive Isolation Firewalls via data-ignore.
    */
   public processElement(
+    element: HTMLElement, 
+    forceReWalk: boolean = false, 
+    isolationLevel: 'none' | 'total' | 'ux' | 'style' = 'none'
+  ): void {
+    reactivity.untrack(() => this._processElementUntracked(element, forceReWalk, isolationLevel));
+  }
+
+  private _processElementUntracked(
     element: HTMLElement, 
     forceReWalk: boolean = false, 
     isolationLevel: 'none' | 'total' | 'ux' | 'style' = 'none'

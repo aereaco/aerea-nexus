@@ -4,12 +4,14 @@ import {
   MARKER_KEY,
   LOCAL_SCOPES_KEY,
   DATA_STACK_KEY,
-  COMPONENT_CONTEXT_KEY
+  COMPONENT_CONTEXT_KEY,
+  TIMER_MAP_KEY
 } from './consts.ts';
 import { NexusEnhancedElement } from './reactivity.ts';
 import { stylesheet } from '../modules/attributes/stylesheet.ts';
 import { hashString } from './utils/hash.ts';
 import { advanceEvalFrame } from './scheduler.ts';
+import { clearTimer, type TimerRecord } from './utils/timer.ts';
 
 /**
  * Authoritative deterministic teardown for a DOM node and its entire descendant subtree.
@@ -37,6 +39,12 @@ export function teardownSubtree(root: Node, includeRoot: boolean = true): void {
     });
     cleanups.clear();
     delete enhanced[CLEANUP_FUNCTIONS_KEY];
+  }
+  const timerMap = enhanced[TIMER_MAP_KEY] as Map<string, TimerRecord> | undefined;
+  if (timerMap) {
+    timerMap.forEach((rec) => clearTimer(rec));
+    timerMap.clear();
+    delete enhanced[TIMER_MAP_KEY];
   }
   delete enhanced[LOCAL_SCOPES_KEY];
   delete enhanced[DATA_STACK_KEY];
@@ -196,10 +204,8 @@ function morphHead(fromHead: HTMLHeadElement, toHead: HTMLHeadElement, config: a
     } else {
       const newNode = toChild.cloneNode(true);
       if (newNode instanceof HTMLScriptElement) {
-        const activeScript = document.createElement('script');
-        Array.from(newNode.attributes).forEach(attr => activeScript.setAttribute(attr.name, attr.value));
-        activeScript.textContent = newNode.textContent;
-        fromHead.appendChild(activeScript);
+        const activeScript = createActivatedScript(newNode);
+        if (activeScript) fromHead.appendChild(activeScript);
       } else {
         fromHead.appendChild(newNode);
       }
@@ -213,14 +219,47 @@ function morphHead(fromHead: HTMLHeadElement, toHead: HTMLHeadElement, config: a
   });
 }
 
+const EXECUTED_SCRIPTS = new WeakSet<HTMLScriptElement>();
+
+function isExecutableScriptType(typeAttr: string | null): boolean {
+  if (!typeAttr) return true;
+  const normalized = typeAttr.trim().toLowerCase();
+  return (
+    normalized === '' ||
+    normalized === 'text/javascript' ||
+    normalized === 'application/javascript' ||
+    normalized === 'module'
+  );
+}
+
+/**
+ * Creates a live <script> node from an inert/morphed <script> element and marks it
+ * executed so morphDOM and component hydration never double-execute the same script.
+ */
+export function createActivatedScript(script: HTMLScriptElement): HTMLScriptElement | null {
+  if (EXECUTED_SCRIPTS.has(script)) return null;
+  if (!isExecutableScriptType(script.getAttribute('type'))) return null;
+  const activeScript = document.createElement('script');
+  Array.from(script.attributes).forEach(attr => activeScript.setAttribute(attr.name, attr.value));
+  activeScript.textContent = script.textContent;
+  EXECUTED_SCRIPTS.add(script);
+  EXECUTED_SCRIPTS.add(activeScript);
+  return activeScript;
+}
+
+export function isScriptExecuted(script: HTMLScriptElement): boolean {
+  return EXECUTED_SCRIPTS.has(script);
+}
+
 function morphScript(fromScript: HTMLScriptElement, toScript: HTMLScriptElement): void {
   if (fromScript.textContent === toScript.textContent && fromScript.getAttribute('src') === toScript.getAttribute('src')) {
+    EXECUTED_SCRIPTS.add(fromScript);
     return;
   }
-  const activeScript = document.createElement('script');
-  Array.from(toScript.attributes).forEach(attr => activeScript.setAttribute(attr.name, attr.value));
-  activeScript.textContent = toScript.textContent;
-  fromScript.parentNode?.replaceChild(activeScript, fromScript);
+  const activeScript = createActivatedScript(toScript);
+  if (activeScript) {
+    fromScript.parentNode?.replaceChild(activeScript, fromScript);
+  }
 }
 
 function getElementKey(node: Node): string | null {
@@ -308,14 +347,17 @@ function morphChildren(fromParent: HTMLElement, toParent: HTMLElement, config: a
         fromParent.insertBefore(newNode, currentFromChild);
         runCallback(config, 'afterNodeAdded', newNode);
 
-        if (newNode instanceof HTMLElement) {
+        if (newNode instanceof HTMLScriptElement) {
+          if (!newNode.closest('[data-ignore], [data-markdown], pre, code')) {
+            const activeScript = createActivatedScript(newNode);
+            if (activeScript) newNode.parentNode?.replaceChild(activeScript, newNode);
+          }
+        } else if (newNode instanceof HTMLElement) {
           const scripts = newNode.querySelectorAll('script');
           scripts.forEach(script => {
             if (script.closest('[data-ignore], [data-markdown], pre, code')) return;
-            const activeScript = document.createElement('script');
-            Array.from(script.attributes).forEach(attr => activeScript.setAttribute(attr.name, attr.value));
-            activeScript.textContent = script.textContent;
-            script.parentNode?.replaceChild(activeScript, script);
+            const activeScript = createActivatedScript(script);
+            if (activeScript) script.parentNode?.replaceChild(activeScript, script);
           });
         }
       }

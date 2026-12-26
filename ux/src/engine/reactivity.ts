@@ -8,10 +8,19 @@ import { scheduler } from './scheduler.ts';
 // =============================================================================
 export const ZCZS_SUPPORTED = typeof SharedArrayBuffer !== 'undefined';
 
+interface HeapSegment {
+  float: Float64Array;
+  int: Int32Array;
+  bool: Uint8Array;
+  capacity: number;
+}
+
+const OVERFLOW_SEGMENT_SIZE = 1024;
+
 class SignalHeap {
-  private _floatHeap: Float64Array;
-  private _intHeap: Int32Array;
-  private _boolHeap: Uint8Array;
+  private _segments: HeapSegment[];
+  private _seg0Capacity: number;
+  private _totalCapacity: number;
   private _stringHeap: Map<string, string>;
   private _stringPool: Map<string, number>;
   private _objectHeap: Map<string, unknown>;
@@ -24,16 +33,24 @@ class SignalHeap {
 
   constructor(size: number = 1024, shared: boolean = false) {
     this._shared = shared && ZCZS_SUPPORTED;
+    this._seg0Capacity = size;
+    this._totalCapacity = size;
     if (this._shared) {
-      // Partition into non-overlapping aligned slots (16 bytes/slot: 8 Float64 + 4 Int32 + 4 Uint8/pad)
+      // Partition segment 0 into non-overlapping aligned slots (16 bytes/slot: 8 Float64 + 4 Int32 + 4 Uint8/pad)
       const sab = new SharedArrayBuffer(size * 16);
-      this._floatHeap = new Float64Array(sab, 0, size);
-      this._intHeap = new Int32Array(sab, size * 8, size);
-      this._boolHeap = new Uint8Array(sab, size * 12, size);
+      this._segments = [{
+        float: new Float64Array(sab, 0, size),
+        int: new Int32Array(sab, size * 8, size),
+        bool: new Uint8Array(sab, size * 12, size),
+        capacity: size,
+      }];
     } else {
-      this._floatHeap = new Float64Array(size);
-      this._intHeap = new Int32Array(size);
-      this._boolHeap = new Uint8Array(size);
+      this._segments = [{
+        float: new Float64Array(size),
+        int: new Int32Array(size),
+        bool: new Uint8Array(size),
+        capacity: size,
+      }];
     }
     this._stringHeap = new Map();
     this._stringPool = new Map();
@@ -43,16 +60,46 @@ class SignalHeap {
     this._typeMap = new Map();
   }
 
+  private _ensureCapacityFor(index: number): void {
+    while (index >= this._totalCapacity) {
+      const cap = OVERFLOW_SEGMENT_SIZE;
+      this._segments.push({
+        float: new Float64Array(cap),
+        int: new Int32Array(cap),
+        bool: new Uint8Array(cap),
+        capacity: cap,
+      });
+      this._totalCapacity += cap;
+    }
+  }
+
+  private _locate(index: number): { seg: HeapSegment; offset: number } | null {
+    if (index < 0 || index >= this._totalCapacity) return null;
+    if (index < this._seg0Capacity) {
+      return { seg: this._segments[0], offset: index };
+    }
+    const rel = index - this._seg0Capacity;
+    const segIdx = 1 + Math.floor(rel / OVERFLOW_SEGMENT_SIZE);
+    const seg = this._segments[segIdx];
+    return seg ? { seg, offset: rel % OVERFLOW_SEGMENT_SIZE } : null;
+  }
+
   private _allocateSlot(key: string, type: 'float' | 'int' | 'bool' | 'string' | 'object' | 'array'): number {
     if (this._indexMap.has(key)) {
       this._typeMap.set(key, type);
       return this._indexMap.get(key)!;
     }
     const index = this._freeSlots.length > 0 ? this._freeSlots.pop()! : this._nextIndex++;
+    this._ensureCapacityFor(index);
     this._indexMap.set(key, index);
     this._typeMap.set(key, type);
     return index;
   }
+
+  get capacity(): number { return this._totalCapacity; }
+  get activeCount(): number { return this._indexMap.size; }
+  get freeSlotCount(): number { return this._freeSlots.length; }
+  get segmentCount(): number { return this._segments.length; }
 
   allocateForValue(key: string, value: unknown): number {
     if (typeof value === 'number') {
@@ -107,27 +154,33 @@ class SignalHeap {
 
   setNumeric(key: string, value: number): void {
     const index = this.allocateNumeric(key);
-    if (index < this._floatHeap.length) this._floatHeap[index] = value;
+    const loc = this._locate(index);
+    if (loc) loc.seg.float[loc.offset] = value;
   }
   getNumeric(key: string): number | undefined {
     const index = this._indexMap.get(key);
-    return index !== undefined && index < this._floatHeap.length ? this._floatHeap[index] : undefined;
+    const loc = index !== undefined ? this._locate(index) : null;
+    return loc ? loc.seg.float[loc.offset] : undefined;
   }
   setInt(key: string, value: number): void {
     const index = this.allocateInt(key);
-    if (index < this._intHeap.length) this._intHeap[index] = value;
+    const loc = this._locate(index);
+    if (loc) loc.seg.int[loc.offset] = value;
   }
   getInt(key: string): number | undefined {
     const index = this._indexMap.get(key);
-    return index !== undefined && index < this._intHeap.length ? this._intHeap[index] : undefined;
+    const loc = index !== undefined ? this._locate(index) : null;
+    return loc ? loc.seg.int[loc.offset] : undefined;
   }
   setBoolean(key: string, value: boolean): void {
     const index = this.allocateBoolean(key);
-    if (index < this._boolHeap.length) this._boolHeap[index] = value ? 1 : 0;
+    const loc = this._locate(index);
+    if (loc) loc.seg.bool[loc.offset] = value ? 1 : 0;
   }
   getBoolean(key: string): boolean | undefined {
     const index = this._indexMap.get(key);
-    return index !== undefined && index < this._boolHeap.length ? this._boolHeap[index] === 1 : undefined;
+    const loc = index !== undefined ? this._locate(index) : null;
+    return loc ? loc.seg.bool[loc.offset] === 1 : undefined;
   }
   setString(key: string, value: string): void {
     this._allocateSlot(key, 'string');
@@ -152,6 +205,12 @@ class SignalHeap {
   delete(key: string): void {
     const idx = this._indexMap.get(key);
     if (idx !== undefined) {
+      const loc = this._locate(idx);
+      if (loc) {
+        loc.seg.float[loc.offset] = 0;
+        loc.seg.int[loc.offset] = 0;
+        loc.seg.bool[loc.offset] = 0;
+      }
       this._freeSlots.push(idx);
     }
     const strVal = this._stringHeap.get(key);
@@ -178,27 +237,26 @@ class SignalHeap {
     const slotCount = Math.floor(sab.byteLength / 16);
     if (slotCount <= 0) return;
 
-    const prevFloat = this._floatHeap;
-    const prevInt = this._intHeap;
-    const prevBool = this._boolHeap;
-
+    const prevSeg0 = this._segments[0];
     const newFloat = new Float64Array(sab, 0, slotCount);
     const newInt = new Int32Array(sab, slotCount * 8, slotCount);
     const newBool = new Uint8Array(sab, slotCount * 12, slotCount);
 
-    // Preserve boot-time heap writes before swapping views
-    newFloat.set(prevFloat.subarray(0, Math.min(prevFloat.length, slotCount)));
-    newInt.set(prevInt.subarray(0, Math.min(prevInt.length, slotCount)));
-    newBool.set(prevBool.subarray(0, Math.min(prevBool.length, slotCount)));
+    // Preserve boot-time heap writes before swapping segment 0 views; overflow segments stay intact
+    newFloat.set(prevSeg0.float.subarray(0, Math.min(prevSeg0.float.length, slotCount)));
+    newInt.set(prevSeg0.int.subarray(0, Math.min(prevSeg0.int.length, slotCount)));
+    newBool.set(prevSeg0.bool.subarray(0, Math.min(prevSeg0.bool.length, slotCount)));
 
     this._shared = true;
-    this._floatHeap = newFloat;
-    this._intHeap = newInt;
-    this._boolHeap = newBool;
+    const delta = slotCount - this._seg0Capacity;
+    this._seg0Capacity = slotCount;
+    this._totalCapacity += delta;
+    this._segments[0] = { float: newFloat, int: newInt, bool: newBool, capacity: slotCount };
     console.log('[SignalHeap] Attached SharedArrayBuffer');
   }
 }
 
+export { SignalHeap };
 export const heap = new SignalHeap();
 
 // =============================================================================
@@ -654,6 +712,10 @@ class ComputedRefImpl<T> {
     }
     return this._value;
   }
+
+  stop(): void {
+    stop(this._runner);
+  }
 }
 
 export function computed<T>(getter: () => T): ComputedRef<T> { return new ComputedRefImpl(getter) as any; }
@@ -867,19 +929,22 @@ export function unifiedRef<T extends Record<string, unknown>>(
   initialValue: T,
   key?: string,
   typeHints?: Record<string, 'number' | 'boolean' | 'string' | 'object'>
-): ReturnType<typeof customRef<T>> {
+): ReturnType<typeof customRef<T>> & { dispose: () => void } {
+  const allocatedKeys = new Set<string>();
   const heapKey = key || `unified_${Math.random().toString(36).slice(2)}`;
   if (typeHints) {
     Object.entries(typeHints).forEach(([k, type]) => {
       const fullKey = `${heapKey}.${k}`;
-      if (type === 'number') heap.allocateNumeric(fullKey);
-      else if (type === 'boolean') heap.allocateBoolean(fullKey);
+      if (type === 'number') { heap.allocateNumeric(fullKey); allocatedKeys.add(fullKey); }
+      else if (type === 'boolean') { heap.allocateBoolean(fullKey); allocatedKeys.add(fullKey); }
     });
   } else {
     Object.entries(initialValue).forEach(([k, v]) => {
       const fullKey = `${heapKey}.${k}`;
-      if (typeof v === 'number') heap.set(fullKey, v);
-      else if (typeof v === 'boolean') heap.set(fullKey, v);
+      if (typeof v === 'number' || typeof v === 'boolean') {
+        heap.set(fullKey, v);
+        allocatedKeys.add(fullKey);
+      }
     });
   }
 
@@ -887,7 +952,7 @@ export function unifiedRef<T extends Record<string, unknown>>(
   const ownerId = heapKey;
   ownership.acquire(state, ownerId);
 
-  return customRef<T>((track, trigger) => ({
+  const uRef = customRef<T>((track, trigger) => ({
     get() {
       track();
       ownership.validateBorrow(state, 'immutable');
@@ -899,7 +964,9 @@ export function unifiedRef<T extends Record<string, unknown>>(
         Object.entries(newValue).forEach(([k, v]) => {
           // Only mirror numeric/boolean primitives into binary SAB heap (avoid leaking objects/arrays)
           if (typeof v === 'number' || typeof v === 'boolean') {
-            heap.set(`${heapKey}.${k}`, v);
+            const fullKey = `${heapKey}.${k}`;
+            heap.set(fullKey, v);
+            allocatedKeys.add(fullKey);
           }
           (state as any)[k] = v;
         });
@@ -908,7 +975,17 @@ export function unifiedRef<T extends Record<string, unknown>>(
       }
       trigger();
     }
-  }));
+  })) as ReturnType<typeof customRef<T>> & { dispose: () => void };
+
+  uRef.dispose = () => {
+    ownership.release(state, ownerId);
+    for (const fullKey of allocatedKeys) {
+      heap.delete(fullKey);
+    }
+    allocatedKeys.clear();
+  };
+
+  return uRef;
 }
 
 // ZCZS woven unifiedComputed implementation

@@ -1701,18 +1701,20 @@ export const routerAttributeModule: AttributeModule = {
         const title = meta?.title;
         const icon = meta?.icon;
         if (title || icon) {
-          const globals = runtime.globalSignals ? runtime.globalSignals() : {};
-          const recent = (globals.recent as any[]) || [];
-          const idx = recent.findIndex((r: any) => r.path === activeTab.route);
-          if (idx >= 0 && (recent[idx].title !== title || recent[idx].icon !== icon)) {
-            const updated = [...recent];
-            updated[idx] = {
-              ...updated[idx],
-              title: title || updated[idx].title,
-              icon: icon || updated[idx].icon || 'material-symbols-light:article-outline',
-            };
-            runtime.setGlobalSignal('recent', updated);
-          }
+          runtime.untrack(() => {
+            const globals = runtime.globalSignals ? runtime.globalSignals() : {};
+            const recent = (globals.recent as any[]) || [];
+            const idx = recent.findIndex((r: any) => r.path === activeTab.route);
+            if (idx >= 0 && (recent[idx].title !== title || recent[idx].icon !== icon)) {
+              const updated = [...recent];
+              updated[idx] = {
+                ...updated[idx],
+                title: title || updated[idx].title,
+                icon: icon || updated[idx].icon || 'material-symbols-light:article-outline',
+              };
+              runtime.setGlobalSignal('recent', updated);
+            }
+          });
         }
       });
 
@@ -1732,8 +1734,8 @@ export const routerAttributeModule: AttributeModule = {
 
       return () => {
         stopTabWatch?.();
-        stopRecentEffect?.();
-        stopTitleEffect?.();
+        runtime.stop(stopRecentEffect);
+        runtime.stop(stopTitleEffect);
         if ('navigation' in globalThis) {
           (globalThis as any).navigation.removeEventListener('navigate', onNavigate);
         }

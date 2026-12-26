@@ -162,7 +162,7 @@ const themeModule: AttributeModule = {
         }
     };
 
-    addScopeToNode(el, helpers);
+    const cleanupScope = addScopeToNode(el, helpers);
 
     const cleanupEffect = runtime.bind(el, '', () => {
         const themeToApply = currentTheme.value;
@@ -184,6 +184,7 @@ const themeModule: AttributeModule = {
     return () => {
         if (mq && listener) mq.removeEventListener('change', listener);
         if (cleanupEffect) cleanupEffect();
+        cleanupScope();
     };
   }
 };

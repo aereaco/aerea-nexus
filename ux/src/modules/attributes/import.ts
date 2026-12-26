@@ -2,7 +2,7 @@ import { AttributeModule } from '../../engine/modules.ts';
 import { RuntimeContext } from '../../engine/composition.ts';
 import { reportError } from '../../engine/debug.ts';
 import { getIndexedDBProxy } from '../../engine/scope.ts';
-import { deepEqual } from '../../engine/reconciler.ts';
+import { deepEqual, teardownSubtree } from '../../engine/reconciler.ts';
 import { stylesheet, discoverColorTokens, buildTailwindThemeBridge, markExternalStylesSettled } from './stylesheet.ts';
 import { cacheEngine } from '../../engine/cache.ts';
 
@@ -362,6 +362,7 @@ async function importPattern(
 
   switch (position) {
     case 'replace':
+      teardownSubtree(target, false);
       target.innerHTML = '';
       target.appendChild(wrapper);
       break;
@@ -495,8 +496,9 @@ const importModule: AttributeModule = {
       // Parallel loading would cause race conditions where scripts (e.g. @tailwindcss/browser)
       // initialize before stylesheet dependencies (e.g. DaisyUI) are available in document.styleSheets.
       const runImports = async () => {
-        const tasks = ids.map(async (id) => {
+        for (const id of ids) {
           const item = config[id];
+          if (!item) continue;
           try {
             const itemTasks = [];
 
@@ -534,15 +536,14 @@ const importModule: AttributeModule = {
           } catch (e) {
             reportError(new Error(`Nexus Import [${id}]: Error ${e}`), el);
           }
-        });
-        await Promise.all(tasks);
+        }
       };
 
       runImports().then(finalize).catch(() => finalize());
     });
 
     return () => {
-      stopEffect();
+      runtime.stop(stopEffect);
       if (activeCleanup) activeCleanup();
     };
   }

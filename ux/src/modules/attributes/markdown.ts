@@ -86,6 +86,13 @@ export function parseMarkdown(md: string): string {
     return id;
   });
 
+  // 2b. Escape raw HTML in prose before generating markdown tags (preserves leading blockquote `>`)
+  html = html
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/"/g, '&quot;')
+    .replace(/([^\n>])>/g, '$1&gt;');
+
   // 3. GFM Callout Alert Blocks & Blockquotes
   html = html.replace(/(?:^>[^\n]*(?:\n>[^\n]*)*)/gm, (block) => {
     const lines = block.split('\n').map(l => l.replace(/^>\s?/, ''));

@@ -10,7 +10,7 @@ export const mcpModule: SpriteModule = {
   name: 'mcp',
   key: '$mcp',
   sprites: (context: RuntimeContext) => {
-    const client = context.mcp;
+    const getClient = () => context.mcp;
 
     /**
      * Throttled Accumulator for Streaming
@@ -39,10 +39,15 @@ export const mcpModule: SpriteModule = {
     }
 
     return {
+      get connected() {
+        return Boolean(getClient()?.isConnected);
+      },
+
       /**
        * AI Sampling: $mcp.ask(prompt)
        */
       ask: (prompt: string) => {
+        const client = getClient();
         if (!client) return "Error: No MCP Server configured.";
         
         const output = reactive({ value: '' });
@@ -50,7 +55,7 @@ export const mcpModule: SpriteModule = {
 
         // Handle streaming notifications if supported by the server
         const unsubscribe = client.onNotification('notifications/sampling/delta', (params: any) => {
-           if (params.delta?.text) {
+           if (params?.delta?.text) {
              buffer.append(params.delta.text);
            }
         });
@@ -62,6 +67,8 @@ export const mcpModule: SpriteModule = {
              buffer.append(res.content.text);
              buffer.flush();
           }
+        }).catch(() => {
+          buffer.flush();
         }).finally(() => {
           unsubscribe?.();
         });
@@ -73,6 +80,7 @@ export const mcpModule: SpriteModule = {
        * Resource Reading: $mcp.read(uri)
        */
       read: async (uri: string) => {
+        const client = getClient();
         if (!client) throw new Error("No MCP Server configured.");
         const res: any = await client.sendRequest('resources/read', { uri });
         return res?.contents?.[0]?.text || null;
@@ -82,9 +90,15 @@ export const mcpModule: SpriteModule = {
        * Tool Calling: $mcp.call(name, args)
        */
       call: async (name: string, args: any = {}) => {
+        const client = getClient();
         if (!client) throw new Error("No MCP Server configured.");
         const res: any = await client.sendRequest('tools/call', { name, arguments: args });
         return res?.content?.[0] || null;
+      },
+
+      onNotification: (topic: string, cb: (data: unknown) => void) => {
+        const client = getClient();
+        return client ? client.onNotification(topic, cb) : () => {};
       }
     };
   }

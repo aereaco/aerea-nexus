@@ -51,7 +51,10 @@ const computedModule: AttributeModule = {
       const stateRef = unifiedRef<Record<string, unknown>>(initialGhostState);
       const scopeProxy = createScopeProxy(stateRef as any);
       const addCleanup = addScopeToNode(el, scopeProxy);
-      computedCleanup.push(addCleanup);
+      computedCleanup.push(() => {
+        addCleanup();
+        stateRef.dispose();
+      });
 
       let activeWatchers: (() => void)[] = [];
       computedCleanup.push(() => {
@@ -64,22 +67,27 @@ const computedModule: AttributeModule = {
         activeWatchers = [];
 
         if (typeof computedDefs === 'object' && computedDefs !== null) {
-          Object.entries(computedDefs).forEach(([propName, getter]) => {
-            if (typeof getter !== 'function') return;
+          runtime.untrack(() => {
+            Object.entries(computedDefs).forEach(([propName, getter]) => {
+              if (typeof getter !== 'function') return;
 
-            const computedVal = unifiedComputed(() => {
-              try {
-                return (getter as () => unknown)();
-              } catch (e) {
-                if (runtime.isDevMode) runtime.warn(`[Computed Error] Failed to evaluate getter for "${propName}":`, e);
-                return null;
-              }
-            }, propName);
+              const computedVal = unifiedComputed(() => {
+                try {
+                  return (getter as () => unknown)();
+                } catch (e) {
+                  if (runtime.isDevMode) runtime.warn(`[Computed Error] Failed to evaluate getter for "${propName}":`, e);
+                  return null;
+                }
+              }, propName);
 
-            const stop = runtime.watch(computedVal, (val: any) => {
-              stateRef.value[propName] = val;
-            }, { immediate: true });
-            activeWatchers.push(stop);
+              const stopWatch = runtime.watch(computedVal, (val: any) => {
+                stateRef.value[propName] = val;
+              }, { immediate: true });
+              activeWatchers.push(() => {
+                stopWatch();
+                (computedVal as any).stop?.();
+              });
+            });
           });
         }
       });
@@ -96,7 +104,10 @@ const computedModule: AttributeModule = {
         stateObj = attrStateRef.value;
         attrComputedStateMap.set(el, stateObj);
         const addCleanup = addScopeToNode(el, scopeProxy);
-        computedCleanup.push(addCleanup);
+        computedCleanup.push(() => {
+          addCleanup();
+          attrStateRef.dispose();
+        });
       }
 
       const expression = value;
@@ -110,16 +121,26 @@ const computedModule: AttributeModule = {
       });
 
       if (isGlobal || !stateObj) {
-        const stop = runtime.watch(computedVal, (val: any) => {
-          runtime.setGlobalSignal(propArg, val);
-        }, { immediate: true });
-        computedCleanup.push(stop);
+        const stopWatch = runtime.untrack(() =>
+          runtime.watch(computedVal, (val: any) => {
+            runtime.setGlobalSignal(propArg, val);
+          }, { immediate: true })
+        );
+        computedCleanup.push(() => {
+          stopWatch();
+          (computedVal as any).stop?.();
+        });
       } else {
         const targetState = stateObj;
-        const stop = runtime.watch(computedVal, (val: any) => {
-          targetState[propArg] = val;
-        }, { immediate: true });
-        computedCleanup.push(stop);
+        const stopWatch = runtime.untrack(() =>
+          runtime.watch(computedVal, (val: any) => {
+            targetState[propArg] = val;
+          }, { immediate: true })
+        );
+        computedCleanup.push(() => {
+          stopWatch();
+          (computedVal as any).stop?.();
+        });
       }
     }
 

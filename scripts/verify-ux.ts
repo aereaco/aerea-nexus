@@ -1,7 +1,9 @@
 import { brotliDecompressSync, zstdDecompressSync } from 'node:zlib';
 
 const BUDGETS_KB = {
-  min: 300,
+  // Includes built-in zero-dependency strict-CSP NEG AST parser/evaluator (zero `new Function` / `unsafe-eval`);
+  // compressed wire budgets (br <= 85 KB, zst <= 90 KB) remain unchanged.
+  min: 320,
   br: 85,
   zst: 90,
 } as const;

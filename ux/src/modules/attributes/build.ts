@@ -38,16 +38,39 @@ interface BuildConfig {
 }
 
 /**
- * Minifies JS by stripping single-line comments and collapsing whitespace.
- * NOTE: This is a lightweight minifier for bundled output — not a full-blown
- * parser. It handles the common cases for framework-generated code.
+ * Minifies JS by stripping comments outside string/template literals and collapsing whitespace.
+ * Preserves URLs containing `//` inside quotes.
  */
 function minifyJS(js: string): string {
-  return js
-    .replace(/\/\/.*$/gm, '')               // Remove single-line comments
-    .replace(/\/\*[\s\S]*?\*\//g, '')        // Remove multi-line comments
-    .replace(/\s+/g, ' ')                    // Collapse whitespace
-    .trim();
+  let out = '';
+  let i = 0;
+  let q: string | null = null;
+  let esc = false;
+  while (i < js.length) {
+    const ch = js[i];
+    if (esc) { out += ch; esc = false; i++; continue; }
+    if (q) {
+      out += ch;
+      if (ch === '\\') esc = true;
+      else if (ch === q) q = null;
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') { q = ch; out += ch; i++; continue; }
+    if (ch === '/' && js[i + 1] === '/') {
+      i += 2;
+      while (i < js.length && js[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '/' && js[i + 1] === '*') {
+      const end = js.indexOf('*/', i + 2);
+      i = end === -1 ? js.length : end + 2;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out.replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -222,7 +245,9 @@ const buildModule: AttributeModule = {
     runtime.setGlobalSignal('$build', doBuild);
 
     return () => {
-      // No persistent cleanup needed
+      if (runtime.globalSignals().$build === doBuild) {
+        runtime.setGlobalSignal('$build', undefined);
+      }
     };
   }
 };

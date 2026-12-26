@@ -659,4 +659,13 @@ if (config.isWatch) {
   startWatcher();
 }
 
-Deno.serve({ port: config.port }, handler);
+const NEXUS_CSP = Deno.env.get("NEXUS_CSP") || "";
+Deno.serve({ port: config.port }, async (req) => {
+  const res = await handler(req);
+  if (NEXUS_CSP) {
+    const h = new Headers(res.headers);
+    h.set("Content-Security-Policy", NEXUS_CSP);
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+  }
+  return res;
+});

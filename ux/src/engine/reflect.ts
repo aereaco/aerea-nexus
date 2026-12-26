@@ -346,6 +346,17 @@ export function wrapGlobalFunction(fn: Function, globalContext: any): Function {
 // Authoritative Reflect Proxy Factory
 // ---------------------------------------------------------------------------
 
+const BLOCKED_GLOBAL_KEYS = new Set([
+  'eval',
+  'Function',
+  'AsyncFunction',
+  'GeneratorFunction',
+  'AsyncGeneratorFunction',
+  '__proto__',
+  'prototype',
+  'constructor',
+]);
+
 let defaultReflectProxy: Record<string, unknown> | null = null;
 
 export function createReflectProxy(_runtime?: RuntimeContext, _el?: Element): Record<string, unknown> {
@@ -353,11 +364,11 @@ export function createReflectProxy(_runtime?: RuntimeContext, _el?: Element): Re
 
   defaultReflectProxy = new Proxy({}, {
     has(_, key) {
-      if (typeof key !== 'string') return false;
+      if (typeof key !== 'string' || BLOCKED_GLOBAL_KEYS.has(key)) return false;
       return key === 'localStorage' || key === 'sessionStorage' || key === 'indexedDB' || key === 'fetch' || key in globalThis;
     },
     get(_, key) {
-      if (typeof key !== 'string') return undefined;
+      if (typeof key !== 'string' || BLOCKED_GLOBAL_KEYS.has(key)) return undefined;
       if (key === 'localStorage') return reactiveLocalStorage || (typeof localStorage !== 'undefined' ? localStorage : undefined);
       if (key === 'sessionStorage') return reactiveSessionStorage || (typeof sessionStorage !== 'undefined' ? sessionStorage : undefined);
       if (key === 'indexedDB') return getIndexedDBProxy();
@@ -369,7 +380,7 @@ export function createReflectProxy(_runtime?: RuntimeContext, _el?: Element): Re
       return undefined;
     },
     set(_, key, value) {
-      if (typeof key === 'string' && key in globalThis) {
+      if (typeof key === 'string' && !BLOCKED_GLOBAL_KEYS.has(key) && key in globalThis) {
         (globalThis as any)[key] = value;
         return true;
       }

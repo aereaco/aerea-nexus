@@ -46,14 +46,25 @@ export function getObserver(name: string): ObserverModule | undefined {
 
 /**
  * Attach a registered observer to an element (typically a root).
- * Returns a cleanup function, or undefined if the observer isn't registered.
+ * Enforces single-observer-per-tree semantics: if an ancestor already holds this
+ * observer, skips attaching a duplicate; if a descendant held one, promotes it.
  */
 export function attachObserver(name: string, el: HTMLElement, runtime: RuntimeContext): (() => void) | undefined {
   const entry = registry.get(name);
   if (!entry) return undefined;
 
-  // Prevent double-attach on the same element
-  if (entry.activeCleanups.has(el)) return undefined;
+  // Prevent double-attach on the same element or any descendant of an already-observed root
+  for (const existing of entry.activeCleanups.keys()) {
+    if (existing === el || existing.contains(el)) return undefined;
+  }
+
+  // If `el` encloses any previously observed descendant roots, detach them to keep strictly 1 observer
+  for (const [existing, existingCleanup] of Array.from(entry.activeCleanups.entries())) {
+    if (el.contains(existing)) {
+      existingCleanup();
+      entry.activeCleanups.delete(existing);
+    }
+  }
 
   const cleanup = entry.module.observe(el, runtime);
   if (cleanup) {
@@ -64,6 +75,13 @@ export function attachObserver(name: string, el: HTMLElement, runtime: RuntimeCo
     };
   }
   return undefined;
+}
+
+/**
+ * Returns the number of active attachments for a named observer (for diagnostics & tests).
+ */
+export function getActiveObserverCount(name: string): number {
+  return registry.get(name)?.activeCleanups.size ?? 0;
 }
 
 /**
@@ -79,6 +97,61 @@ export function detachObserver(name: string, el: HTMLElement): void {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Engine-Owned Singleton ResizeObserver Registry (strictly owned by src/engine/*)
+// ---------------------------------------------------------------------------
+
+type ResizeCallback = (entry: ResizeObserverEntry) => void;
+let sharedResizeObserver: ResizeObserver | null = null;
+const resizeCallbacks = new Map<Element, Set<ResizeCallback>>();
+
+function ensureSharedResizeObserver(): ResizeObserver | null {
+  if (sharedResizeObserver) return sharedResizeObserver;
+  if (typeof ResizeObserver === 'undefined') return null;
+  sharedResizeObserver = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const cbs = resizeCallbacks.get(entry.target);
+      if (!cbs) continue;
+      for (const cb of cbs) {
+        try {
+          cb(entry);
+        } catch {
+          // Isolate subscriber faults
+        }
+      }
+    }
+  });
+  return sharedResizeObserver;
+}
+
+/**
+ * Subscribes an element to the engine's single shared ResizeObserver.
+ * Returns a deterministic per-subscriber teardown function.
+ */
+export function observeElementResize(el: Element, cb: ResizeCallback): () => void {
+  let set = resizeCallbacks.get(el);
+  if (!set) {
+    set = new Set();
+    resizeCallbacks.set(el, set);
+    ensureSharedResizeObserver()?.observe(el);
+  }
+  set.add(cb);
+
+  return () => {
+    const existing = resizeCallbacks.get(el);
+    if (!existing) return;
+    existing.delete(cb);
+    if (existing.size === 0) {
+      resizeCallbacks.delete(el);
+      sharedResizeObserver?.unobserve(el);
+    }
+  };
+}
+
+export function getObservedResizeElementCount(): number {
+  return resizeCallbacks.size;
+}
+
 /**
  * Dispose of all registered observers, disconnecting everything.
  */
@@ -88,4 +161,10 @@ export function disposeObservers(): void {
     entry.activeCleanups.clear();
   });
   registry.clear();
+
+  if (sharedResizeObserver) {
+    sharedResizeObserver.disconnect();
+    sharedResizeObserver = null;
+  }
+  resizeCallbacks.clear();
 }

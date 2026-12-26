@@ -2,7 +2,7 @@ import { AttributeModule } from '../../engine/modules.ts';
 import { RuntimeContext } from '../../engine/composition.ts';
 import { addScopeToNode, getDataStack } from '../../engine/scope.ts';
 import { COMPONENT_CONTEXT_KEY, DATA_STACK_KEY, HYDRATING_KEY } from '../../engine/consts.ts';
-import { disposeNodes, teardownSubtree } from '../../engine/reconciler.ts';
+import { disposeNodes, teardownSubtree, createActivatedScript, isScriptExecuted } from '../../engine/reconciler.ts';
 import { cacheEngine } from '../../engine/cache.ts';
 import type { NexusEnhancedElement } from '../../engine/reactivity.ts';
 import { initError, errMsg } from '../../engine/debug.ts';
@@ -107,9 +107,10 @@ function executeComponentScripts(container: Element | ShadowRoot): void {
   try {
     const scripts = Array.from(container.querySelectorAll('script'));
     for (const oldScript of scripts) {
-      const newScript = document.createElement('script');
-      Array.from(oldScript.attributes).forEach((attr) => newScript.setAttribute(attr.name, attr.value));
-      newScript.textContent = oldScript.textContent;
+      if (isScriptExecuted(oldScript)) continue;
+      if (oldScript.closest('[data-ignore], [data-markdown], pre, code')) continue;
+      const newScript = createActivatedScript(oldScript);
+      if (!newScript) continue;
       if (oldScript.closest('head') || !oldScript.parentNode) {
         document.head.appendChild(newScript);
         oldScript.remove();

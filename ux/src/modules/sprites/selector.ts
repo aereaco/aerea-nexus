@@ -181,16 +181,24 @@ export function resolveTargetElements(contextEl: HTMLElement, selector?: string)
 import { SpriteModule } from '../../engine/modules.ts';
 import { RuntimeContext } from '../../engine/composition.ts';
 
-const selectorSpriteModule: SpriteModule = {
+const selectorSpriteModule: SpriteModule & { resolveForElement?: (el: Element | Text | Comment, runtime: RuntimeContext) => (selector: string | HTMLElement) => any } = {
   name: 'selector',
   key: '$',
   onRegister(runtime: RuntimeContext) {
-    (runtime as any)._selectorResolver = (selector: string) => {
+    (runtime as any)._selectorResolver = (selector: string, el?: Element) => {
       if (typeof document === 'undefined') return null;
-      return resolveSelector(document.body as HTMLElement, selector);
+      const root = (el instanceof HTMLElement ? el : document.body) as HTMLElement;
+      return resolveSelector(root, selector);
     };
   },
-  sprites(runtime: RuntimeContext) {
+  resolveForElement(el: Element | Text | Comment) {
+    return (selector: string | HTMLElement) => {
+      if (typeof document === 'undefined') return null;
+      const root = (el instanceof HTMLElement ? el : el.parentElement || document.body) as HTMLElement;
+      return resolveSelector(root, selector);
+    };
+  },
+  sprites(_runtime: RuntimeContext) {
     const fn = (selector: string | HTMLElement) => {
       if (typeof document === 'undefined') return null;
       return resolveSelector(document.body as HTMLElement, selector);

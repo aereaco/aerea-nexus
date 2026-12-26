@@ -12,6 +12,7 @@
 
 import { AttributeModule } from '../../engine/modules.ts';
 import { RuntimeContext } from '../../engine/composition.ts';
+import { CLEANUP_FUNCTIONS_KEY } from '../../engine/consts.ts';
 import { ensureAdoptedStylesheet } from '../../engine/utils/styles.ts';
 import { trackPointerDrag } from '../../engine/utils/pointer.ts';
 
@@ -295,7 +296,16 @@ export class OverlayScrollbarInstance {
 }
 
 export function ensureOverlayInstance(el: HTMLElement): OverlayScrollbarInstance {
-  return getInst(el) || new OverlayScrollbarInstance(el);
+  let inst = getInst(el);
+  if (!inst) {
+    inst = new OverlayScrollbarInstance(el);
+    const enhanced = el as any;
+    if (!enhanced[CLEANUP_FUNCTIONS_KEY]) enhanced[CLEANUP_FUNCTIONS_KEY] = new Map();
+    enhanced[CLEANUP_FUNCTIONS_KEY].set('__overlayScrollbar__', () => {
+      inst?.destroy();
+    });
+  }
+  return inst;
 }
 
 export function syncAllOverlayScrollbars(): void {
@@ -350,7 +360,6 @@ export function triggerContainerMotion(target: Element): void {
   elementTimers.set(target, timer);
 }
 
-let globalListenerRegistered = false;
 let scanFrameId: number | null = null;
 
 export function scanScrollContainers(): void {
@@ -377,61 +386,72 @@ function scheduleScanScrollContainers(): void {
   scanFrameId = requestAnimationFrame(scanScrollContainers);
 }
 
-function setupGlobalListeners(): void {
-  if (globalListenerRegistered || typeof document === 'undefined') return;
-  globalListenerRegistered = true;
+let globalListenerCleanups: (() => void)[] = [];
+let globalListenerRefCount = 0;
 
-  window.addEventListener('resize', () => syncAllOverlayScrollbars(), { passive: true });
-
-  const onGlobalScroll = (e: Event) => {
-    const target = e.target;
-    if (target instanceof HTMLElement && isScrollContainer(target)) {
-      attachOverlayScrollbar(target, true);
-    }
-  };
-  document.addEventListener('scroll', onGlobalScroll, { capture: true, passive: true });
-
-  const onPointerOver = (e: Event) => {
-    let target = e.target as HTMLElement | null;
-    let depth = 0;
-    while (target && depth < 5 && target !== document.body && target !== document.documentElement) {
-      if (isScrollContainer(target)) {
-        const inst = getInst(target);
-        if (!inst) attachOverlayScrollbar(target, false);
-        else inst.scheduleUpdate();
-        break;
+function setupGlobalListeners(): () => void {
+  globalListenerRefCount++;
+  if (globalListenerCleanups.length === 0 && typeof document !== 'undefined') {
+    const onResize = () => syncAllOverlayScrollbars();
+    const onGlobalScroll = (e: Event) => {
+      const target = e.target;
+      if (target instanceof HTMLElement && isScrollContainer(target)) {
+        attachOverlayScrollbar(target, true);
       }
-      target = target.parentElement;
-      depth++;
+    };
+    const onPointerOver = (e: Event) => {
+      let target = e.target as HTMLElement | null;
+      let depth = 0;
+      while (target && depth < 5 && target !== document.body && target !== document.documentElement) {
+        if (isScrollContainer(target)) {
+          const inst = getInst(target);
+          if (!inst) attachOverlayScrollbar(target, false);
+          else inst.scheduleUpdate();
+          break;
+        }
+        target = target.parentElement;
+        depth++;
+      }
+    };
+    const onMutated = () => scheduleScanScrollContainers();
+    const onNav = () => setTimeout(scheduleScanScrollContainers, 50);
+
+    window.addEventListener('resize', onResize, { passive: true });
+    document.addEventListener('scroll', onGlobalScroll, { capture: true, passive: true });
+    document.addEventListener('pointerover', onPointerOver, { capture: true, passive: true });
+    document.addEventListener('ux:dom-mutated', onMutated, { passive: true });
+    window.addEventListener('hashchange', onNav, { passive: true });
+    window.addEventListener('popstate', onNav, { passive: true });
+
+    const bootTimer = setTimeout(scheduleScanScrollContainers, 300);
+    globalListenerCleanups = [
+      () => window.removeEventListener('resize', onResize),
+      () => document.removeEventListener('scroll', onGlobalScroll, { capture: true }),
+      () => document.removeEventListener('pointerover', onPointerOver, { capture: true }),
+      () => document.removeEventListener('ux:dom-mutated', onMutated),
+      () => window.removeEventListener('hashchange', onNav),
+      () => window.removeEventListener('popstate', onNav),
+      () => clearTimeout(bootTimer),
+      () => { if (scanFrameId !== null) { cancelAnimationFrame(scanFrameId); scanFrameId = null; } },
+    ];
+    scheduleScanScrollContainers();
+  }
+
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    globalListenerRefCount = Math.max(0, globalListenerRefCount - 1);
+    if (globalListenerRefCount === 0) {
+      globalListenerCleanups.forEach((fn) => fn());
+      globalListenerCleanups = [];
     }
   };
-  document.addEventListener('pointerover', onPointerOver, { capture: true, passive: true });
-
-  document.addEventListener('ux:dom-mutated', () => {
-    scheduleScanScrollContainers();
-  }, { passive: true });
-
-  window.addEventListener('hashchange', () => {
-    setTimeout(scheduleScanScrollContainers, 50);
-  }, { passive: true });
-
-  window.addEventListener('popstate', () => {
-    setTimeout(scheduleScanScrollContainers, 50);
-  }, { passive: true });
-
-  scheduleScanScrollContainers();
-  setTimeout(scheduleScanScrollContainers, 300);
 }
 
 const scrollbarModule: AttributeModule = {
   name: 'scrollbar',
   attribute: 'scrollbar',
-  onRegister() {
-    if (typeof document !== 'undefined') {
-      ensureScrollbarStyles(document);
-      setupGlobalListeners();
-    }
-  },
   handle: (el: HTMLElement, value: string, runtime: RuntimeContext, parsedAttr?: any): (() => void) | void => {
     const isIgnore = el.hasAttribute('data-scrollbar_ignore') ||
       (parsedAttr?.modifiers && parsedAttr.modifiers.includes('ignore'));
@@ -443,7 +463,7 @@ const scrollbarModule: AttributeModule = {
     }
 
     ensureScrollbarStyles(el.getRootNode() as Document | ShadowRoot, globalConfig);
-    setupGlobalListeners();
+    const releaseGlobalListeners = setupGlobalListeners();
 
     const isGlobal = el.hasAttribute('data-scrollbar_global') || 
       (parsedAttr?.modifiers && parsedAttr.modifiers.includes('global')) ||
@@ -471,26 +491,28 @@ const scrollbarModule: AttributeModule = {
       globalConfig = { ...globalConfig, ...config };
       el.setAttribute('data-scrollbar_global', 'true');
       ensureScrollbarStyles(el.getRootNode() as Document | ShadowRoot, globalConfig);
-      setupGlobalListeners();
       syncAllOverlayScrollbars();
-      return;
+      return () => releaseGlobalListeners();
     }
 
     const merged = { ...globalConfig, ...config };
     if (merged.mode === 'none') {
       el.classList.add('scrollbar-none');
-      return;
+      return () => releaseGlobalListeners();
     }
 
     if (merged.mode === 'overlay') {
       const overlayInst = ensureOverlayInstance(el);
       overlayInst.scheduleUpdate();
       requestAnimationFrame(() => overlayInst.update());
-      setTimeout(() => overlayInst.update(), 100);
+      const initTimer = setTimeout(() => overlayInst.update(), 100);
       return () => {
+        clearTimeout(initTimer);
         overlayInst.destroy();
+        releaseGlobalListeners();
       };
     }
+    return () => releaseGlobalListeners();
   }
 };
 

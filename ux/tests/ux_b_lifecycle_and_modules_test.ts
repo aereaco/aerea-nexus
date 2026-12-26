@@ -1,0 +1,322 @@
+import { assertEquals, assertRejects } from 'std/assert';
+import {
+  registerObserver,
+  attachObserver,
+  getActiveObserverCount,
+  disposeObservers,
+  observeElementResize,
+  getObservedResizeElementCount,
+} from '../src/engine/observers.ts';
+import {
+  SignalHeap,
+  reactive,
+  effect,
+  stop,
+  computed,
+  unifiedRef,
+  ownership,
+  heap,
+} from '../src/engine/reactivity.ts';
+import { teardownSubtree } from '../src/engine/reconciler.ts';
+import { TIMER_MAP_KEY, CLEANUP_FUNCTIONS_KEY } from '../src/engine/consts.ts';
+import { MCPClient } from '../src/engine/mcp.ts';
+import mcpSprite from '../src/modules/sprites/mcp.ts';
+import nativeScopeModule, { nativeScope } from '../src/modules/scopes/native.ts';
+import { getContainerSignal, dispose as disposeContainer } from '../src/modules/scopes/container.ts';
+import { parseMarkdown } from '../src/modules/attributes/markdown.ts';
+import { resolveScopeProvider, hasScopeProvider } from '../src/engine/scope.ts';
+import { ModuleCoordinator } from '../src/engine/modules.ts';
+import { createRuntimeStub } from './test_helpers.ts';
+
+Deno.test('UX-B1: attachObserver enforces strictly one observer across nested roots', () => {
+  disposeObservers();
+  let observeCalls = 0;
+  let disconnectCalls = 0;
+
+  registerObserver('testMut', {
+    name: 'testMut',
+    observe: () => {
+      observeCalls++;
+      return () => { disconnectCalls++; };
+    },
+  });
+
+  const child = { contains: (n: unknown) => n === child } as unknown as HTMLElement;
+  const parent = { contains: (n: unknown) => n === parent || n === child } as unknown as HTMLElement;
+  const rt = createRuntimeStub();
+
+  // Attaching parent then descendant must NOT create a second observer
+  const c1 = attachObserver('testMut', parent, rt);
+  const c2 = attachObserver('testMut', child, rt);
+  assertEquals(typeof c1, 'function');
+  assertEquals(c2, undefined);
+  assertEquals(observeCalls, 1);
+  assertEquals(getActiveObserverCount('testMut'), 1);
+
+  // Detaching parent, attaching child first, then promoting parent must detach child and keep count === 1
+  c1!();
+  assertEquals(disconnectCalls, 1);
+  assertEquals(getActiveObserverCount('testMut'), 0);
+
+  attachObserver('testMut', child, rt);
+  assertEquals(getActiveObserverCount('testMut'), 1);
+  attachObserver('testMut', parent, rt);
+  assertEquals(disconnectCalls, 2);
+  assertEquals(getActiveObserverCount('testMut'), 1);
+
+  disposeObservers();
+  assertEquals(getActiveObserverCount('testMut'), 0);
+});
+
+Deno.test('UX-B1: stop(runner) stops effects without re-executing them, and ComputedRef.stop() halts recomputation', () => {
+  const state = reactive({ count: 0 });
+  let runs = 0;
+  const runner = effect(() => {
+    void state.count;
+    runs++;
+  });
+  assertEquals(runs, 1);
+
+  // Stopping via stop(runner) must NOT re-execute the effect
+  stop(runner);
+  assertEquals(runs, 1);
+
+  state.count = 10;
+  assertEquals(runs, 1);
+
+  // ComputedRef.stop() stops tracking
+  let compRuns = 0;
+  const doubled = computed(() => {
+    compRuns++;
+    return state.count * 2;
+  }) as any;
+  assertEquals(doubled.value, 20);
+  assertEquals(compRuns, 1);
+  doubled.stop();
+  state.count = 50;
+  // Calling .value after stop should not have been invalidated by scheduler
+  assertEquals(doubled.value, 20);
+});
+
+Deno.test('UX-B1: SignalHeap grows via segments without invalidating segment-0 SharedArrayBuffer views and reclaims slots', () => {
+  const h = new SignalHeap(16, false);
+  const sab = new SharedArrayBuffer(16 * 16); // 16 slots in segment 0
+  const externalFloatView = new Float64Array(sab, 0, 16);
+  h.attachSharedBuffer(sab);
+
+  // Write slots in segment 0
+  for (let i = 0; i < 16; i++) {
+    h.setNumeric(`s0_${i}`, i * 1.5);
+  }
+  assertEquals(externalFloatView[0], 0);
+  assertEquals(externalFloatView[15], 22.5);
+  assertEquals(h.segmentCount, 1);
+
+  // Overflow into segment 1 (> 16 slots) without breaking segment-0 SAB view!
+  for (let i = 0; i < 1200; i++) {
+    h.setNumeric(`ov_${i}`, i + 1000.25);
+  }
+  assertEquals(h.segmentCount >= 2, true);
+  assertEquals(h.getNumeric('ov_0'), 1000.25);
+  assertEquals(h.getNumeric('ov_1199'), 2199.25);
+  // Original external SAB view is still 100% live and synchronized!
+  h.setNumeric('s0_3', 99.5);
+  assertEquals(externalFloatView[3], 99.5);
+
+  // Delete & reclaim slots without growing capacity
+  const capBefore = h.capacity;
+  h.delete('ov_500');
+  h.delete('ov_501');
+  assertEquals(h.freeSlotCount, 2);
+  h.setNumeric('reused_a', 777);
+  h.setNumeric('reused_b', 888);
+  assertEquals(h.freeSlotCount, 0);
+  assertEquals(h.capacity, capBefore);
+  assertEquals(h.getNumeric('reused_a'), 777);
+  assertEquals(h.getNumeric('reused_b'), 888);
+
+  // unifiedRef.dispose() releases ownership and frees heap keys
+  const OWNERSHIP_KEY = Symbol.for('nexus.ownership');
+  const uRef = unifiedRef({ x: 12, ok: true }, 'test_dispose_ref');
+  const rawState = uRef.value as any;
+  assertEquals(heap.has('test_dispose_ref.x'), true);
+  assertEquals(rawState[OWNERSHIP_KEY]?.ownerId, 'test_dispose_ref');
+  uRef.dispose();
+  assertEquals(heap.has('test_dispose_ref.x'), false);
+  assertEquals(rawState[OWNERSHIP_KEY], undefined);
+});
+
+Deno.test('UX-B1: teardownSubtree clears pending modifier timers on TIMER_MAP_KEY', async () => {
+  const origElement = (globalThis as any).Element;
+  class MockElement {}
+  (globalThis as any).Element = MockElement;
+  try {
+    let fired = false;
+    const mockEl: any = new MockElement();
+    mockEl.children = [];
+    mockEl.hasAttribute = () => false;
+    const timer = setTimeout(() => { fired = true; }, 30) as unknown as number;
+    mockEl[TIMER_MAP_KEY] = new Map([['delay', { timer }]]);
+
+    teardownSubtree(mockEl, true);
+    assertEquals(mockEl[TIMER_MAP_KEY], undefined);
+
+    await new Promise((r) => setTimeout(r, 60));
+    assertEquals(fired, false);
+  } finally {
+    (globalThis as any).Element = origElement;
+  }
+});
+
+Deno.test('UX-B2: ModuleCoordinator invokes scopeModules.onGlobalInit and nativeScope registers $native', () => {
+  const coordinator = new ModuleCoordinator();
+  let scopeInitCalled = 0;
+  coordinator.registerScopeModule('testScope', {
+    name: 'testScope',
+    onGlobalInit: () => { scopeInitCalled++; },
+  });
+  coordinator.registerScopeModule('native', nativeScopeModule);
+
+  assertEquals(hasScopeProvider('$native'), true);
+  const el = { nodeType: 1, tagName: 'DIV', attributes: [], parentNode: null } as unknown as Element;
+  assertEquals(resolveScopeProvider('$native', el, coordinator.runtimeContext), nativeScope);
+
+  const mockRoot = {
+    nodeType: 1,
+    tagName: 'DIV',
+    attributes: [],
+    classList: { length: 0 },
+    hasAttribute: () => false,
+    firstElementChild: null,
+    contains: (n: unknown) => n === mockRoot,
+  } as unknown as HTMLElement;
+
+  coordinator.initializeModules(mockRoot);
+  coordinator.initializeModules(mockRoot); // second call must not re-run global init
+  assertEquals(scopeInitCalled, 1);
+  coordinator.dispose();
+});
+
+Deno.test('UX-B2: $mcp resolves context.mcp lazily, supports 2-arg onNotification, handles direct JSON responses & timeouts', async () => {
+  const rt = createRuntimeStub();
+  rt.mcp = undefined as any;
+  const sprite = mcpSprite.sprites(rt) as any;
+
+  // Before lazy connect, reports not configured
+  assertEquals(sprite.ask('hi'), 'Error: No MCP Server configured.');
+
+  // Now attach MCPClient lazily AFTER sprite registration (the exact boot order!)
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: any, init: any) => {
+    const req = JSON.parse(init.body);
+    if (req.method === 'tools/call') {
+      return new Response(JSON.stringify({
+        jsonrpc: '2.0',
+        id: req.id,
+        result: { content: [{ type: 'text', text: 'tool-ok' }] },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (req.method === 'fail/500') {
+      return new Response('err', { status: 500 });
+    }
+    // Hang forever for timeout test
+    return new Response('', { status: 202 });
+  }) as typeof fetch;
+
+  try {
+    const client = new MCPClient('http://127.0.0.1:9999/mcp', { requestTimeoutMs: 40 });
+    rt.mcp = client;
+
+    // 2-arg topic-filtered onNotification works
+    let gotDelta = '';
+    const unsub = sprite.onNotification('notifications/sampling/delta', (params: any) => {
+      gotDelta += params.delta.text;
+    });
+    client.handleIncoming({ method: 'notifications/other', params: { delta: { text: 'NO' } } });
+    client.handleIncoming({ method: 'notifications/sampling/delta', params: { delta: { text: 'YES' } } });
+    assertEquals(gotDelta, 'YES');
+    unsub();
+
+    // Direct JSON-RPC HTTP response resolves immediately
+    const res = await sprite.call('cluster_status', {});
+    assertEquals(res, { type: 'text', text: 'tool-ok' });
+
+    // HTTP 500 rejects cleanly
+    await assertRejects(() => client.sendRequest('fail/500'), Error, 'MCP HTTP 500');
+
+    // Timeout rejects cleanly
+    await assertRejects(() => client.sendRequest('slow/op'), Error, 'timed out');
+    client.disconnect();
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+Deno.test('UX-B2: @container uses engine-owned ResizeObserver singleton and tears down on element cleanup', () => {
+  disposeObservers();
+  disposeContainer();
+
+  let resizeCb: ((entries: ResizeObserverEntry[]) => void) | null = null;
+  let observedCount = 0;
+  let unobservedCount = 0;
+  const origElement = (globalThis as any).Element;
+  class MockElement {}
+  (globalThis as any).Element = MockElement;
+  const origRO = (globalThis as any).ResizeObserver;
+  (globalThis as any).ResizeObserver = class MockResizeObserver {
+    constructor(cb: (entries: ResizeObserverEntry[]) => void) { resizeCb = cb; }
+    observe() { observedCount++; }
+    unobserve() { unobservedCount++; }
+    disconnect() {}
+  };
+
+  try {
+    const mockEl: any = new MockElement();
+    mockEl.clientWidth = 250;
+    mockEl.clientHeight = 100;
+    mockEl.getBoundingClientRect = () => ({ width: 250, height: 100 });
+
+    const sig = getContainerSignal('(min-width: 300px)', mockEl);
+    assertEquals(sig.value, false);
+    assertEquals(observedCount, 1);
+    assertEquals(getObservedResizeElementCount(), 1);
+
+    // Simulate resize past 300px
+    resizeCb!([{ target: mockEl, contentRect: { width: 420, height: 100 } } as unknown as ResizeObserverEntry]);
+    assertEquals(sig.value, true);
+
+    // Element teardown cleanly unsubscribes from singleton ResizeObserver
+    const cleanups: Map<string, () => void> = mockEl[CLEANUP_FUNCTIONS_KEY];
+    assertEquals(cleanups.has('__containerScope__'), true);
+    cleanups.get('__containerScope__')!();
+    assertEquals(unobservedCount, 1);
+    assertEquals(getObservedResizeElementCount(), 0);
+  } finally {
+    disposeObservers();
+    disposeContainer();
+    (globalThis as any).ResizeObserver = origRO;
+    (globalThis as any).Element = origElement;
+  }
+});
+
+Deno.test('UX-B2: parseMarkdown escapes raw HTML/XSS in prose while preserving GFM blocks', () => {
+  const md = [
+    '# Title',
+    '',
+    'Hello <script>alert(1)</script> and <img src=x onerror=alert(2)>!',
+    '',
+    '> [!NOTE]',
+    '> Safe note body',
+    '',
+    '```js',
+    'const x = "<a>";',
+    '```',
+  ].join('\n');
+
+  const html = parseMarkdown(md);
+  assertEquals(html.includes('<script>'), false);
+  assertEquals(html.includes('<img src=x'), false);
+  assertEquals(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), true);
+  assertEquals(html.includes('nexus-alert-note'), true);
+  assertEquals(html.includes('&lt;a&gt;'), true);
+});

@@ -25,8 +25,6 @@ export class CorePredictiveEngine {
   private quadtreeDebounce: number | null = null;
   private fadeTimer: number | null = null;
   private prewarmHook: ((ref: string) => void) | null = null;
-  private eyeTrackingActive = false;
-  private voiceIntentActive = false;
 
   constructor() {
     if (typeof window !== 'undefined') this.init();
@@ -167,8 +165,13 @@ export class CorePredictiveEngine {
       this.candidateMap.set(id, el);
       this.candidateRects.push({ id, left: r.left, top: r.top, width: r.width, height: r.height });
       if (isLowTier && !(el as any).__nxsPrewarmAttached) {
+        const onEnter = () => this.prewarmElement(el);
         (el as any).__nxsPrewarmAttached = true;
-        el.addEventListener('pointerenter', () => this.prewarmElement(el), { passive: true });
+        el.addEventListener('pointerenter', onEnter, { passive: true });
+        this.cleanupFns.push(() => {
+          el.removeEventListener('pointerenter', onEnter);
+          delete (el as any).__nxsPrewarmAttached;
+        });
       }
     }
   }
@@ -275,11 +278,16 @@ export class CorePredictiveEngine {
   }
 
   setPrewarmHook(fn: (ref: string) => void) { this.prewarmHook = fn; }
-  enableEyeTracking(_options: { calibration?: string } = {}) { this.eyeTrackingActive = true; }
-  enableVoiceIntent(_options: { keywords?: string[] } = {}) { this.voiceIntentActive = true; }
 
   dispose() {
+    if (this.fadeTimer) {
+      clearTimeout(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    this.activePredictiveNodes.forEach((n) => n.classList.remove('nexus-predictive-warm'));
+    this.activePredictiveNodes.clear();
     this.cleanupFns.forEach((fn) => fn());
+    this.cleanupFns = [];
     this.candidateMap.clear();
     this.candidateRects = [];
   }

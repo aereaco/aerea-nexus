@@ -143,17 +143,21 @@ const highlightModule: AttributeModule = {
     const defaultName = parsedAttr?.argument || 'search-match';
     let timerId: number | null = null;
     let activeHighlightName = defaultName;
-    let ownsHighlight = false;
+    let ownedHighlight: unknown = null;
     let lastCount = 0;
     let lastTicksKey = '';
     let disposed = false;
 
     const clearHighlight = (name: string) => {
-      if (!ownsHighlight) return;
-      ownsHighlight = false;
+      if (!ownedHighlight) return;
+      const mine = ownedHighlight;
+      ownedHighlight = null;
       try {
         const cssAny = (globalThis as unknown as { CSS?: { highlights?: Map<string, unknown> } }).CSS;
-        cssAny?.highlights?.delete(name);
+        // Only delete if our Highlight instance is still the active entry (prevents cross-tab clobbering)
+        if (cssAny?.highlights?.get(name) === mine) {
+          cssAny.highlights.delete(name);
+        }
       } catch {
         // Ignore unsupported environments
       }
@@ -227,8 +231,9 @@ const highlightModule: AttributeModule = {
         try {
           const ranges = collectHighlightRanges(el, tokens);
           if (ranges.length > 0) {
-            cssAny.CSS!.highlights!.set(highlightName, new cssAny.Highlight!(...ranges));
-            ownsHighlight = true;
+            const nextHighlight = new cssAny.Highlight!(...ranges);
+            cssAny.CSS!.highlights!.set(highlightName, nextHighlight);
+            ownedHighlight = nextHighlight;
             const ticks = includeTicks ? computeScrollTicks(el, ranges) : [];
             emitUpdate(onUpdate, ranges.length, ticks);
             el.dispatchEvent(

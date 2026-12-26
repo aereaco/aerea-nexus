@@ -337,10 +337,14 @@ export const scopeRule = (q: string, body: () => unknown) => {
 };
 
 import type { ScopeModule } from '../../engine/modules.ts';
+import { registerScopeProvider } from '../../engine/scope.ts';
 
 export const nativeScopeModule: ScopeModule = {
   name: 'native',
   rule: 'native',
+  onRegister() {
+    registerScopeProvider('$native', () => nativeScope);
+  },
   scopeRule,
 };
 

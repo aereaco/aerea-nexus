@@ -62,7 +62,7 @@ export function clearTimer(rec?: TimerRecord | null): void {
       rec.cleanup();
       rec.cleanup = undefined;
     }
-    if (typeof rec.timer === 'number') {
+    if (rec.timer !== null && rec.timer !== undefined) {
       clearTimeout(rec.timer);
       rec.timer = null;
     }

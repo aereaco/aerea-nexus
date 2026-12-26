@@ -14,25 +14,32 @@
  *   - `&.parent` → context reference (resolved by scope chain)
  *
  * ZCZS Role:
- *   - Zero-copy: Expressions are compiled once into Function instances.
+ *   - Zero-copy: Expressions are parsed once into cached AST nodes (zero `new Function` /
+ *     zero `unsafe-eval`, strict CSP compliant).
  *   - Zero-serialization: Scope Proxy wraps live objects by reference;
  *     no cloning or serialization occurs during evaluation.
  *
  * Coordination:
  *   - Parser (attributeParser.ts) extracts directive/argument/modifiers.
+ *   - AST Evaluator (negAst.ts) parses and executes NEG expressions directly against live scope.
  *   - Scope (scope.ts) provides data stack and scope providers.
  *   - SelfHeal (agent.ts) captures evaluation errors as crash beacons.
  *
  * Nexus-UX Innovations Preserved:
  *   - Dynamic native API tracking for any browser API
  *   - Live scope resolution via data stack + global signals + providers
- *   - `with(scope)` evaluation for natural property access
+ *   - CSP-safe AST evaluation with explicit security boundaries
  *   - Loop guard preventing runaway recursive evaluation
  */
 
 import { RuntimeContext } from './composition.ts';
 import { getSelfHealAgent } from './agent.ts';
 import { evaluationError, syntaxError, toError } from './debug.ts';
+import {
+  parseNegProgram,
+  executeNegProgram,
+  type CompiledNegProgram
+} from './negAst.ts';
 import {
   registerScopeProvider,
   getElementScope,
@@ -326,9 +333,9 @@ function validateExpression(expression: string, el: Element | Text | Comment): U
 import { getEvalFrame, advanceEvalFrame } from './scheduler.ts';
 export { getEvalFrame, advanceEvalFrame };
 
-// Module-level compiled expression cache (Alpine.js & Vue compiler parity) with LRU eviction
+// Module-level parsed NEG AST cache with LRU eviction (strict CSP: zero `new Function`)
 const MAX_COMPILED_CACHE_SIZE = 2048;
-const compiledExpressionCache = new Map<string, Function>();
+const compiledExpressionCache = new Map<string, CompiledNegProgram>();
 
 export function getCompiledExpressionCacheSize(): number {
   return compiledExpressionCache.size;
@@ -341,17 +348,32 @@ export function clearExpressionCache(): void {
 const LRU_REFRESH_THRESHOLD = Math.floor(MAX_COMPILED_CACHE_SIZE * 0.75);
 
 /**
- * Compiles a NEG expression into a reusable Function, caching by raw expression
+ * Parses a standalone NEG expression (without element scope), e.g. for data-debug config
+ * or worker expression tasks, using the same strict CSP-safe AST evaluator.
+ */
+export function evaluateStandaloneNeg(
+  expression: string,
+  scope: Record<string | symbol, unknown> = {},
+  thisValue: unknown = undefined,
+  extras?: Record<string, unknown>
+): unknown {
+  const processed = preProcessExpression(expression);
+  const program = parseNegProgram(processed);
+  return executeNegProgram(program, thisValue, scope, extras);
+}
+
+/**
+ * Parses a NEG expression into a reusable AST program, caching by raw expression
  * so cache hits skip pre-processing and LRU delete/re-insert churn.
  */
-function compileExpression(expression: string, el: Element | Text | Comment): Function {
-  let func = compiledExpressionCache.get(expression);
-  if (func) {
+function compileExpression(expression: string, el: Element | Text | Comment): CompiledNegProgram {
+  let program = compiledExpressionCache.get(expression);
+  if (program) {
     if (compiledExpressionCache.size > LRU_REFRESH_THRESHOLD) {
       compiledExpressionCache.delete(expression);
-      compiledExpressionCache.set(expression, func);
+      compiledExpressionCache.set(expression, program);
     }
-    return func;
+    return program;
   }
 
   const processedExpression = preProcessExpression(expression);
@@ -366,22 +388,12 @@ function compileExpression(expression: string, el: Element | Text | Comment): Fu
   }
 
   try {
-    // Try as an expression first
-    func = new Function('scope', `with (scope) { return (${processedExpression}) }`);
+    program = parseNegProgram(processedExpression);
   } catch (e) {
     if (e instanceof SyntaxError) {
-      try {
-        // Fallback to statement block (e.g. if/for expressions used in data-effect)
-        func = new Function('scope', `with (scope) { ${processedExpression} }`);
-      } catch (e2) {
-        if (e2 instanceof SyntaxError) {
-          syntaxError('eval', expression, e2.message, el instanceof HTMLElement ? el : undefined);
-        }
-        throw e2;
-      }
-    } else {
-      throw e;
+      syntaxError('eval', expression, e.message, el instanceof HTMLElement ? el : undefined);
     }
+    throw e;
   }
 
   // Evict oldest entry if at capacity before caching
@@ -391,12 +403,12 @@ function compileExpression(expression: string, el: Element | Text | Comment): Fu
       compiledExpressionCache.delete(oldestKey);
     }
   }
-  compiledExpressionCache.set(expression, func);
-  return func;
+  compiledExpressionCache.set(expression, program);
+  return program;
 }
 
 function executeCompiledExpression(
-  func: Function,
+  program: CompiledNegProgram,
   el: Element | Text | Comment,
   expression: string,
   scope: Record<string | symbol, unknown>,
@@ -410,12 +422,12 @@ function executeCompiledExpression(
 
   currentEvalDepth++;
   try {
-    const currentScope = callExtras && hasOwnKeys(callExtras)
-      ? Object.assign(Object.create(scope), callExtras)
-      : scope;
-
-    const result = func.call(el, currentScope);
+    const extras = callExtras && hasOwnKeys(callExtras) ? callExtras : undefined;
+    const result = executeNegProgram(program, el, scope, extras);
     if (typeof result === 'function') {
+      const currentScope = extras
+        ? Object.assign(Object.create(scope), extras)
+        : scope;
       return result.call(el, currentScope);
     }
     return result;

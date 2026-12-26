@@ -19,6 +19,7 @@
 
 import { ATTRIBUTE_PREFIX, CUSTOM_EVENT_PREFIX } from './consts.ts';
 import { RuntimeContext } from './composition.ts';
+import { parseNegProgram, executeNegProgram } from './negAst.ts';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. Error Reporting API (consolidated from engine/errors.ts)
@@ -178,8 +179,8 @@ export function handleDebugAttributeChange(target: HTMLElement, runtimeContext: 
   // If data-debug has an MCP config, initialize diagnostic transport
   if (debugValue && debugValue.trim().startsWith('{')) {
     try {
-      const config = new Function(`return (${debugValue})`)() as Record<string, string>;
-      if (config.mcp && !runtimeContext.mcp) {
+      const config = executeNegProgram(parseNegProgram(debugValue), undefined, {}) as Record<string, string>;
+      if (config && typeof config === 'object' && config.mcp && !runtimeContext.mcp) {
         // Lazy-load MCP connection from the independent mcp.ts module
         import('./mcp.ts').then(({ MCPClient }) => {
           runtimeContext.mcp = new MCPClient(config.mcp);

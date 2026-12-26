@@ -9,8 +9,8 @@ const executeScriptModule: ListenerModule = {
     const handler = (event: Event) => {
       if (event instanceof CustomEvent && event.detail && typeof event.detail.script === 'string') {
         try {
-          // Execute script with access to element and runtime
-          new Function('element', 'runtime', event.detail.script)(el, runtime);
+          // Execute script through the CSP-safe NEG AST evaluator with explicit scope extras
+          runtime.evaluate(el, event.detail.script, { element: el, runtime });
         } catch (e) {
           reportError(new Error(`Execute script error: ${errMsg(e)}`), el);
         }
