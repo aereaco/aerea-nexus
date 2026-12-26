@@ -235,3 +235,125 @@ jobs:
           fi
           SPLIT_SHA="$(git subtree split --prefix=io HEAD)"
           git push "https://x-access-token:${MIRROR_PUSH_TOKEN}@github.com/aereaco/nexus-io.git" "${SPLIT_SHA}:refs/heads/main"
+
+  build-release-binaries:
+    name: Build CDN Release Binary (${{ matrix.target }})
+    needs: [ux-verify, io-core, io-profiles-linux]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x86_64
+            os: windows-latest
+            artifact: nexus-windows-x86_64.exe
+            bin_name: nexus.exe
+          - target: linux-x86_64
+            os: ubuntu-latest
+            artifact: nexus-linux-x86_64
+            bin_name: nexus
+          - target: linux-aarch64
+            os: ubuntu-24.04-arm
+            artifact: nexus-linux-aarch64
+            bin_name: nexus
+          - target: macos-aarch64
+            os: macos-15
+            artifact: nexus-macos-aarch64
+            bin_name: nexus
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: io -> target
+          key: release-${{ matrix.target }}
+      - name: Build Full-Beta Release Binary (${{ matrix.target }})
+        working-directory: io
+        shell: bash
+        run: |
+          cargo build --release --no-default-features \
+            --features core,exec-wasm,exec-gpu,net-vpn,storage-s3,serve-all,ops-mcp,ops-lsp,hw-all \
+            --bin nexus
+          mkdir -p ../release-staging
+          cp "target/release/${{ matrix.bin_name }}" "../release-staging/${{ matrix.artifact }}"
+          ls -lh "../release-staging/${{ matrix.artifact }}"
+      - name: Upload Release Binary Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-release-${{ matrix.target }}
+          path: release-staging/${{ matrix.artifact }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-github-release:
+    name: Publish Signed CDN Release (GitHub Releases beta)
+    needs: [build-release-binaries, io-android-ndk]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Built Release Binaries & Android APK
+        uses: actions/download-artifact@v4
+        with:
+          path: release-incoming
+      - name: Stage Artifacts, Sign Manifest (Fail-Closed) & Publish to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEXUS_RELEASE_SIGNING_KEY: ${{ secrets.NEXUS_RELEASE_SIGNING_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-dist
+          for f in \
+            nexus-release-windows-x86_64/nexus-windows-x86_64.exe \
+            nexus-release-linux-x86_64/nexus-linux-x86_64 \
+            nexus-release-linux-aarch64/nexus-linux-aarch64 \
+            nexus-release-macos-aarch64/nexus-macos-aarch64; do
+            if [[ -f "release-incoming/${f}" ]]; then
+              cp "release-incoming/${f}" release-dist/
+            fi
+          done
+          if [[ -f "release-incoming/nexus-android-host-debug-apk/app-debug.apk" ]]; then
+            cp "release-incoming/nexus-android-host-debug-apk/app-debug.apk" release-dist/nexus-android-arm64.apk
+          fi
+          chmod +x release-dist/nexus-linux-x86_64
+
+          if [[ -z "${NEXUS_RELEASE_SIGNING_KEY:-}" ]]; then
+            echo "::warning::NEXUS_RELEASE_SIGNING_KEY secret is not configured; refusing to publish unsigned release manifest."
+            exit 0
+          fi
+
+          SHORT_SHA="${GITHUB_SHA::8}"
+          REL_VERSION="0.1.0-beta.${SHORT_SHA}"
+          ./release-dist/nexus-linux-x86_64 release sign-manifest \
+            --channel beta \
+            --version "${REL_VERSION}" \
+            --git-sha "${GITHUB_SHA}" \
+            --dir release-dist \
+            --out-dir release-dist \
+            --features "core,exec-wasm,exec-gpu,net-vpn,storage-s3,serve-all,ops-mcp,ops-lsp,hw-all"
+
+          # Verify manifest against pinned key before publishing
+          ./release-dist/nexus-linux-x86_64 release verify-manifest \
+            --channel beta \
+            --manifest release-dist/manifest.json \
+            --sig release-dist/manifest.json.sig
+
+          cp io/scripts/install.ps1 release-dist/install.ps1
+          cp io/scripts/install.sh release-dist/install.sh
+          ls -lh release-dist/
+
+          NOTES="Signed Aerea-Nexus Beta CDN release for commit \`${GITHUB_SHA}\` (\`${REL_VERSION}\`).\n\nUpdate any node:\n\`\`\`\nnexus self-update\n\`\`\`\nWindows bootstrap:\n\`\`\`powershell\nirm https://github.com/aereaco/aerea-nexus/releases/download/beta/install.ps1 | iex\n\`\`\`\nLinux/macOS bootstrap:\n\`\`\`bash\ncurl -fsSL https://github.com/aereaco/aerea-nexus/releases/download/beta/install.sh | bash\n\`\`\`"
+          if gh release view beta >/dev/null 2>&1; then
+            gh release edit beta --title "Nexus-IO Beta (${REL_VERSION})" --notes "$(printf '%b' "$NOTES")" --target "${GITHUB_SHA}"
+            gh release upload beta release-dist/* --clobber
+          else
+            gh release create beta release-dist/* \
+              --prerelease \
+              --title "Nexus-IO Beta (${REL_VERSION})" \
+              --notes "$(printf '%b' "$NOTES")" \
+              --target "${GITHUB_SHA}"
+          fi

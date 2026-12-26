@@ -19,6 +19,7 @@ pub mod security;
 #[cfg(feature = "ops-shell")]
 pub mod shell;
 pub mod storage;
+pub mod update;
 pub mod ux;
 
 #[cfg(feature = "ops-shell")]

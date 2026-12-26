@@ -2398,6 +2398,17 @@ pub async fn api_compute_gpu_run(req: &mut Request, depot: &mut Depot, res: &mut
 
     if let Some(ref target) = payload.target_node_id {
         ranked.retain(|(e, _, _)| e.node_id == *target);
+    } else {
+        // Prefer nodes advertising real GPU adapters; only consider 0-GPU hosts when no GPU node
+        // exists in the cluster AND the caller explicitly allowed software fallback adapters.
+        let any_gpu_node = ranked
+            .iter()
+            .any(|(_, cap, _)| cap.resources.as_ref().is_some_and(|r| !r.gpus.is_empty()));
+        if any_gpu_node {
+            ranked.retain(|(_, cap, _)| cap.resources.as_ref().is_some_and(|r| !r.gpus.is_empty()));
+        } else if !payload.allow_fallback_adapter {
+            ranked.clear();
+        }
     }
 
     // Sort GPU-advertising nodes ahead of non-GPU nodes while preserving 4D score order.
@@ -2418,6 +2429,7 @@ pub async fn api_compute_gpu_run(req: &mut Request, depot: &mut Depot, res: &mut
         ("X-Nexus-Fencing-Epoch".to_string(), raft_term.to_string()),
         ("X-Nexus-Min-Vram-Mb".to_string(), payload.min_vram_mb.to_string()),
     ];
+    let mut attempts: Vec<String> = Vec::new();
     let mut last_err = String::from("No eligible GPU compute node available");
     let mut executed_outcome: Option<(
         String,
@@ -2451,11 +2463,13 @@ pub async fn api_compute_gpu_run(req: &mut Request, depot: &mut Depot, res: &mut
                         }
                         Err(e) => {
                             last_err = format!("local {} error: {}", st.node_id, e);
+                            attempts.push(last_err.clone());
                         }
                     }
                 }
                 Err(e) => {
                     last_err = format!("local {} capacity denied: {}", st.node_id, e);
+                    attempts.push(last_err.clone());
                 }
             }
         } else {
@@ -2481,6 +2495,7 @@ pub async fn api_compute_gpu_run(req: &mut Request, depot: &mut Depot, res: &mut
                         }
                         Err(e) => {
                             last_err = format!("{} decode error: {}", entry.node_id, e);
+                            attempts.push(last_err.clone());
                         }
                     }
                 }
@@ -2491,9 +2506,11 @@ pub async fn api_compute_gpu_run(req: &mut Request, depot: &mut Depot, res: &mut
                         code,
                         String::from_utf8_lossy(&body)
                     );
+                    attempts.push(last_err.clone());
                 }
                 Err(e) => {
                     last_err = format!("{} transport error: {}", entry.node_id, e);
+                    attempts.push(last_err.clone());
                 }
             }
         }
@@ -2538,9 +2555,15 @@ pub async fn api_compute_gpu_run(req: &mut Request, depot: &mut Depot, res: &mut
 
     let Some((executed_on, cap_opt, result)) = executed_outcome else {
         res.status_code(StatusCode::SERVICE_UNAVAILABLE);
+        let summary_err = if attempts.is_empty() {
+            last_err
+        } else {
+            attempts.join(" | ")
+        };
         res.render(Json(serde_json::json!({
             "ok": false,
-            "error": last_err,
+            "error": summary_err,
+            "attempts": attempts,
         })));
         return;
     };

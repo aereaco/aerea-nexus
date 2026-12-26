@@ -38,6 +38,8 @@ fn print_cli_help() {
     println!("  check               Validate a manifest without starting");
     println!("  init                Scaffold a declarative nexus.toml manifest");
     println!("  install             Resolve, verify, and pin a package");
+    println!("  self-update, update Cryptographically verified CDN self-update (--check|--rollback|--channel)");
+    println!("  release             Sign or verify release CDN manifests (release sign-manifest|verify-manifest)");
     #[cfg(feature = "ops-shell")]
     println!("  shell               Start interactive Nexus Nushell REPL");
     println!("  version             Print Nexus-IO binary version and compiled profile");
@@ -195,11 +197,16 @@ fn run_node_join_cli(args: &[String]) -> Result<(), Box<dyn std::error::Error>> 
         None => derive_default_raft_addr(&node_pub.mesh_addr)?,
     };
     let promote_voter = args.iter().any(|a| a == "--promote-voter");
-    let overlay_wg_pubkey = parse_flag_value(args, "", "--overlay-wg-pubkey");
-    let overlay_ipv4 = parse_flag_value(args, "", "--overlay-ipv4");
-    let overlay_ipv6 = parse_flag_value(args, "", "--overlay-ipv6");
-    let pq_kem_pubkey_b64 = parse_flag_value(args, "", "--pq-kem-pubkey");
-    let overlay_wg_endpoint = parse_flag_value(args, "", "--overlay-endpoint");
+    let overlay_wg_pubkey =
+        parse_flag_value(args, "", "--overlay-wg-pubkey").or(node_pub.overlay_wg_pubkey.clone());
+    let overlay_ipv4 =
+        parse_flag_value(args, "", "--overlay-ipv4").or(node_pub.overlay_ipv4.clone());
+    let overlay_ipv6 =
+        parse_flag_value(args, "", "--overlay-ipv6").or(node_pub.overlay_ipv6.clone());
+    let pq_kem_pubkey_b64 =
+        parse_flag_value(args, "", "--pq-kem-pubkey").or(node_pub.pq_kem_pubkey_b64.clone());
+    let overlay_wg_endpoint =
+        parse_flag_value(args, "", "--overlay-endpoint").or(node_pub.overlay_wg_endpoint.clone());
     let body = serde_json::json!({
         "node_id": node_pub.node_id,
         "identity_id": node_pub.identity_id,
@@ -1456,6 +1463,11 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                         parts.get(1).copied().unwrap_or(1).max(1),
                         parts.get(2).copied().unwrap_or(1).max(1),
                     ];
+                    let target_node_id = parse_flag_value(&args[3..], "", "--target")
+                        .or_else(|| parse_flag_value(&args[3..], "", "--target-node"));
+                    let min_vram_mb: u64 = parse_flag_value(&args[3..], "", "--min-vram-mb")
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0);
                     let body = serde_json::json!({
                         "entry_point": entry,
                         "wgsl": wgsl,
@@ -1463,6 +1475,8 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                         "output_len": output_len,
                         "workgroups": workgroups,
                         "allow_fallback_adapter": true,
+                        "target_node_id": target_node_id,
+                        "min_vram_mb": min_vram_mb,
                     });
                     cli_api_json_signed(
                         "POST",
@@ -1976,6 +1990,165 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             {
                 eprintln!("This binary was compiled without the 'ops-lsp' feature.");
                 std::process::exit(2);
+            }
+        }
+        "self-update" | "update" => {
+            let sub_args = &args[2..];
+            let rollback = sub_args.iter().any(|a| a == "--rollback");
+            let rt = tokio::runtime::Runtime::new()?;
+            if rollback {
+                let exe_override = parse_flag_value(sub_args, "", "--exe-path").map(PathBuf::from);
+                let res = rt.block_on(nexus_io::update::rollback_self_update(
+                    exe_override.as_deref(),
+                    false,
+                ))?;
+                println!("{}", serde_json::to_string_pretty(&res)?);
+                return Ok(());
+            }
+            let mut opts = nexus_io::update::SelfUpdateOptions::default();
+            if let Some(ch) = parse_flag_value(sub_args, "", "--channel") {
+                opts.channel = ch;
+            }
+            if let Some(u) = parse_flag_value(sub_args, "", "--base-url") {
+                opts.base_url = u;
+            }
+            if let Some(t) = parse_flag_value(sub_args, "", "--target") {
+                opts.target_override = Some(t);
+            }
+            if let Some(p) = parse_flag_value(sub_args, "", "--exe-path") {
+                opts.exe_path_override = Some(PathBuf::from(p));
+            }
+            opts.check_only = sub_args.iter().any(|a| a == "--check");
+            opts.force = sub_args.iter().any(|a| a == "--force");
+            opts.allow_downgrade = sub_args.iter().any(|a| a == "--allow-downgrade");
+
+            let trust = nexus_io::update::trust::ReleaseTrustStore::pinned();
+            let report = rt.block_on(nexus_io::update::run_self_update(&opts, &trust))?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            return Ok(());
+        }
+        "release" => {
+            let sub = args.get(2).map(|s| s.as_str()).unwrap_or("");
+            let sub_args = if args.len() > 3 { &args[3..] } else { &[] };
+            match sub {
+                "sign-manifest" => {
+                    let channel = parse_flag_value(sub_args, "", "--channel")
+                        .unwrap_or_else(|| nexus_io::update::DEFAULT_RELEASE_CHANNEL.to_string());
+                    let version = parse_flag_value(sub_args, "", "--version")
+                        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+                    let git_sha = parse_flag_value(sub_args, "", "--git-sha")
+                        .unwrap_or_else(|| "unknown".to_string());
+                    let artifacts_dir = parse_flag_value(sub_args, "", "--dir")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| {
+                            eprintln!("Missing required --dir <artifacts_dir>");
+                            std::process::exit(2);
+                        });
+                    let out_dir = parse_flag_value(sub_args, "", "--out-dir")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| artifacts_dir.clone());
+                    let features: Vec<String> = parse_flag_value(sub_args, "", "--features")
+                        .map(|s| {
+                            s.split(',')
+                                .map(|f| f.trim().to_string())
+                                .filter(|f| !f.is_empty())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+
+                    let raw_secret = if let Some(key_file) =
+                        parse_flag_value(sub_args, "", "--signing-key-file")
+                    {
+                        let v: serde_json::Value =
+                            serde_json::from_slice(&std::fs::read(&key_file)?)?;
+                        let kid = v["key_id"]
+                            .as_str()
+                            .ok_or("Missing key_id in signing key file")?;
+                        let seed = v["private_seed_b64"]
+                            .as_str()
+                            .ok_or("Missing private_seed_b64 in signing key file")?;
+                        format!("{}:{}", kid, seed)
+                    } else {
+                        let env_name = parse_flag_value(sub_args, "", "--signing-key-env")
+                            .unwrap_or_else(|| "NEXUS_RELEASE_SIGNING_KEY".to_string());
+                        std::env::var(&env_name).map_err(|_| {
+                            format!(
+                                "Missing signing key env var '{}' (expected '<key_id>:<base64_ed25519_seed>')",
+                                env_name
+                            )
+                        })?
+                    };
+                    let (key_id, seed_b64) = raw_secret
+                        .trim()
+                        .split_once(':')
+                        .ok_or("Signing key must be formatted as '<key_id>:<base64_ed25519_seed>'")?;
+                    let (manifest, sig) = nexus_io::update::build_and_sign_release_manifest(
+                        &channel,
+                        &version,
+                        &git_sha,
+                        &artifacts_dir,
+                        &out_dir,
+                        key_id.trim(),
+                        nexus_io::security::SignatureAlgorithm::Ed25519,
+                        seed_b64.trim(),
+                        None,
+                        features,
+                    )?;
+                    // Self-verify against pinned trust roots unless `--skip-pinned-verify` is explicitly set
+                    if !sub_args.iter().any(|a| a == "--skip-pinned-verify") {
+                        let raw_m = std::fs::read(out_dir.join("manifest.json"))?;
+                        let raw_s = std::fs::read(out_dir.join("manifest.json.sig"))?;
+                        let trust = nexus_io::update::trust::ReleaseTrustStore::pinned();
+                        nexus_io::update::verify_and_parse_manifest(
+                            &trust, &channel, &raw_m, &raw_s,
+                        )?;
+                    }
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "ok": true,
+                            "channel": manifest.channel,
+                            "version": manifest.version,
+                            "git_sha": manifest.git_sha,
+                            "published_at_ms": manifest.published_at_ms,
+                            "targets": manifest.targets.keys().collect::<Vec<_>>(),
+                            "signer_key_id": sig.key_id,
+                            "manifest_blake3": sig.manifest_blake3,
+                        }))?
+                    );
+                    return Ok(());
+                }
+                "verify-manifest" => {
+                    let channel = parse_flag_value(sub_args, "", "--channel")
+                        .unwrap_or_else(|| nexus_io::update::DEFAULT_RELEASE_CHANNEL.to_string());
+                    let manifest_path = parse_flag_value(sub_args, "", "--manifest")
+                        .ok_or("Missing --manifest <manifest.json>")?;
+                    let sig_path = parse_flag_value(sub_args, "", "--sig")
+                        .unwrap_or_else(|| format!("{}.sig", manifest_path));
+                    let raw_m = std::fs::read(&manifest_path)?;
+                    let raw_s = std::fs::read(&sig_path)?;
+                    let trust = nexus_io::update::trust::ReleaseTrustStore::pinned();
+                    let (manifest, sig) = nexus_io::update::verify_and_parse_manifest(
+                        &trust, &channel, &raw_m, &raw_s,
+                    )?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "ok": true,
+                            "verified": true,
+                            "channel": manifest.channel,
+                            "version": manifest.version,
+                            "git_sha": manifest.git_sha,
+                            "signer_key_id": sig.key_id,
+                            "targets": manifest.targets.keys().collect::<Vec<_>>(),
+                        }))?
+                    );
+                    return Ok(());
+                }
+                _ => {
+                    eprintln!("Usage: nexus release <sign-manifest|verify-manifest> [OPTIONS]");
+                    std::process::exit(2);
+                }
             }
         }
         other => {

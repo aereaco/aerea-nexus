@@ -145,16 +145,42 @@ class NexusHostActivity : Activity() {
             NexusNativeAbi.hostNotifyLifecycle(hostHandle, 0 /* LAUNCHING */)
         }
 
-        // Handle explicit VPN consent or identity preparation when launched with mesh config
+        // Handle explicit VPN consent or identity preparation when launched with mesh config.
+        // Android 14 forbids startService() from a background UID (e.g. when launched while screen is off):
+        // execute prepare_identity directly on workerHandler (no Service required) and guard Service starts.
         val actionMode = intent.getStringExtra("nexus_mesh_action")
         if (actionMode == "prepare_identity") {
-            startService(Intent(this, NexusVpnService::class.java).apply {
-                action = NexusVpnService.ACTION_PREPARE_IDENTITY
-            })
+            workerHandler.post {
+                try {
+                    val meshDir = java.io.File(filesDir, "nexus-mesh").apply { mkdirs() }
+                    val cfgFile = java.io.File(meshDir, "mesh-config.json")
+                    if (cfgFile.exists()) {
+                        val cfg = JSONObject(cfgFile.readText(Charsets.UTF_8))
+                        val prepReq = JSONObject()
+                            .put("node_id", cfg.optString("node_id", "galaxy-a53"))
+                            .put("org_id", cfg.optString("org_id", "org-aerea"))
+                            .put("group_id", cfg.optString("group_id", "pool:aerea-mesh"))
+                            .put("data_dir", cfg.optString("data_dir", java.io.File(meshDir, "data").absolutePath))
+                            .put("overlay_ula_prefix", cfg.optString("overlay_ula_prefix", ""))
+                            .put("occupied_ipv4", cfg.optJSONArray("occupied_ipv4") ?: org.json.JSONArray())
+                        val respBytes = NexusNativeAbi.hostPrepareOverlayIdentity(
+                            prepReq.toString().toByteArray(Charsets.UTF_8)
+                        )
+                        java.io.File(meshDir, "prepared-identity.json")
+                            .writeText(String(respBytes, Charsets.UTF_8), Charsets.UTF_8)
+                    }
+                } catch (_: Exception) {
+                    // Logged inside native JNI layer if identity preparation fails
+                }
+            }
         } else if (actionMode == "stop_vpn") {
-            startService(Intent(this, NexusVpnService::class.java).apply {
-                action = NexusVpnService.ACTION_STOP
-            })
+            try {
+                startService(Intent(this, NexusVpnService::class.java).apply {
+                    action = NexusVpnService.ACTION_STOP
+                })
+            } catch (_: Exception) {
+                // Ignore BackgroundServiceStartNotAllowedException if VPN service is not running
+            }
         } else if (actionMode == "start_vpn" || java.io.File(filesDir, "nexus-mesh/mesh-config.json").exists()) {
             requestMeshVpnConsentAndStart()
         }

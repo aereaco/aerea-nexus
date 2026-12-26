@@ -40,6 +40,23 @@ pub struct NodeResources {
 }
 
 impl NodeResources {
+    /// Honest placeholder for a remote peer that has not yet answered a `/mesh/v1/capabilities`
+    /// probe (never fabricates the local node's hardware profile for an unreachable peer).
+    pub fn unknown() -> Self {
+        Self {
+            cpu_cores: 0,
+            cpu_load_pct: 0,
+            memory_total: 0,
+            memory_free: 0,
+            storage_total: 0,
+            storage_free: 0,
+            gpus: Vec::new(),
+            is_green: false,
+            labels: BTreeMap::new(),
+            timestamp: 0,
+        }
+    }
+
     pub fn scan() -> Self {
         let mut sys = System::new_all();
         sys.refresh_all();

@@ -280,12 +280,14 @@ impl LocalOverlayState {
                 handshake_confirmed_at_ms: 0,
             }
         };
+        let peer_v4 = derive_mesh_ipv4(peer_wg_pubkey);
+        let peer_v6 = derive_org_mesh_ipv6(&self.org_ula_prefix, &self.group_id, peer_wg_pubkey);
         self.peers.insert(
             peer_node_id.to_string(),
             PeerConfig {
                 public_key: peer_wg_pubkey.to_string(),
                 endpoint: peer_endpoint,
-                _allowed_ips: vec![],
+                _allowed_ips: vec![format!("{}/32", peer_v4), format!("{}/128", peer_v6)],
                 preshared_key_hex: Some(psk_hex),
                 pq_posture: posture,
             },
@@ -326,12 +328,14 @@ impl LocalOverlayState {
                     handshake_confirmed_at_ms: 0,
                 }
             };
+            let peer_v4 = derive_mesh_ipv4(&rec.wg_pubkey);
+            let peer_v6 = derive_org_mesh_ipv6(&self.org_ula_prefix, &self.group_id, &rec.wg_pubkey);
             self.peers.insert(
                 nid.clone(),
                 PeerConfig {
                     public_key: rec.wg_pubkey.clone(),
                     endpoint: self.static_peer_endpoints.get(nid).cloned(),
-                    _allowed_ips: vec![],
+                    _allowed_ips: vec![format!("{}/32", peer_v4), format!("{}/128", peer_v6)],
                     preshared_key_hex: Some(rec.psk_hex.clone()),
                     pq_posture: posture,
                 },
@@ -546,7 +550,7 @@ pub async fn api_mesh_overlay_status(req: &mut Request, depot: &mut Depot, res: 
                     "node_id": nid,
                     "wg_pubkey": cfg.public_key,
                     "mesh_ipv4": cfg.mesh_ipv4(),
-                    "mesh_ipv6": cfg.mesh_ipv6(),
+                    "mesh_ipv6": derive_org_mesh_ipv6(&ov.org_ula_prefix, &ov.group_id, &cfg.public_key).to_string(),
                     "endpoint": cfg.endpoint,
                     "pq_posture": cfg.effective_pq_posture(),
                     "psk_epoch": ov.psk_epochs.get(nid).copied().unwrap_or(0),

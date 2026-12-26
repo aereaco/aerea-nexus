@@ -1212,8 +1212,8 @@ pub async fn poll_peer_health_and_heal_once(st: &Arc<DaemonState>) -> Result<usi
                 probes_ok: 0,
                 probes_total: 0,
                 consecutive_failures: 0,
-                uptime_bps: 10_000,
-                resources: NodeResources::scan(),
+                uptime_bps: 0,
+                resources: NodeResources::unknown(),
                 capabilities: NodeCapabilities::default(),
                 inference_endpoint: None,
             });

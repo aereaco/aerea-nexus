@@ -1,55 +1,110 @@
-# Nexus-IO One-Command Installer (Windows x86_64)
-# Verifies SHA-256 checksums against release SHA256SUMS.txt before installation.
+<#
+.SYNOPSIS
+  Cryptographically verified bootstrap installer/updater for Nexus-IO on Windows.
+  Always installs into C:\nexus\nexus.exe by default (never creates extra root folders).
+.EXAMPLE
+  irm https://github.com/aereaco/aerea-nexus/releases/download/beta/install.ps1 | iex
+#>
 param(
-    [string]$Version = $(if ($env:NEXUS_VERSION) { $env:NEXUS_VERSION } else { "latest" }),
-    [string]$InstallDir = $(if ($env:NEXUS_INSTALL_DIR) { $env:NEXUS_INSTALL_DIR } else { "C:\nexus" }),
-    [string]$Repo = $(if ($env:NEXUS_REPO) { $env:NEXUS_REPO } else { "aereaco/aerea-nexus" })
+    [string]$Channel = "beta",
+    [string]$InstallDir = "C:\nexus",
+    [string]$BaseUrl = "https://github.com/aereaco/aerea-nexus/releases/download"
 )
 
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-if ($Version -eq "latest") {
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "nexus-installer" }
-    $Tag = $release.tag_name
-    if (-not $Tag) {
-        throw "Could not resolve latest release tag for $Repo. Pass -Version v0.1.0-beta.1 explicitly."
-    }
+$Target = if ([Environment]::Is64BitOperatingSystem) {
+    if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "windows-aarch64" } else { "windows-x86_64" }
 } else {
-    $Tag = $Version
+    throw "Nexus-IO requires 64-bit Windows."
 }
 
-$Archive = "nexus-io-$Tag-windows-x86_64.zip"
-$BaseUrl = "https://github.com/$Repo/releases/download/$Tag"
-$TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("nexus-install-" + [Guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
+$ChannelBase = "$($BaseUrl.TrimEnd('/'))/$Channel"
+$ManifestUrl = "$ChannelBase/manifest.json"
+$SigUrl      = "$ChannelBase/manifest.json.sig"
+
+New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+$TmpDir = Join-Path $InstallDir ".update-bootstrap-$PID"
+New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
 
 try {
-    $ArchivePath = Join-Path $TmpDir $Archive
-    $SumsPath = Join-Path $TmpDir "SHA256SUMS.txt"
+    $ManifestPath = Join-Path $TmpDir "manifest.json"
+    $SigPath      = Join-Path $TmpDir "manifest.json.sig"
 
-    Write-Host "Downloading $Archive ($Tag)..."
-    Invoke-WebRequest -Uri "$BaseUrl/$Archive" -OutFile $ArchivePath -UseBasicParsing
-    Invoke-WebRequest -Uri "$BaseUrl/SHA256SUMS.txt" -OutFile $SumsPath -UseBasicParsing
+    Write-Host "[nexus-install] Fetching signed release manifest ($Channel / $Target)..."
+    Invoke-WebRequest -Uri $ManifestUrl -OutFile $ManifestPath -UseBasicParsing
+    Invoke-WebRequest -Uri $SigUrl -OutFile $SigPath -UseBasicParsing
 
-    Write-Host "Verifying SHA-256 checksum..."
-    $ExpectedLine = Get-Content $SumsPath | Where-Object { $_ -match ([regex]::Escape($Archive) + '$') } | Select-Object -First 1
-    if (-not $ExpectedLine) {
-        throw "Checksum entry for $Archive missing from SHA256SUMS.txt (fail-closed)!"
-    }
-    $Expected = ($ExpectedLine -split '\s+')[0].ToLowerInvariant()
-    $Actual = (Get-FileHash -Path $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($Actual -ne $Expected) {
-        throw "SHA-256 mismatch! expected=$Expected actual=$Actual"
+    $Manifest = Get-Content $ManifestPath -Raw | ConvertFrom-Json
+    if ($Manifest.schema_version -ne 1 -or $Manifest.channel -ne $Channel) {
+        throw "Invalid or mismatched release manifest (schema=$($Manifest.schema_version), channel=$($Manifest.channel))."
     }
 
-    Expand-Archive -Path $ArchivePath -DestinationPath $TmpDir -Force
-    New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-    $ExtractedBin = Join-Path (Join-Path $TmpDir "nexus-io-$Tag-windows-x86_64") "nexus.exe"
-    $DestBin = Join-Path $InstallDir "nexus.exe"
-    Copy-Item -Path $ExtractedBin -Destination $DestBin -Force
+    $Artifact = $Manifest.targets.$Target
+    if (-not $Artifact) {
+        throw "Target '$Target' not found in release manifest ($($Manifest.version))."
+    }
 
-    Write-Host "Installed Nexus-IO ($Tag) to $DestBin"
-    & $DestBin --version
-} finally {
-    Remove-Item -Path $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    $ArtifactUrl = if ($Artifact.url -and ($Artifact.url -match '^https://')) {
+        $Artifact.url
+    } else {
+        "$ChannelBase/$($Artifact.filename)"
+    }
+
+    $StagingExe = Join-Path $InstallDir "nexus.exe.new"
+    Write-Host "[nexus-install] Downloading $($Artifact.filename) ($($Manifest.version), $([math]::Round($Artifact.size_bytes / 1MB, 2)) MB)..."
+    Invoke-WebRequest -Uri $ArtifactUrl -OutFile $StagingExe -UseBasicParsing
+
+    $ActualSize = (Get-Item $StagingExe).Length
+    if ($ActualSize -ne [int64]$Artifact.size_bytes) {
+        Remove-Item -Force $StagingExe -ErrorAction SilentlyContinue
+        throw "Size mismatch: expected $($Artifact.size_bytes) bytes, got $ActualSize bytes."
+    }
+
+    $ActualSha256 = (Get-FileHash -Path $StagingExe -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($ActualSha256 -ne $Artifact.sha256.ToLowerInvariant()) {
+        Remove-Item -Force $StagingExe -ErrorAction SilentlyContinue
+        throw "SHA-256 mismatch: expected $($Artifact.sha256), got $ActualSha256."
+    }
+
+    # Verify pinned Ed25519 signature over raw manifest.json AND probe binary executability!
+    Write-Host "[nexus-install] Verifying pinned Ed25519 manifest signature & binary integrity..."
+    & $StagingExe release verify-manifest --channel $Channel --manifest $ManifestPath --sig $SigPath | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Remove-Item -Force $StagingExe -ErrorAction SilentlyContinue
+        throw "Cryptographic manifest signature verification failed (exit $LASTEXITCODE)."
+    }
+
+    & $StagingExe version | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Remove-Item -Force $StagingExe -ErrorAction SilentlyContinue
+        throw "Staged binary failed version probe (exit $LASTEXITCODE)."
+    }
+
+    $TargetExe = Join-Path $InstallDir "nexus.exe"
+    $BackupExe = Join-Path $InstallDir "nexus.exe.old"
+    if (Test-Path $TargetExe) {
+        Remove-Item -Force $BackupExe -ErrorAction SilentlyContinue
+        Move-Item -Force -Path $TargetExe -Destination $BackupExe
+    }
+    Move-Item -Force -Path $StagingExe -Destination $TargetExe
+
+    $State = @{
+        channel         = $Manifest.channel
+        version         = $Manifest.version
+        git_sha         = $Manifest.git_sha
+        published_at_ms = $Manifest.published_at_ms
+        target          = $Target
+        blake3          = $Artifact.blake3
+        updated_at_ms   = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    } | ConvertTo-Json
+    Set-Content -Path (Join-Path $InstallDir ".nexus-update-state.json") -Value $State -Encoding UTF8
+
+    Write-Host ""
+    Write-Host "[nexus-install] Installed Nexus-IO $($Manifest.version) ($($Manifest.git_sha)) -> $TargetExe"
+    Write-Host "[nexus-install] Future updates: & `"$TargetExe`" self-update"
+}
+finally {
+    Remove-Item -Recurse -Force $TmpDir -ErrorAction SilentlyContinue
 }

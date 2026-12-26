@@ -340,6 +340,16 @@ pub struct NodePublicDescriptor {
     pub ed25519_pubkey: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iroh_endpoint_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_wg_pubkey: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_ipv4: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_ipv6: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_kem_pubkey_b64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_wg_endpoint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -685,6 +695,11 @@ pub fn init_node_identity_with_alg(
         sig_alg,
         ed25519_pubkey: pk,
         iroh_endpoint_id: None,
+        overlay_wg_pubkey: None,
+        overlay_ipv4: None,
+        overlay_ipv6: None,
+        pq_kem_pubkey_b64: None,
+        overlay_wg_endpoint: None,
     };
     write_secret_json_file(&data_dir.join("identity.json"), &local)?;
     if let Some(p) = pub_out {

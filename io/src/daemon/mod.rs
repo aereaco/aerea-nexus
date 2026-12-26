@@ -911,18 +911,46 @@ impl DaemonState {
         let gpu_caps: Vec<GpuCapability> = local_res
             .gpus
             .iter()
-            .map(|g| GpuCapability {
-                vendor: if g.name.to_ascii_lowercase().contains("amd") {
-                    "AMD".to_string()
-                } else if g.name.to_ascii_lowercase().contains("apple") {
-                    "Apple".to_string()
+            .map(|g| {
+                let lower = g.name.to_ascii_lowercase();
+                let vendor = if lower.contains("nvidia") || lower.contains("geforce") || lower.contains("rtx") || lower.contains("gtx") || lower.contains("quadro") || lower.contains("tesla") {
+                    "NVIDIA"
+                } else if lower.contains("amd") || lower.contains("radeon") {
+                    "AMD"
+                } else if lower.contains("intel") || lower.contains("iris") || lower.contains("arc") || lower.contains("uhd") {
+                    "Intel"
+                } else if lower.contains("apple") {
+                    "Apple"
+                } else if lower.contains("qualcomm") || lower.contains("adreno") {
+                    "Qualcomm"
+                } else if lower.contains("mali") || lower.contains("arm") {
+                    "ARM"
                 } else {
-                    "NVIDIA".to_string()
-                },
-                model: g.name.clone(),
-                vram_mb: g.vram_total / 1024 / 1024,
-                free_vram_mb: g.vram_free / 1024 / 1024,
-                apis: vec!["cuda".to_string(), "vulkan".to_string()],
+                    "Unknown"
+                };
+                let mut apis = Vec::new();
+                if let Some(ref backend) = g.backend {
+                    let b = backend.to_ascii_lowercase();
+                    if !b.is_empty() {
+                        apis.push(b);
+                    }
+                }
+                if vendor == "NVIDIA" && !apis.iter().any(|a| a == "cuda") {
+                    apis.push("cuda".to_string());
+                }
+                if vendor == "Apple" && !apis.iter().any(|a| a == "metal") {
+                    apis.push("metal".to_string());
+                }
+                if apis.is_empty() {
+                    apis.push("vulkan".to_string());
+                }
+                GpuCapability {
+                    vendor: vendor.to_string(),
+                    model: g.name.clone(),
+                    vram_mb: g.vram_total / 1024 / 1024,
+                    free_vram_mb: g.vram_free / 1024 / 1024,
+                    apis,
+                }
             })
             .collect();
         let mut adv = NodeAdvertisement {
