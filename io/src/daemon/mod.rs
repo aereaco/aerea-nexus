@@ -3664,6 +3664,7 @@ impl SpawnedDaemonHandle {
             .await
             .is_err()
         {
+            self.server_handle.stop_forceful();
             http_abort.abort();
         }
         self.mesh_task.abort();
@@ -3674,12 +3675,18 @@ impl SpawnedDaemonHandle {
         let _ = tokio::time::timeout(Duration::from_millis(500), self.mesh_task).await;
         self.state.openraft.shutdown_in_place().await;
         // Wait briefly for any in-flight Salvo request handlers or spawn_blocking closures to drop
-        // their `Arc<DaemonState>` clones so `state.db` is unlocked cleanly before immediate restart.
-        let drain_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        // their `Arc<DaemonState>` clones AND for OpenRaft's internal tasks to release `state.db`
+        // so the OS file lock on `state.db` is deterministically released before immediate restart.
+        let state_db_weak = Arc::downgrade(&self.state.state_db);
+        let drain_deadline = tokio::time::Instant::now() + Duration::from_secs(3);
         while Arc::strong_count(&self.state) > 1 && tokio::time::Instant::now() < drain_deadline {
             tokio::time::sleep(Duration::from_millis(15)).await;
         }
         drop(self.state);
+        let db_deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while state_db_weak.strong_count() > 0 && tokio::time::Instant::now() < db_deadline {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
     }
 }
 

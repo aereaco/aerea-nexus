@@ -5127,10 +5127,10 @@ impl OpenRaftDaemonHandle {
     /// Shut down Raft AND release the bound TCP listener / Iroh router cleanly (works through `Arc`).
     pub async fn shutdown_in_place(&self) {
         let _ = self.raft.shutdown().await;
-        if let Ok(mut guard) = self.server_task.lock() {
-            if let Some(t) = guard.take() {
-                t.abort();
-            }
+        let server_task = self.server_task.lock().ok().and_then(|mut g| g.take());
+        if let Some(t) = server_task {
+            t.abort();
+            let _ = tokio::time::timeout(Duration::from_millis(500), t).await;
         }
         #[cfg(feature = "storage-p2p")]
         {
