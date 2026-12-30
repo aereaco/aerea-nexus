@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        os: [ubuntu-latest, windows-latest, macos-14]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -170,7 +170,8 @@ jobs:
 
   io-ios-xcframework:
     name: iOS XCFramework & Swift Package Build
-    runs-on: macos-15
+    needs: [io-core]
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -269,7 +270,7 @@ jobs:
             artifact: nexus-linux-aarch64
             bin_name: nexus
           - target: macos-aarch64
-            os: macos-15
+            os: macos-14
             artifact: nexus-macos-aarch64
             bin_name: nexus
     runs-on: ${{ matrix.os }}
