@@ -289,15 +289,28 @@ async fn io_d1_live_daemon_mcp_all_5_fixed_tools_sqli_guard_and_sse_isolation() 
     cfg.tls_ca_pem = Some(ca_pem.clone());
 
     let daemon: SpawnedDaemonHandle = spawn_node_daemon(cfg).await.expect("spawn TLS daemon");
-    // Wait for OpenRaft leader election
+    // Wait for OpenRaft leader election AND committed bootstrap key_registry readiness
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut leader_and_keys_ready = false;
     while tokio::time::Instant::now() < deadline {
         let m = daemon.state.openraft.raft.metrics().borrow().clone();
-        if m.state == ServerState::Leader {
+        let key_ready = daemon
+            .state
+            .openraft
+            .state_machine
+            .read_applied_state()
+            .is_ok_and(|(_, s)| s.key_registry.contains_key(&admin.key_id));
+        if m.state == ServerState::Leader && key_ready {
+            leader_and_keys_ready = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    assert!(
+        leader_and_keys_ready,
+        "Single-node OpenRaft leader and committed key_registry ('{}') did not become ready within 10s",
+        admin.key_id
+    );
 
     let api_base = format!("https://127.0.0.1:{}", api_port);
     let tls_cfg = DaemonTlsClientConfig {

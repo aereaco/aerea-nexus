@@ -4931,14 +4931,40 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
         tokio::spawn(async move {
             let mut published_wg_pub: Option<String> = None;
             let mut published_reflexive_ep: Option<String> = None;
+            let mut last_leader_seen: Option<u64> = None;
             let mut last_applied_seen: u64 = 0;
+            let mut last_membership_len: usize = 0;
             let mut first_pass = true;
+            // Persistent interval so ignored Raft heartbeats NEVER starve the STUN/reconcile watchdog
+            let mut watchdog = tokio::time::interval(Duration::from_millis(watchdog_ms));
+            watchdog.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            watchdog.tick().await; // consume immediate first tick
             loop {
                 if !first_pass {
                     tokio::select! {
-                        _ = metrics_rx.changed() => {}
+                        res = metrics_rx.changed() => {
+                            if res.is_err() {
+                                break;
+                            }
+                            let (cur_leader, cur_applied, cur_len) = {
+                                let m = metrics_rx.borrow();
+                                (
+                                    m.current_leader,
+                                    m.last_applied.map(|l| l.index).unwrap_or(0),
+                                    m.membership_config.membership().nodes().count(),
+                                )
+                            };
+                            if cur_leader == last_leader_seen
+                                && cur_applied == last_applied_seen
+                                && cur_len == last_membership_len
+                            {
+                                continue;
+                            }
+                            last_leader_seen = cur_leader;
+                            last_membership_len = cur_len;
+                        }
                         _ = overlay_notify.notified() => {}
-                        _ = tokio::time::sleep(Duration::from_millis(watchdog_ms)) => {}
+                        _ = watchdog.tick() => {}
                     }
                 } else {
                     first_pass = false;
@@ -4947,6 +4973,7 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
                 let Some(st_ov) = st_ov_weak.upgrade() else {
                     break;
                 };
+                watchdog.reset();
                 let (has_leader, cur_applied) = {
                     let m = metrics_rx.borrow();
                     (

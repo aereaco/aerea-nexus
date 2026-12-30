@@ -29,9 +29,7 @@ use crate::compute::telemetry::NodeResources;
 use crate::daemon::compute_econ::{
     commit_economic_usage_event, select_best_node_4d, EconomicMeterInput, PlacementQuery,
 };
-use crate::daemon::nexus_db_plane::{
-    sync_follower_nexus_db_once, sync_system_tables_to_nexus_db,
-};
+use crate::daemon::nexus_db_plane::sync_follower_nexus_db_once;
 use crate::daemon::{
     authenticate_node_peer, authenticate_operator, client, extract_sig_headers,
     maybe_forward_mutation_to_leader, parse_backend_kind, render_auth_error, BootstrapNodeEntry,
@@ -1537,6 +1535,10 @@ pub fn spawn_health_and_healing_worker(state: Arc<DaemonState>) -> tokio::task::
             .membership()
             .nodes()
             .count();
+        // Persistent interval so ignored `metrics_rx.changed()` heartbeats NEVER starve the watchdog!
+        let mut watchdog = tokio::time::interval(Duration::from_millis(watchdog_ms));
+        watchdog.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        watchdog.tick().await; // consume immediate first tick
         loop {
             tokio::select! {
                 _ = health_notify.notified() => {}
@@ -1555,9 +1557,10 @@ pub fn spawn_health_and_healing_worker(state: Arc<DaemonState>) -> tokio::task::
                     last_leader = cur_leader;
                     last_membership_len = cur_len;
                 }
-                _ = tokio::time::sleep(Duration::from_millis(watchdog_ms)) => {}
+                _ = watchdog.tick() => {}
             }
             let _ = poll_peer_health_and_heal_once(&state).await;
+            watchdog.reset();
         }
     })
 }
