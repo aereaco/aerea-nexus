@@ -1,6 +1,141 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::{Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 use sysinfo::{Disks, System};
+
+/// Cached static GPU hardware inventory (discovered once on startup; refreshed explicitly on
+/// hotplug/operator refresh events rather than spawning `wgpu::Instance` / `nvidia-smi` on timers).
+static CACHED_GPUS: OnceLock<RwLock<Vec<GpuInfo>>> = OnceLock::new();
+
+struct TelemetryCache {
+    sys: System,
+    disks: Disks,
+    last_refresh: Instant,
+    snapshot: NodeResources,
+}
+
+static TELEMETRY_CACHE: OnceLock<Mutex<TelemetryCache>> = OnceLock::new();
+
+fn probe_gpus_now() -> Vec<GpuInfo> {
+    #[allow(unused_mut)]
+    let mut gpus = vec![];
+    #[cfg(all(feature = "ops-gpu", not(any(target_os = "android", target_os = "ios"))))]
+    if let Ok(nvml) = nvml_wrapper::Nvml::init() {
+        if let Ok(count) = nvml.device_count() {
+            for i in 0..count {
+                if let Ok(device) = nvml.device_by_index(i) {
+                    let name = device.name().unwrap_or_else(|_| "Unknown GPU".to_string());
+                    let mem = device.memory_info().map(|m| (m.total, m.free)).unwrap_or((0, 0));
+                    gpus.push(GpuInfo {
+                        name,
+                        vram_total: mem.0,
+                        vram_free: mem.1,
+                        vram_measured: true,
+                        backend: Some("NVML".to_string()),
+                    });
+                }
+            }
+        }
+    }
+    #[cfg(feature = "exec-gpu")]
+    if gpus.is_empty() {
+        gpus.extend(crate::compute::gpu_compute::discover_wgpu_gpu_info());
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if gpus.is_empty() {
+        if let Ok(out) = std::process::Command::new("nvidia-smi")
+            .args([
+                "--query-gpu=name,memory.total,memory.free",
+                "--format=csv,noheader,nounits",
+            ])
+            .output()
+        {
+            if out.status.success() {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                for line in stdout.lines() {
+                    let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+                    if parts.len() >= 3 {
+                        let total_mb = parts[1].parse::<u64>().unwrap_or(0);
+                        let free_mb = parts[2].parse::<u64>().unwrap_or(0);
+                        if total_mb > 0 {
+                            gpus.push(GpuInfo {
+                                name: parts[0].to_string(),
+                                vram_total: total_mb.saturating_mul(1024 * 1024),
+                                vram_free: free_mb.saturating_mul(1024 * 1024),
+                                vram_measured: true,
+                                backend: Some("nvidia-smi".to_string()),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    gpus
+}
+
+fn cached_gpus() -> Vec<GpuInfo> {
+    let lock = CACHED_GPUS.get_or_init(|| RwLock::new(probe_gpus_now()));
+    lock.read().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// Explicitly re-probe local GPU inventory (triggered by hardware hotplug or operator refresh events).
+pub fn refresh_gpu_inventory() -> Vec<GpuInfo> {
+    let fresh = probe_gpus_now();
+    let lock = CACHED_GPUS.get_or_init(|| RwLock::new(Vec::new()));
+    if let Ok(mut g) = lock.write() {
+        *g = fresh.clone();
+    }
+    fresh
+}
+
+fn sample_resources_with(sys: &mut System, disks: &mut Disks) -> NodeResources {
+    // Refresh ONLY lightweight CPU & RAM counters (never enumerate all OS processes!)
+    sys.refresh_cpu_usage();
+    sys.refresh_memory();
+    disks.refresh(true);
+
+    let cpu_cores = System::physical_core_count().unwrap_or(1).max(1) as u32;
+    let cpu_load_pct = (sys.global_cpu_usage().clamp(0.0, 100.0) as u32).min(100);
+    let memory_total = sys.total_memory();
+    let memory_free = sys.available_memory().max(sys.free_memory());
+
+    let mut storage_total: u64 = 0;
+    let mut storage_free: u64 = 0;
+    for d in disks.list() {
+        storage_total = storage_total.saturating_add(d.total_space());
+        storage_free = storage_free.saturating_add(d.available_space());
+    }
+
+    let gpus = cached_gpus();
+    let is_green = std::env::var("NEXUS_GREEN").map(|v| v == "1").unwrap_or(false);
+    let mut labels = BTreeMap::new();
+    labels.insert("os".to_string(), std::env::consts::OS.to_string());
+    labels.insert("arch".to_string(), std::env::consts::ARCH.to_string());
+    if !gpus.is_empty() {
+        labels.insert("gpu".to_string(), "true".to_string());
+    }
+    if storage_free > 0 {
+        labels.insert("persistent".to_string(), "true".to_string());
+    }
+    if is_green {
+        labels.insert("green".to_string(), "true".to_string());
+    }
+
+    NodeResources {
+        cpu_cores,
+        cpu_load_pct,
+        memory_total,
+        memory_free,
+        storage_total,
+        storage_free,
+        gpus,
+        is_green,
+        labels,
+        timestamp: chrono::Utc::now().timestamp(),
+    }
+}
 
 fn default_vram_measured() -> bool {
     true
@@ -57,110 +192,32 @@ impl NodeResources {
         }
     }
 
+    /// Return cached local hardware telemetry (coalescing burst reads within a 5s window while
+    /// keeping static GPU discovery strictly once-at-startup / event-refreshed).
     pub fn scan() -> Self {
-        let mut sys = System::new_all();
-        sys.refresh_all();
-
-        // 1. Core CPU & Memory Telemetry
-        let cpu_cores = System::physical_core_count().unwrap_or(1).max(1) as u32;
-        let cpu_load_pct = (sys.global_cpu_usage().clamp(0.0, 100.0) as u32).min(100);
-        let memory_total = sys.total_memory();
-        let memory_free = sys.available_memory().max(sys.free_memory());
-
-        // 2. Storage Telemetry (Available disk capacity across active volumes)
-        let disks = Disks::new_with_refreshed_list();
-        let mut storage_total: u64 = 0;
-        let mut storage_free: u64 = 0;
-        for d in &disks {
-            storage_total = storage_total.saturating_add(d.total_space());
-            storage_free = storage_free.saturating_add(d.available_space());
+        let mutex = TELEMETRY_CACHE.get_or_init(|| {
+            let mut sys = System::new();
+            let mut disks = Disks::new_with_refreshed_list();
+            let snapshot = sample_resources_with(&mut sys, &mut disks);
+            Mutex::new(TelemetryCache {
+                sys,
+                disks,
+                last_refresh: Instant::now(),
+                snapshot,
+            })
+        });
+        let mut guard = mutex.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.last_refresh.elapsed() >= Duration::from_secs(5) {
+            let TelemetryCache {
+                ref mut sys,
+                ref mut disks,
+                ref mut last_refresh,
+                ref mut snapshot,
+            } = *guard;
+            *snapshot = sample_resources_with(sys, disks);
+            *last_refresh = Instant::now();
         }
-
-        // 3. GPU Telemetry: NVML (`ops-gpu`) -> vendor-neutral `wgpu` (`exec-gpu`: Vulkan/DX12/Metal
-        //    covering NVIDIA, AMD, Intel, Apple Silicon) -> `nvidia-smi` fallback in `core`.
-        #[allow(unused_mut)]
-        let mut gpus = vec![];
-        #[cfg(all(feature = "ops-gpu", not(any(target_os = "android", target_os = "ios"))))]
-        if let Ok(nvml) = nvml_wrapper::Nvml::init() {
-            if let Ok(count) = nvml.device_count() {
-                for i in 0..count {
-                    if let Ok(device) = nvml.device_by_index(i) {
-                        let name = device.name().unwrap_or_else(|_| "Unknown GPU".to_string());
-                        let mem = device.memory_info().map(|m| (m.total, m.free)).unwrap_or((0, 0));
-
-                        gpus.push(GpuInfo {
-                            name,
-                            vram_total: mem.0,
-                            vram_free: mem.1,
-                            vram_measured: true,
-                            backend: Some("NVML".to_string()),
-                        });
-                    }
-                }
-            }
-        }
-        #[cfg(feature = "exec-gpu")]
-        if gpus.is_empty() {
-            gpus.extend(crate::compute::gpu_compute::discover_wgpu_gpu_info());
-        }
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if gpus.is_empty() {
-            if let Ok(out) = std::process::Command::new("nvidia-smi")
-                .args([
-                    "--query-gpu=name,memory.total,memory.free",
-                    "--format=csv,noheader,nounits",
-                ])
-                .output()
-            {
-                if out.status.success() {
-                    let stdout = String::from_utf8_lossy(&out.stdout);
-                    for line in stdout.lines() {
-                        let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
-                        if parts.len() >= 3 {
-                            let total_mb = parts[1].parse::<u64>().unwrap_or(0);
-                            let free_mb = parts[2].parse::<u64>().unwrap_or(0);
-                            if total_mb > 0 {
-                                gpus.push(GpuInfo {
-                                    name: parts[0].to_string(),
-                                    vram_total: total_mb.saturating_mul(1024 * 1024),
-                                    vram_free: free_mb.saturating_mul(1024 * 1024),
-                                    vram_measured: true,
-                                    backend: Some("nvidia-smi".to_string()),
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4. Sustainability Flag & Node Capability Labels
-        let is_green = std::env::var("NEXUS_GREEN").map(|v| v == "1").unwrap_or(false);
-        let mut labels = BTreeMap::new();
-        labels.insert("os".to_string(), std::env::consts::OS.to_string());
-        labels.insert("arch".to_string(), std::env::consts::ARCH.to_string());
-        if !gpus.is_empty() {
-            labels.insert("gpu".to_string(), "true".to_string());
-        }
-        if storage_free > 0 {
-            labels.insert("persistent".to_string(), "true".to_string());
-        }
-        if is_green {
-            labels.insert("green".to_string(), "true".to_string());
-        }
-
-        Self {
-            cpu_cores,
-            cpu_load_pct,
-            memory_total,
-            memory_free,
-            storage_total,
-            storage_free,
-            gpus,
-            is_green,
-            labels,
-            timestamp: chrono::Utc::now().timestamp(),
-        }
+        guard.snapshot.clone()
     }
 
     pub fn total_vram_total_mb(&self) -> u64 {

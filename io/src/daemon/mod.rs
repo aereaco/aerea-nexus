@@ -680,6 +680,16 @@ pub struct DaemonState {
     pub security: Arc<DurableSecurityStore>,
     pub host_guard: Arc<OpenRaftHostGuard>,
     pub dispatch_notify: Arc<Notify>,
+    /// Event-driven trigger waking the health/healing worker immediately on peer join,
+    /// membership change, or transport failure (zero polling delay).
+    pub health_notify: Arc<Notify>,
+    /// Event-driven trigger waking WireGuard overlay reconciliation immediately on
+    /// `UpdateOverlayPeer`, key revocation, or network transition.
+    pub overlay_notify: Arc<Notify>,
+    /// Monotonic generation bumped when peer health or cluster topology changes; used by lazy
+    /// on-demand `nexus::system` materialization so idle daemons perform ZERO background DB writes.
+    pub system_tables_dirty: Arc<std::sync::atomic::AtomicU64>,
+    pub system_tables_synced_sig: Arc<std::sync::atomic::AtomicU64>,
     pub cas: Arc<CasStore>,
     /// Native persistent multi-model Nexus-DB instance (`<data_dir>/nexus.db`), shared across
     /// SurrealQL, native KV, Graph, FTS, Vector, GraphQL, ISO GQL, `LIVE SELECT`, `DEFINE API`,
@@ -726,10 +736,26 @@ pub struct DaemonState {
 }
 
 impl DaemonState {
+    pub fn mark_system_tables_dirty(&self) {
+        self.system_tables_dirty
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn trigger_health_check(&self) {
+        self.health_notify.notify_one();
+    }
+
+    pub fn trigger_overlay_reconcile(&self) {
+        self.overlay_notify.notify_one();
+    }
+
     pub fn register_dynamic_node(&self, entry: BootstrapNodeEntry) {
         if let Ok(mut g) = self.dynamic_nodes.write() {
             g.insert(entry.node_id.clone(), entry);
         }
+        self.mark_system_tables_dirty();
+        self.trigger_overlay_reconcile();
+        self.trigger_health_check();
     }
 
     /// Return all known cluster nodes (bootstrap + dynamic + OpenRaft `dynamic_cluster_nodes`).
@@ -1138,59 +1164,95 @@ impl DaemonState {
 
     /// Poll all peers' node-authenticated `/mesh/v1/capabilities` and verify each signed
     /// advertisement against committed OpenRaft `SYS_KEY_REGISTRY` (ZERO `VoterNode`!).
+    /// Probes remote peers CONCURRENTLY with bounded timeout and skips recently-failed offline
+    /// peers so `GET /api/v1/mesh/status` never stalls for `N * timeout` seconds!
     pub async fn refresh_mesh_crdt(&self) -> Result<Vec<NodeCapabilitiesResponse>> {
         let mut all_caps = Vec::new();
         let node_kid = self.current_node_key_id();
         let node_sk = self.current_privkey();
+        let now = now_ms();
 
-        for entry in self.all_known_nodes() {
-            if entry.node_id == self.node_id {
-                let adv = self.signed_advertisement().await?;
-                let reserved = self.host_guard.reserved_capacity_now().await?;
-                let resources = self.current_node_resources().await;
-                all_caps.push(NodeCapabilitiesResponse {
-                    api_version: "nexus.io/v1".into(),
-                    node_id: self.node_id.clone(),
-                    org_id: self.org_id.clone(),
-                    group_id: self.group_id.clone(),
-                    mesh_addr: self.mesh_addr.clone(),
-                    api_addr: self.api_addr.clone(),
-                    cpu_cores: self.cpu_cores,
-                    ram_mb: self.ram_mb,
-                    reserved,
-                    capabilities: self.capabilities.clone(),
-                    signed_advertisement: adv,
-                    genesis_receipt: None,
-                    resources: Some(resources),
-                    inference_endpoint: self.inference_endpoint.clone(),
-                });
-            } else {
-                let url = self.peer_api_url(&entry.api_addr);
-                if let Ok(Ok((200, val))) = tokio::time::timeout(
-                    Duration::from_millis(1500),
+        // 1. Always populate local self capabilities immediately
+        let adv = self.signed_advertisement().await?;
+        let reserved = self.host_guard.reserved_capacity_now().await?;
+        let resources = self.current_node_resources().await;
+        all_caps.push(NodeCapabilitiesResponse {
+            api_version: "nexus.io/v1".into(),
+            node_id: self.node_id.clone(),
+            org_id: self.org_id.clone(),
+            group_id: self.group_id.clone(),
+            mesh_addr: self.mesh_addr.clone(),
+            api_addr: self.api_addr.clone(),
+            cpu_cores: self.cpu_cores,
+            ram_mb: self.ram_mb,
+            reserved,
+            capabilities: self.capabilities.clone(),
+            signed_advertisement: adv,
+            genesis_receipt: None,
+            resources: Some(resources),
+            inference_endpoint: self.inference_endpoint.clone(),
+        });
+
+        // 2. Determine which remote peers should be probed concurrently (skip peers already known
+        //    offline with >= 3 consecutive failures within the last 30s unless fast-test cadence).
+        let fast_test_mode = self.health_probe_interval_ms <= 2_000;
+        let skip_ids: std::collections::BTreeSet<String> = if fast_test_mode {
+            std::collections::BTreeSet::new()
+        } else if let Ok(map) = self.peer_health.read() {
+            map.values()
+                .filter(|h| {
+                    !h.healthy
+                        && h.consecutive_failures >= 3
+                        && now.saturating_sub(h.last_probe_attempt_ms) < 30_000
+                })
+                .map(|h| h.node_id.clone())
+                .collect()
+        } else {
+            std::collections::BTreeSet::new()
+        };
+
+        let remote_entries: Vec<BootstrapNodeEntry> = self
+            .all_known_nodes()
+            .into_iter()
+            .filter(|e| e.node_id != self.node_id && !skip_ids.contains(&e.node_id))
+            .collect();
+
+        let probe_futs = remote_entries.into_iter().map(|entry| {
+            let url = self.peer_api_url(&entry.api_addr);
+            let kid = node_kid.clone();
+            let sk = node_sk.clone();
+            let tls = self.tls_client.clone();
+            async move {
+                let res = tokio::time::timeout(
+                    Duration::from_millis(900),
                     client::daemon_api_json_signed_tls(
                         "GET",
                         &url,
                         "/mesh/v1/capabilities",
                         None,
-                        &node_kid,
-                        &node_sk,
-                        self.tls_client.as_ref(),
+                        &kid,
+                        &sk,
+                        tls.as_ref(),
                     ),
                 )
-                .await
-                {
-                    if let Ok(cap_resp) = serde_json::from_value::<NodeCapabilitiesResponse>(val) {
-                        if self
-                            .verify_peer_advertisement(
-                                &cap_resp.signed_advertisement,
-                                entry.raft_node_id,
-                            )
-                            .await
-                            .is_ok()
-                        {
-                            all_caps.push(cap_resp);
-                        }
+                .await;
+                (entry, res)
+            }
+        });
+
+        let results = futures::future::join_all(probe_futs).await;
+        for (entry, res) in results {
+            if let Ok(Ok((200, val))) = res {
+                if let Ok(cap_resp) = serde_json::from_value::<NodeCapabilitiesResponse>(val) {
+                    if self
+                        .verify_peer_advertisement(
+                            &cap_resp.signed_advertisement,
+                            entry.raft_node_id,
+                        )
+                        .await
+                        .is_ok()
+                    {
+                        all_caps.push(cap_resp);
                     }
                 }
             }
@@ -4178,7 +4240,9 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
     // - Host ownership (`sys_host_ownership` owned by local host reconciler)
     let state_db_path = cfg.data_dir.join("state.db");
     let state_db = Arc::new(
-        RedbDatabase::create(&state_db_path)
+        RedbDatabase::builder()
+            .set_cache_size(16 * 1024 * 1024)
+            .create(&state_db_path)
             .with_context(|| format!("Failed opening state.db at '{}'", state_db_path.display()))?,
     );
     ensure_raft_tables(&state_db)?;
@@ -4784,6 +4848,10 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
         security,
         host_guard,
         dispatch_notify: Arc::new(Notify::new()),
+        health_notify: Arc::new(Notify::new()),
+        overlay_notify: Arc::new(Notify::new()),
+        system_tables_dirty: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+        system_tables_synced_sig: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         cas,
         nexus_db,
         artifacts,
@@ -4850,24 +4918,45 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
         }
     }
 
-    // Continuous WireGuard overlay publication & peer reconciliation loop (holds a Weak ref and
-    // is aborted cleanly on shutdown; never cuts off after 10s so staggered multi-machine startup
-    // and dynamic peer joins/revocations always reconcile!).
+    // Event-driven WireGuard overlay publication & peer reconciliation loop (holds a Weak ref and
+    // is aborted cleanly on shutdown). Reacts IMMEDIATELY to OpenRaft metrics/state changes and
+    // explicit `overlay_notify` signals, falling back to a calm 15s watchdog ONLY for silent
+    // STUN reflexive endpoint drift (zero 500ms busy polling!).
     let overlay_task = {
         let st_ov_weak = Arc::downgrade(&state);
+        let mut metrics_rx = state.openraft.raft.metrics();
+        let overlay_notify = state.overlay_notify.clone();
+        let is_fast_test = state.health_probe_interval_ms <= 2_000;
+        let watchdog_ms: u64 = if is_fast_test { 1_000 } else { 15_000 };
         tokio::spawn(async move {
             let mut published_wg_pub: Option<String> = None;
             let mut published_reflexive_ep: Option<String> = None;
-            let mut tick_count: u64 = 0;
+            let mut last_applied_seen: u64 = 0;
+            let mut first_pass = true;
             loop {
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                tick_count = tick_count.wrapping_add(1);
+                if !first_pass {
+                    tokio::select! {
+                        _ = metrics_rx.changed() => {}
+                        _ = overlay_notify.notified() => {}
+                        _ = tokio::time::sleep(Duration::from_millis(watchdog_ms)) => {}
+                    }
+                } else {
+                    first_pass = false;
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
                 let Some(st_ov) = st_ov_weak.upgrade() else {
                     break;
                 };
-                // Periodic NexusDb WAL / snapshot catch-up for followers and joining learners
-                // (ensures new or reconnecting mobile learners always sync actual app data!)
-                if tick_count % 4 == 0 {
+                let (has_leader, cur_applied) = {
+                    let m = metrics_rx.borrow();
+                    (
+                        m.current_leader.is_some(),
+                        m.last_applied.map(|l| l.index).unwrap_or(0),
+                    )
+                };
+                // Event-driven follower NexusDb catch-up when Raft applied index advances or on watchdog
+                if has_leader && cur_applied != last_applied_seen {
+                    last_applied_seen = cur_applied;
                     let _ = nexus_db_plane::sync_follower_nexus_db_once(&st_ov).await;
                 }
                 // Stage 3: Propagate live shared-socket RFC 5389 STUN reflexive endpoint into
@@ -4885,31 +4974,16 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
                             ov.public_endpoint = Some(ep_str.clone());
                             ov.nat_type = "stun_reflexive".to_string();
                         }
-                        if st_ov
-                            .openraft
-                            .raft
-                            .metrics()
-                            .borrow()
-                            .current_leader
-                            .is_some()
-                        {
-                            if mesh_overlay::publish_local_overlay_metadata(&st_ov)
+                        if has_leader
+                            && mesh_overlay::publish_local_overlay_metadata(&st_ov)
                                 .await
                                 .is_ok()
-                            {
-                                published_reflexive_ep = Some(ep_str);
-                            }
+                        {
+                            published_reflexive_ep = Some(ep_str);
                         }
                     }
                 }
-                if st_ov
-                    .openraft
-                    .raft
-                    .metrics()
-                    .borrow()
-                    .current_leader
-                    .is_some()
-                {
+                if has_leader {
                     let cur_pub = st_ov.overlay.read().ok().map(|o| o.wg_pubkey.clone());
                     if cur_pub.is_some() && cur_pub != published_wg_pub {
                         if mesh_overlay::publish_local_overlay_metadata(&st_ov)

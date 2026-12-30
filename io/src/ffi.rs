@@ -1897,6 +1897,9 @@ pub fn start_embedded_mesh_node(
     cfg.region = req.region;
     cfg.cpu_cores = req.cpu_cores.max(1);
     cfg.ram_mb = req.ram_mb.max(512);
+    // Mobile battery-safe event-driven watchdog cadence (reactions fire immediately via events)
+    cfg.health_probe_interval_ms = 30_000;
+    cfg.node_dead_timeout_ms = 60_000;
     cfg.overlay_wg = true;
     cfg.overlay_wg_port = req.overlay_wg_port;
     cfg.overlay_wg_interface = req.overlay_wg_interface;

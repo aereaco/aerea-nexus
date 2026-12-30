@@ -724,12 +724,24 @@ async fn install_leader_snapshot(
 
 /// Project live cluster state (OpenRaft deployments, storage objects, healing events,
 /// economic balances/ledger, and peer health/compute nodes) into `nexus::system` tables
-/// inside this node's local `NexusDb` so operators and apps query infrastructure + app data
-/// through the exact same SurrealQL / GraphQL / GQL engine!
+/// inside this node's local `NexusDb` lazily on-demand (ONLY when `applied_index` or
+/// `peer_health` generation has changed since the last materialization — ZERO idle disk writes!).
 pub fn sync_system_tables_to_nexus_db(st: &Arc<DaemonState>) {
-    let Ok((_, applied)) = st.openraft.state_machine.read_applied_state() else {
+    let Ok((last_applied_opt, applied)) = st.openraft.state_machine.read_applied_state() else {
         return;
     };
+    let applied_idx = last_applied_opt.map(|l| l.index).unwrap_or(0);
+    let dirty_gen = st
+        .system_tables_dirty
+        .load(std::sync::atomic::Ordering::Acquire);
+    let combined_sig = (applied_idx << 24) ^ dirty_gen ^ 0x9E37_79B9_7F4A_7C15;
+    if st
+        .system_tables_synced_sig
+        .load(std::sync::atomic::Ordering::Acquire)
+        == combined_sig
+    {
+        return;
+    }
     let db: &NexusDb = &st.nexus_db;
 
     // 1. `sys::nodes` (live CPU + GPU + RAM + green + uptime + health)
@@ -1024,6 +1036,8 @@ pub fn sync_system_tables_to_nexus_db(st: &Arc<DaemonState>) {
             ],
         );
     }
+    st.system_tables_synced_sig
+        .store(combined_sig, std::sync::atomic::Ordering::Release);
 }
 
 // =============================================================================

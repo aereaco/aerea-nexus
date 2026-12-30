@@ -477,8 +477,12 @@
         }
       };
 
-      setTimeout(window.__refreshHostState, 250);
-      setInterval(window.__refreshHostState, 2500);
+      // Pure event-driven hydration: initial load + visibilitychange + Kotlin/Rust push callbacks
+      // via `NexusVpnService.statusListeners` -> `window.__refreshHostState()` (ZERO polling timers!).
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) window.__refreshHostState();
+      });
+      setTimeout(window.__refreshHostState, 150);
     })();
   </script>
 </body>

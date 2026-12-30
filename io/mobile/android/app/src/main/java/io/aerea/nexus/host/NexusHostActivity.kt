@@ -195,7 +195,7 @@ class NexusHostActivity : Activity() {
             } catch (_: Exception) {
                 // Ignore BackgroundServiceStartNotAllowedException if VPN service is not running
             }
-        } else if (actionMode == "start_vpn" || java.io.File(filesDir, "nexus-mesh/mesh-config.json").exists()) {
+        } else if (actionMode == "start_vpn" || (!NexusVpnService.isMeshActive && java.io.File(filesDir, "nexus-mesh/mesh-config.json").exists())) {
             requestMeshVpnConsentAndStart()
         }
 
@@ -528,9 +528,32 @@ class NexusHostActivity : Activity() {
         return out
     }
 
+    private val vpnStatusListener: () -> Unit = {
+        pushConsoleRefresh()
+    }
+
+    private fun pushConsoleRefresh() {
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized && currentWebOrigin == LOCAL_CONSOLE_ORIGIN) {
+                webView.evaluateJavascript("window.__refreshHostState && window.__refreshHostState()", null)
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        NexusVpnService.addStatusListener(vpnStatusListener)
+    }
+
+    override fun onStop() {
+        NexusVpnService.removeStatusListener(vpnStatusListener)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         if (hostHandle > 0L) NexusNativeAbi.hostNotifyLifecycle(hostHandle, 1 /* FOREGROUND */)
+        pushConsoleRefresh()
     }
 
     override fun onPause() {
@@ -539,6 +562,10 @@ class NexusHostActivity : Activity() {
     }
 
     private fun requestMeshVpnConsentAndStart() {
+        if (NexusVpnService.isMeshActive) {
+            pushConsoleRefresh()
+            return
+        }
         val prep = VpnService.prepare(this)
         if (prep != null) {
             @Suppress("DEPRECATION")

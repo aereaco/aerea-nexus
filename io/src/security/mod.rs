@@ -1117,7 +1117,9 @@ pub fn open_security_redb(path: &Path) -> Result<Arc<RedbDatabase>> {
             std::fs::create_dir_all(parent)?;
         }
     }
-    let db = RedbDatabase::create(path)
+    let db = RedbDatabase::builder()
+        .set_cache_size(16 * 1024 * 1024)
+        .create(path)
         .with_context(|| format!("Failed opening security redb at '{}'", path.display()))?;
     ensure_security_tables(&db)?;
     Ok(Arc::new(db))

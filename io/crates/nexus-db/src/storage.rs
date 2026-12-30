@@ -416,14 +416,37 @@ pub struct RedbStorage {
     db: RedbDatabase,
 }
 
+/// Compute a bounded `redb` page cache size in bytes so embedded nodes (mobile, laptops, cloud VMs)
+/// never let `redb`'s default 1 GiB cache bloat anonymous heap RAM.
+/// Defaults: 16 MiB on Android/iOS, 64 MiB on desktop/server; overridable via `NEXUS_DB_CACHE_MB`.
+pub fn recommended_redb_cache_bytes() -> usize {
+    if let Ok(raw) = std::env::var("NEXUS_DB_CACHE_MB") {
+        if let Ok(mb) = raw.trim().parse::<usize>() {
+            return mb.clamp(4, 512) * 1024 * 1024;
+        }
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        16 * 1024 * 1024
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        64 * 1024 * 1024
+    }
+}
+
 impl RedbStorage {
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
-        if let Some(parent) = path.as_ref().parent() {
+        let path_ref = path.as_ref();
+        if let Some(parent) = path_ref.parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        let db = RedbDatabase::create(path)?;
+        let prior_len = std::fs::metadata(path_ref).map(|m| m.len()).unwrap_or(0);
+        let mut db = RedbDatabase::builder()
+            .set_cache_size(recommended_redb_cache_bytes())
+            .create(path_ref)?;
         // Ensure KV, WAL, and WAL metadata tables exist on first open
         let write_txn = db.begin_write()?;
         {
@@ -432,6 +455,11 @@ impl RedbStorage {
             let _ = write_txn.open_table(WAL_META_TABLE)?;
         }
         write_txn.commit()?;
+        // Automatically reclaim fragmented free B-tree pages on startup when an existing DB file
+        // has grown beyond 128 MiB (e.g. legacy uncompacted files) without losing any committed data.
+        if prior_len > 128 * 1024 * 1024 {
+            let _ = db.compact();
+        }
         Ok(Self { db })
     }
 }

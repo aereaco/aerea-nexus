@@ -60,6 +60,8 @@ pub struct PeerHealthState {
     pub probes_ok: u64,
     pub probes_total: u64,
     pub consecutive_failures: u32,
+    #[serde(default)]
+    pub last_probe_attempt_ms: u64,
     /// Real observed uptime ratio in basis points (`0..=10000`, `10000 = 100.00%`).
     pub uptime_bps: u32,
     pub resources: NodeResources,
@@ -1144,28 +1146,34 @@ pub async fn poll_peer_health_and_heal_once(st: &Arc<DaemonState>) -> Result<usi
     let node_sk = st.current_privkey();
     let known = st.all_known_nodes();
 
-    // 1. Update self health & live hardware telemetry
+    // 1. Update self health & cached hardware telemetry
     let self_res = st.current_node_resources().await;
+    let mut state_changed = false;
     {
         let mut map = st.peer_health.write().unwrap_or_else(|p| p.into_inner());
         let entry = map
             .entry(st.node_id.clone())
-            .or_insert_with(|| PeerHealthState {
-                node_id: st.node_id.clone(),
-                raft_node_id: st.raft_node_id,
-                api_addr: st.api_addr.clone(),
-                healthy: true,
-                last_seen_ms: now,
-                probes_ok: 0,
-                probes_total: 0,
-                consecutive_failures: 0,
-                uptime_bps: 10_000,
-                resources: self_res.clone(),
-                capabilities: st.capabilities.clone(),
-                inference_endpoint: st.inference_endpoint.clone(),
+            .or_insert_with(|| {
+                state_changed = true;
+                PeerHealthState {
+                    node_id: st.node_id.clone(),
+                    raft_node_id: st.raft_node_id,
+                    api_addr: st.api_addr.clone(),
+                    healthy: true,
+                    last_seen_ms: now,
+                    probes_ok: 0,
+                    probes_total: 0,
+                    consecutive_failures: 0,
+                    last_probe_attempt_ms: now,
+                    uptime_bps: 10_000,
+                    resources: self_res.clone(),
+                    capabilities: st.capabilities.clone(),
+                    inference_endpoint: st.inference_endpoint.clone(),
+                }
             });
         entry.healthy = true;
         entry.last_seen_ms = now;
+        entry.last_probe_attempt_ms = now;
         entry.probes_ok = entry.probes_ok.saturating_add(1);
         entry.probes_total = entry.probes_total.saturating_add(1);
         entry.consecutive_failures = 0;
@@ -1175,77 +1183,111 @@ pub async fn poll_peer_health_and_heal_once(st: &Arc<DaemonState>) -> Result<usi
         entry.recompute_uptime_bps();
     }
 
-    // 2. Probe remote nodes concurrently with bounded timeout
-    for entry in known {
-        if entry.node_id == st.node_id {
-            continue;
-        }
-        let url = st.peer_api_url(&entry.api_addr);
-        let probe = tokio::time::timeout(
-            Duration::from_millis(1200),
-            client::daemon_api_json_signed_tls(
-                "GET",
-                &url,
-                "/mesh/v1/capabilities",
-                None,
-                &node_kid,
-                &node_sk,
-                st.tls_client.as_ref(),
-            ),
-        )
-        .await;
+    // 2. Probe remote nodes CONCURRENTLY with bounded timeout + offline backoff (zero sequential stalls!)
+    let fast_test_mode = st.health_probe_interval_ms <= 2_000;
+    let backoff_skip: BTreeSet<String> = if fast_test_mode {
+        BTreeSet::new()
+    } else if let Ok(map) = st.peer_health.read() {
+        map.values()
+            .filter(|h| {
+                !h.healthy
+                    && h.consecutive_failures >= 5
+                    && now.saturating_sub(h.last_probe_attempt_ms) < 30_000
+            })
+            .map(|h| h.node_id.clone())
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
 
-        let parsed_ok = match probe {
-            Ok(Ok((200, val))) => serde_json::from_value::<NodeCapabilitiesResponse>(val).ok(),
-            _ => None,
-        };
+    let probe_futs = known
+        .into_iter()
+        .filter(|e| e.node_id != st.node_id && !backoff_skip.contains(&e.node_id))
+        .map(|entry| {
+            let url = st.peer_api_url(&entry.api_addr);
+            let kid = node_kid.clone();
+            let sk = node_sk.clone();
+            let tls = st.tls_client.clone();
+            async move {
+                let probe = tokio::time::timeout(
+                    Duration::from_millis(1200),
+                    client::daemon_api_json_signed_tls(
+                        "GET",
+                        &url,
+                        "/mesh/v1/capabilities",
+                        None,
+                        &kid,
+                        &sk,
+                        tls.as_ref(),
+                    ),
+                )
+                .await;
+                let parsed_ok = match probe {
+                    Ok(Ok((200, val))) => serde_json::from_value::<NodeCapabilitiesResponse>(val).ok(),
+                    _ => None,
+                };
+                (entry, parsed_ok)
+            }
+        });
 
+    let probe_results = futures::future::join_all(probe_futs).await;
+    {
         let mut map = st.peer_health.write().unwrap_or_else(|p| p.into_inner());
-        let slot = map
-            .entry(entry.node_id.clone())
-            .or_insert_with(|| PeerHealthState {
-                node_id: entry.node_id.clone(),
-                raft_node_id: entry.raft_node_id,
-                api_addr: entry.api_addr.clone(),
-                healthy: true,
-                last_seen_ms: now,
-                probes_ok: 0,
-                probes_total: 0,
-                consecutive_failures: 0,
-                uptime_bps: 0,
-                resources: NodeResources::unknown(),
-                capabilities: NodeCapabilities::default(),
-                inference_endpoint: None,
-            });
-        slot.probes_total = slot.probes_total.saturating_add(1);
-        if let Some(cap) = parsed_ok {
-            slot.healthy = true;
-            slot.last_seen_ms = now;
-            slot.probes_ok = slot.probes_ok.saturating_add(1);
-            slot.consecutive_failures = 0;
-            if let Some(r) = cap.resources {
-                slot.resources = r;
+        for (entry, parsed_ok) in probe_results {
+            let slot = map
+                .entry(entry.node_id.clone())
+                .or_insert_with(|| {
+                    state_changed = true;
+                    PeerHealthState {
+                        node_id: entry.node_id.clone(),
+                        raft_node_id: entry.raft_node_id,
+                        api_addr: entry.api_addr.clone(),
+                        healthy: true,
+                        last_seen_ms: now,
+                        probes_ok: 0,
+                        probes_total: 0,
+                        consecutive_failures: 0,
+                        last_probe_attempt_ms: now,
+                        uptime_bps: 0,
+                        resources: NodeResources::unknown(),
+                        capabilities: NodeCapabilities::default(),
+                        inference_endpoint: None,
+                    }
+                });
+            let prev_healthy = slot.healthy;
+            slot.last_probe_attempt_ms = now;
+            slot.probes_total = slot.probes_total.saturating_add(1);
+            if let Some(cap) = parsed_ok {
+                slot.healthy = true;
+                slot.last_seen_ms = now;
+                slot.probes_ok = slot.probes_ok.saturating_add(1);
+                slot.consecutive_failures = 0;
+                if let Some(r) = cap.resources {
+                    slot.resources = r;
+                }
+                slot.capabilities = cap.capabilities;
+                slot.inference_endpoint = cap.inference_endpoint;
+            } else {
+                slot.consecutive_failures = slot.consecutive_failures.saturating_add(1);
+                if now.saturating_sub(slot.last_seen_ms) >= st.node_dead_timeout_ms {
+                    slot.healthy = false;
+                }
             }
-            slot.capabilities = cap.capabilities;
-            slot.inference_endpoint = cap.inference_endpoint;
-        } else {
-            slot.consecutive_failures = slot.consecutive_failures.saturating_add(1);
-            if now.saturating_sub(slot.last_seen_ms) >= st.node_dead_timeout_ms {
-                slot.healthy = false;
+            if slot.healthy != prev_healthy {
+                state_changed = true;
             }
+            slot.recompute_uptime_bps();
         }
-        slot.recompute_uptime_bps();
+    }
+    if state_changed {
+        st.mark_system_tables_dirty();
     }
 
-    // 2b. Synchronize follower Nexus-DB WAL/snapshot & update `nexus::system` infrastructure tables!
-    // Offload synchronous `redb` commits to Tokio's blocking pool so OpenRaft heartbeats never starve!
-    let _ = sync_follower_nexus_db_once(st).await;
-    let st_sync = st.clone();
-    let _ = tokio::task::spawn_blocking(move || sync_system_tables_to_nexus_db(&st_sync)).await;
-
-    // 3. Autonomous Healing (ONLY on FreshLeader!)
+    // 2b. Synchronize follower Nexus-DB WAL/snapshot ONLY on followers; `nexus::system` tables are
+    //     materialized lazily on-demand when queried (ZERO idle background `redb` write storms!).
     let freshness = st.openraft.check_freshness(st.freshness_max_stale_ms).await;
     if !matches!(freshness, Ok(QuorumFreshnessStatus::FreshLeader { .. })) {
+        let _ = sync_follower_nexus_db_once(st).await;
         return Ok(0);
     }
 
@@ -1482,11 +1524,39 @@ pub(crate) async fn replicate_artifact_for_reschedule(
 }
 
 pub fn spawn_health_and_healing_worker(state: Arc<DaemonState>) -> tokio::task::JoinHandle<()> {
-    let interval_ms = state.health_probe_interval_ms.max(200);
+    let watchdog_ms = state.health_probe_interval_ms.max(200);
+    let health_notify = state.health_notify.clone();
+    let mut metrics_rx = state.openraft.raft.metrics();
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_millis(interval_ms));
+        // Initial startup probe so `peer_health` populates immediately
+        let _ = poll_peer_health_and_heal_once(&state).await;
+        let mut last_leader = metrics_rx.borrow().current_leader;
+        let mut last_membership_len = metrics_rx
+            .borrow()
+            .membership_config
+            .membership()
+            .nodes()
+            .count();
         loop {
-            interval.tick().await;
+            tokio::select! {
+                _ = health_notify.notified() => {}
+                res = metrics_rx.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                    let (cur_leader, cur_len) = {
+                        let m = metrics_rx.borrow();
+                        (m.current_leader, m.membership_config.membership().nodes().count())
+                    };
+                    // Only trigger immediate peer probe when leadership or cluster membership changed
+                    if cur_leader == last_leader && cur_len == last_membership_len {
+                        continue;
+                    }
+                    last_leader = cur_leader;
+                    last_membership_len = cur_len;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(watchdog_ms)) => {}
+            }
             let _ = poll_peer_health_and_heal_once(&state).await;
         }
     })

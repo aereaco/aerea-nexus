@@ -18,6 +18,7 @@ import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -42,6 +43,7 @@ import java.io.File
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.util.concurrent.CopyOnWriteArraySet
 
 object NexusSharedHostRuntime {
     private const val TAG = "NexusSharedHostRuntime"
@@ -167,13 +169,36 @@ class NexusVpnService : VpnService() {
 
         @Volatile
         var lastStatusSummary: String = "stopped"
+
+        @Volatile
+        var isMeshActive: Boolean = false
+
+        private val statusListeners = CopyOnWriteArraySet<() -> Unit>()
+
+        fun addStatusListener(listener: () -> Unit) {
+            statusListeners.add(listener)
+        }
+
+        fun removeStatusListener(listener: () -> Unit) {
+            statusListeners.remove(listener)
+        }
+
+        fun notifyStatusChanged() {
+            for (listener in statusListeners) {
+                try {
+                    listener()
+                } catch (_: Exception) {}
+            }
+        }
     }
 
     private lateinit var vpnWorkerThread: HandlerThread
     private lateinit var vpnWorker: Handler
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private var telemetryRunnable: Runnable? = null
+    private var osResourceReceiver: BroadcastReceiver? = null
+    private var lastPushedBatteryPct: Int = -1
+    private var lastPushedCharging: Boolean? = null
 
     @Volatile
     private var localOverlayIpv4: String = ""
@@ -213,6 +238,13 @@ class NexusVpnService : VpnService() {
                 return START_NOT_STICKY
             }
             else -> {
+                if (meshRunning) {
+                    Log.i(TAG, "ACTION_START received while Nexus mesh is already active — preserving live tunnel")
+                    notifyStatusChanged()
+                    return START_STICKY
+                }
+                lastStatusSummary = "starting"
+                notifyStatusChanged()
                 startForegroundCompat("Starting Nexus-IO PQ-WireGuard mesh...")
                 vpnWorker.post { startMeshLocked() }
                 return START_STICKY
@@ -334,11 +366,13 @@ class NexusVpnService : VpnService() {
             }
 
             meshRunning = true
+            isMeshActive = true
             lastStatusSummary = "active ($localOverlayIpv4 | $localOverlayIpv6)"
             File(meshDir(), "mesh-status.json").writeText(resp.toString(), Charsets.UTF_8)
             updateNotification("Nexus Mesh Active: $localNodeId ($localOverlayIpv4)")
             registerNetworkCallback()
-            scheduleResourceTelemetry()
+            registerOsResourceReceivers()
+            notifyStatusChanged()
             Log.i(TAG, "Nexus-IO embedded learner node ACTIVE: ${resp.toString()}")
         } catch (e: Exception) {
             failClosed("Exception starting Nexus mesh: ${e.message}")
@@ -498,19 +532,54 @@ class NexusVpnService : VpnService() {
         Log.i(TAG, "OS network transition ($event) -> re-protecting UDP socket & triggering STUN/roam")
         NexusNativeAbi.hostNotifyNetworkChanged(handle)
         pushMobileResources(transportOverride = null)
+        notifyStatusChanged()
     }
 
-    private fun scheduleResourceTelemetry() {
-        telemetryRunnable?.let { vpnWorker.removeCallbacks(it) }
-        val r = object : Runnable {
-            override fun run() {
+    /** Event-driven OS battery/power-save listener (zero periodic polling timer!). */
+    private fun registerOsResourceReceivers() {
+        unregisterOsResourceReceivers()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
                 if (!meshRunning) return
-                pushMobileResources(transportOverride = null)
-                vpnWorker.postDelayed(this, 15_000L)
+                val act = intent?.action ?: return
+                if (act == Intent.ACTION_BATTERY_CHANGED) {
+                    val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+                    val pct = if (level >= 0) (level * 100) / scale else -1
+                    val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                    val charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                        || status == BatteryManager.BATTERY_STATUS_FULL
+                    // Only push into Rust when battery crosses a 5% step or charging state flips
+                    val pctChanged = lastPushedBatteryPct < 0 || kotlin.math.abs(pct - lastPushedBatteryPct) >= 5
+                    if (!pctChanged && lastPushedCharging == charging) return
+                    lastPushedBatteryPct = pct
+                    lastPushedCharging = charging
+                }
+                vpnWorker.post {
+                    pushMobileResources(transportOverride = null)
+                    notifyStatusChanged()
+                }
             }
         }
-        telemetryRunnable = r
-        vpnWorker.postDelayed(r, 5_000L)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(receiver, filter)
+        }
+        osResourceReceiver = receiver
+        vpnWorker.post { pushMobileResources(transportOverride = null) }
+    }
+
+    private fun unregisterOsResourceReceivers() {
+        val r = osResourceReceiver ?: return
+        osResourceReceiver = null
+        try {
+            unregisterReceiver(r)
+        } catch (_: Exception) {}
     }
 
     private fun pushMobileResources(transportOverride: String?) {
@@ -634,19 +703,23 @@ class NexusVpnService : VpnService() {
             )
         } catch (_: Exception) {}
         stopMeshLocked("failed_closed")
+        notifyStatusChanged()
         stopSelf()
     }
 
     private fun stopMeshLocked(reason: String) {
         meshRunning = false
-        telemetryRunnable?.let { vpnWorker.removeCallbacks(it) }
-        telemetryRunnable = null
+        isMeshActive = false
+        unregisterOsResourceReceivers()
         unregisterNetworkCallback()
         val handle = NexusSharedHostRuntime.hostHandle
         if (handle > 0L) {
             NexusNativeAbi.hostStopMeshNode(handle)
         }
-        lastStatusSummary = "stopped ($reason)"
+        if (reason != "failed_closed") {
+            lastStatusSummary = "stopped ($reason)"
+        }
+        notifyStatusChanged()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {

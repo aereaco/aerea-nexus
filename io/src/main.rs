@@ -774,6 +774,16 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                     cfg.region = region;
                     cfg.cpu_cores = cpu_cores;
                     cfg.ram_mb = ram_mb;
+                    // Production event-driven watchdog defaults (avoid 500ms polling storms on WAN/mobile;
+                    // immediate reactions fire via OpenRaft/overlay/health Notify events).
+                    cfg.health_probe_interval_ms = parse_flag_value(&args[3..], "", "--health-probe-ms")
+                        .or_else(|| std::env::var("NEXUS_HEALTH_PROBE_MS").ok())
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .unwrap_or(15_000);
+                    cfg.node_dead_timeout_ms = parse_flag_value(&args[3..], "", "--node-dead-timeout-ms")
+                        .or_else(|| std::env::var("NEXUS_NODE_DEAD_TIMEOUT_MS").ok())
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .unwrap_or(45_000);
                     cfg.enable_wasm = enable_wasm;
                     cfg.wasm_slots = 4;
                     cfg.enable_container = enable_container;
