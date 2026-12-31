@@ -727,10 +727,10 @@ async fn install_leader_snapshot(
 /// inside this node's local `NexusDb` lazily on-demand (ONLY when `applied_index` or
 /// `peer_health` generation has changed since the last materialization — ZERO idle disk writes!).
 pub fn sync_system_tables_to_nexus_db(st: &Arc<DaemonState>) {
-    let Ok((last_applied_opt, applied)) = st.openraft.state_machine.read_applied_state() else {
+    let Ok(snap) = st.openraft.state_machine.read_applied_snapshot() else {
         return;
     };
-    let applied_idx = last_applied_opt.map(|l| l.index).unwrap_or(0);
+    let applied_idx = snap.last_applied.map(|l| l.index).unwrap_or(0);
     let dirty_gen = st
         .system_tables_dirty
         .load(std::sync::atomic::Ordering::Acquire);
@@ -742,6 +742,7 @@ pub fn sync_system_tables_to_nexus_db(st: &Arc<DaemonState>) {
     {
         return;
     }
+    let applied = snap.state.as_ref();
     let db: &NexusDb = &st.nexus_db;
 
     // 1. `sys::nodes` (live CPU + GPU + RAM + green + uptime + health)

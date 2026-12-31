@@ -1900,6 +1900,8 @@ pub fn start_embedded_mesh_node(
     // Mobile battery-safe event-driven watchdog cadence (reactions fire immediately via events)
     cfg.health_probe_interval_ms = 30_000;
     cfg.node_dead_timeout_ms = 60_000;
+    // Independent WAN/mobile OpenRaft timing (Android stays a non-voting learner)
+    cfg.raft_timing = crate::mesh::openraft_proto::OpenRaftTimingConfig::WAN_PRODUCTION;
     cfg.overlay_wg = true;
     cfg.overlay_wg_port = req.overlay_wg_port;
     cfg.overlay_wg_interface = req.overlay_wg_interface;

@@ -784,6 +784,28 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                         .or_else(|| std::env::var("NEXUS_NODE_DEAD_TIMEOUT_MS").ok())
                         .and_then(|v| v.parse::<u64>().ok())
                         .unwrap_or(45_000);
+                    // Independent OpenRaft WAN/mobile consensus timing (decoupled from health probes)
+                    let mut raft_timing =
+                        nexus_io::mesh::openraft_proto::OpenRaftTimingConfig::WAN_PRODUCTION;
+                    if let Some(hb) = parse_flag_value(&args[3..], "", "--raft-heartbeat-ms")
+                        .or_else(|| std::env::var("NEXUS_RAFT_HEARTBEAT_MS").ok())
+                        .and_then(|v| v.parse::<u64>().ok())
+                    {
+                        raft_timing.heartbeat_interval_ms = hb;
+                    }
+                    if let Some(emin) = parse_flag_value(&args[3..], "", "--raft-election-min-ms")
+                        .or_else(|| std::env::var("NEXUS_RAFT_ELECTION_MIN_MS").ok())
+                        .and_then(|v| v.parse::<u64>().ok())
+                    {
+                        raft_timing.election_timeout_min_ms = emin;
+                    }
+                    if let Some(emax) = parse_flag_value(&args[3..], "", "--raft-election-max-ms")
+                        .or_else(|| std::env::var("NEXUS_RAFT_ELECTION_MAX_MS").ok())
+                        .and_then(|v| v.parse::<u64>().ok())
+                    {
+                        raft_timing.election_timeout_max_ms = emax;
+                    }
+                    cfg.raft_timing = raft_timing.sanitized();
                     cfg.enable_wasm = enable_wasm;
                     cfg.wasm_slots = 4;
                     cfg.enable_container = enable_container;

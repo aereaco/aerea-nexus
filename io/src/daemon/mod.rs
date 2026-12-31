@@ -346,6 +346,8 @@ pub struct NodeDaemonConfig {
     pub health_probe_interval_ms: u64,
     /// Slice 2: Duration (ms) a peer must remain unreachable before autonomous healing triggers (default `3000`).
     pub node_dead_timeout_ms: u64,
+    /// Independent OpenRaft consensus timing (heartbeat & election timeouts, decoupled from health probes).
+    pub raft_timing: crate::mesh::openraft_proto::OpenRaftTimingConfig,
     /// Slice 1: Default HRW replication factor for distributed object storage PUTs (default `2`).
     pub storage_replication_factor: usize,
     /// Workstream 1: Optional PostgreSQL v3 wire-protocol TCP listen address (e.g. `127.0.0.1:5432`).
@@ -412,6 +414,7 @@ impl NodeDaemonConfig {
             inference_endpoint: None,
             health_probe_interval_ms: 500,
             node_dead_timeout_ms: 3_000,
+            raft_timing: crate::mesh::openraft_proto::OpenRaftTimingConfig::FAST_LOCAL,
             storage_replication_factor: 2,
             pgwire_addr: None,
             mysqlwire_addr: None,
@@ -766,8 +769,8 @@ impl DaemonState {
                 map.insert(k.clone(), v.clone());
             }
         }
-        if let Ok((_, applied)) = self.openraft.state_machine.read_applied_state() {
-            for n in applied.dynamic_cluster_nodes.values() {
+        if let Ok(snap) = self.openraft.state_machine.read_applied_snapshot() {
+            for n in snap.state.dynamic_cluster_nodes.values() {
                 map.insert(
                     n.node_id.clone(),
                     BootstrapNodeEntry {
@@ -1755,9 +1758,9 @@ async fn api_mesh_status(req: &mut Request, depot: &mut Depot, res: &mut Respons
             let active_cells: Vec<DeployedCellRecord> = st
                 .openraft
                 .state_machine
-                .read_applied_state()
-                .map(|(_, applied)| {
-                    applied
+                .read_applied_snapshot()
+                .map(|snap| {
+                    snap.state
                         .deployments
                         .values()
                         .filter_map(|d| {
@@ -1805,14 +1808,14 @@ async fn api_dispatch_intents(req: &mut Request, depot: &mut Depot, res: &mut Re
     {
         return;
     }
-    match st.openraft.state_machine.read_applied_state() {
-        Ok((last_applied, applied)) => {
+    match st.openraft.state_machine.read_applied_snapshot() {
+        Ok(snap) => {
             res.render(Json(serde_json::json!({
                 "ok": true,
-                "last_applied": last_applied.map(|l| l.index).unwrap_or(0),
-                "dispatch_intents": applied.dispatch_intents,
-                "reservations": applied.reservations,
-                "deployments": applied.deployments
+                "last_applied": snap.last_applied.map(|l| l.index).unwrap_or(0),
+                "dispatch_intents": snap.state.dispatch_intents,
+                "reservations": snap.state.reservations,
+                "deployments": snap.state.deployments
             })));
         }
         Err(e) => {
@@ -1852,8 +1855,8 @@ async fn api_daemon_metrics(req: &mut Request, depot: &mut Depot, res: &mut Resp
     let rep_objects = st
         .openraft
         .state_machine
-        .read_applied_state()
-        .map(|(_, s)| s.storage_objects.len() as u64)
+        .read_applied_snapshot()
+        .map(|s| s.state.storage_objects.len() as u64)
         .unwrap_or(0);
     let local_counts = st.cas.blobs().cached_storage_counts().await;
     let configured_peers = st.all_known_nodes().len() as u64;
@@ -2726,8 +2729,9 @@ pub async fn reconcile_dispatch_intents_once(st: &Arc<DaemonState>) -> Result<us
         return Ok(0);
     }
 
-    let (_, applied) = st.openraft.state_machine.read_applied_state()?;
-    let pending_ids: Vec<String> = applied
+    let snap = st.openraft.state_machine.read_applied_snapshot()?;
+    let pending_ids: Vec<String> = snap
+        .state
         .dispatch_intents
         .iter()
         .filter(|(id, intent)| {
@@ -2736,7 +2740,7 @@ pub async fn reconcile_dispatch_intents_once(st: &Arc<DaemonState>) -> Result<us
                 DispatchIntentState::Proposed
                     | DispatchIntentState::Preparing
                     | DispatchIntentState::Held
-            ) && applied.intent_specs.contains_key(*id)
+            ) && snap.state.intent_specs.contains_key(*id)
         })
         .map(|(id, _)| id.clone())
         .collect();
@@ -2904,15 +2908,122 @@ pub async fn reconcile_dispatch_intents_once(st: &Arc<DaemonState>) -> Result<us
     Ok(progressed)
 }
 
+fn dispatch_retry_backoff(attempt: u32) -> Duration {
+    const BACKOFF_MS: [u64; 6] = [250, 500, 1_000, 2_000, 5_000, 15_000];
+    let idx = (attempt as usize).min(BACKOFF_MS.len() - 1);
+    Duration::from_millis(BACKOFF_MS[idx])
+}
+
+/// Event-driven, self-healing dispatch reconciler:
+/// - Wakes immediately on `dispatch_notify`, durable `applied_gen` changes, or leadership acquisition.
+/// - Performs ZERO recurring scans when no pending non-terminal dispatch intents exist.
+/// - Schedules per-intent exponential backoff (`250ms -> 500ms -> 1s -> 2s -> 5s -> 15s`) whenever
+///   a durable intent remains pending after a transient host/network failure so work is never stranded.
 fn spawn_dispatch_reconciler(state: Arc<DaemonState>) -> tokio::task::JoinHandle<()> {
+    let mut metrics_rx = state.openraft.raft.metrics();
+    let mut applied_gen_rx = state.openraft.state_machine.subscribe_applied_generation();
+    let self_raft_id = state.raft_node_id;
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_millis(120));
+        let mut retry_attempts: BTreeMap<String, (u32, tokio::time::Instant)> = BTreeMap::new();
+        let mut last_leader = metrics_rx.borrow().current_leader;
+        let mut needs_run = true; // Initial startup scan of durable state
         loop {
-            tokio::select! {
-                _ = interval.tick() => {}
-                _ = state.dispatch_notify.notified() => {}
+            if needs_run {
+                needs_run = false;
+                let progressed = reconcile_dispatch_intents_once(&state).await.unwrap_or(0);
+                // Inspect durable committed snapshot (O(1) Arc clone) for any still-pending intents
+                let is_leader = metrics_rx.borrow().current_leader == Some(self_raft_id);
+                if !is_leader {
+                    retry_attempts.clear();
+                } else if let Ok(snap) = state.openraft.state_machine.read_applied_snapshot() {
+                    let pending_ids: Vec<String> = snap
+                        .state
+                        .dispatch_intents
+                        .iter()
+                        .filter(|(id, intent)| {
+                            matches!(
+                                intent.state,
+                                DispatchIntentState::Proposed
+                                    | DispatchIntentState::Preparing
+                                    | DispatchIntentState::Held
+                            ) && snap.state.intent_specs.contains_key(*id)
+                        })
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    retry_attempts.retain(|id, _| pending_ids.iter().any(|p| p == id));
+                    let now = tokio::time::Instant::now();
+                    for id in pending_ids {
+                        if progressed > 0 {
+                            retry_attempts.insert(id, (0, now + Duration::from_millis(100)));
+                        } else {
+                            let entry = retry_attempts.entry(id).or_insert((0, now));
+                            let delay = dispatch_retry_backoff(entry.0);
+                            entry.0 = entry.0.saturating_add(1);
+                            entry.1 = now + delay;
+                        }
+                    }
+                }
             }
-            let _ = reconcile_dispatch_intents_once(&state).await;
+
+            let next_retry = retry_attempts.values().map(|(_, dl)| *dl).min();
+            match next_retry {
+                Some(deadline) => {
+                    tokio::select! {
+                        _ = state.dispatch_notify.notified() => {
+                            needs_run = true;
+                        }
+                        res = applied_gen_rx.changed() => {
+                            if res.is_err() {
+                                break;
+                            }
+                            needs_run = true;
+                        }
+                        res = metrics_rx.changed() => {
+                            if res.is_err() {
+                                break;
+                            }
+                            let cur_leader = metrics_rx.borrow().current_leader;
+                            if cur_leader != last_leader {
+                                last_leader = cur_leader;
+                                retry_attempts.clear();
+                                if cur_leader == Some(self_raft_id) {
+                                    needs_run = true;
+                                }
+                            }
+                        }
+                        _ = tokio::time::sleep_until(deadline) => {
+                            needs_run = true;
+                        }
+                    }
+                }
+                None => {
+                    // ZERO pending dispatch intents -> block indefinitely with 0 idle wakeups!
+                    tokio::select! {
+                        _ = state.dispatch_notify.notified() => {
+                            needs_run = true;
+                        }
+                        res = applied_gen_rx.changed() => {
+                            if res.is_err() {
+                                break;
+                            }
+                            needs_run = true;
+                        }
+                        res = metrics_rx.changed() => {
+                            if res.is_err() {
+                                break;
+                            }
+                            let cur_leader = metrics_rx.borrow().current_leader;
+                            if cur_leader != last_leader {
+                                last_leader = cur_leader;
+                                retry_attempts.clear();
+                                if cur_leader == Some(self_raft_id) {
+                                    needs_run = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     })
 }
@@ -4532,10 +4643,11 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
     }
 
     // Start the embedded OpenRaft node (Iroh/QUIC production transport when configured, else TCP).
+    let raft_timing = cfg.raft_timing.sanitized();
     #[cfg(feature = "storage-p2p")]
     let openraft = if let Some(iroh_cfg) = cfg.iroh_transport.clone() {
         Arc::new(
-            OpenRaftDaemonHandle::start_iroh_on_shared_db(
+            OpenRaftDaemonHandle::start_iroh_on_shared_db_with_timing(
                 node_entry.raft_node_id,
                 state_db.clone(),
                 local_id.ed25519_privkey.clone(),
@@ -4544,31 +4656,34 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
                 iroh_cfg.peer_addrs,
                 iroh_cfg.peer_iroh_ids,
                 200,
+                raft_timing,
             )
             .await?,
         )
     } else {
         Arc::new(
-            OpenRaftDaemonHandle::start_tcp_on_shared_db(
+            OpenRaftDaemonHandle::start_tcp_on_shared_db_with_timing(
                 node_entry.raft_node_id,
                 &node_entry.raft_addr,
                 state_db.clone(),
                 local_id.ed25519_privkey.clone(),
                 initial_peer_pubkeys,
                 200,
+                raft_timing,
             )
             .await?,
         )
     };
     #[cfg(not(feature = "storage-p2p"))]
     let openraft = Arc::new(
-        OpenRaftDaemonHandle::start_tcp_on_shared_db(
+        OpenRaftDaemonHandle::start_tcp_on_shared_db_with_timing(
             node_entry.raft_node_id,
             &node_entry.raft_addr,
             state_db.clone(),
             local_id.ed25519_privkey.clone(),
             initial_peer_pubkeys,
             200,
+            raft_timing,
         )
         .await?,
     );
@@ -4597,35 +4712,41 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
     let boot_keys = bootstrap_keys.clone();
     let bootstrap_task = tokio::spawn(async move {
         if boot_node_id == min_raft_id {
-            // Wait until initialized (aborted cleanly on daemon shutdown) so staggered physical
-            // multi-machine deployments never give up before human operators start peer hosts.
+            // Bounded exponential backoff during initial cluster bootstrap (aborted cleanly on shutdown).
+            let mut init_backoff_ms = 150u64;
             loop {
                 if boot_raft.is_initialized().await.unwrap_or(false) {
                     break;
                 }
                 match boot_raft.initialize(boot_nodes.clone()).await {
                     Ok(()) => break,
-                    Err(_) => tokio::time::sleep(Duration::from_millis(150)).await,
+                    Err(_) => {
+                        tokio::time::sleep(Duration::from_millis(init_backoff_ms)).await;
+                        init_backoff_ms = (init_backoff_ms * 2).min(2_000);
+                    }
                 }
             }
         }
-        // Whichever node becomes leader commits any missing bootstrap keys into OpenRaft!
-        // Never time out after 15s: in real multi-machine deployments peers may come online minutes apart.
+        // Event-driven bootstrap key commitment: reacts immediately to leadership acquisition
+        // and durable `applied_gen` updates (ZERO 25ms polling on followers/mobile learners!).
+        let mut metrics_rx = boot_raft.metrics();
+        let mut applied_gen_rx = boot_sm.subscribe_applied_generation();
+        let mut enroll_backoff_ms = 200u64;
         loop {
             let existing = boot_sm
-                .read_applied_state()
-                .map(|(_, s)| s.key_registry.len())
+                .read_applied_snapshot()
+                .map(|s| s.state.key_registry.len())
                 .unwrap_or(0);
             if existing >= boot_keys.len() {
                 break;
             }
-            let m = boot_raft.metrics().borrow().clone();
-            if m.state == openraft::ServerState::Leader {
+            let is_leader = metrics_rx.borrow().state == openraft::ServerState::Leader;
+            if is_leader {
                 let mut all_ok = true;
                 for entry in &boot_keys {
                     let already_present = boot_sm
-                        .read_applied_state()
-                        .is_ok_and(|(_, s)| s.key_registry.contains_key(&entry.key_id));
+                        .read_applied_snapshot()
+                        .is_ok_and(|s| s.state.key_registry.contains_key(&entry.key_id));
                     if !already_present {
                         if boot_raft
                             .client_write(NexusRaftCommand::EnrollKey {
@@ -4641,8 +4762,39 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
                 if all_ok {
                     break;
                 }
+                // Bounded backoff retry on transient leader write failure, interruptible by state changes
+                let retry_sleep = tokio::time::sleep(Duration::from_millis(enroll_backoff_ms));
+                enroll_backoff_ms = (enroll_backoff_ms * 2).min(5_000);
+                tokio::select! {
+                    _ = retry_sleep => {}
+                    res = applied_gen_rx.changed() => {
+                        if res.is_err() {
+                            break;
+                        }
+                    }
+                    res = metrics_rx.changed() => {
+                        if res.is_err() {
+                            break;
+                        }
+                    }
+                }
+            } else {
+                // Non-leader (follower / mobile learner): block indefinitely with 0 wakeups until
+                // committed state updates or leadership changes!
+                enroll_backoff_ms = 200;
+                tokio::select! {
+                    res = applied_gen_rx.changed() => {
+                        if res.is_err() {
+                            break;
+                        }
+                    }
+                    res = metrics_rx.changed() => {
+                        if res.is_err() {
+                            break;
+                        }
+                    }
+                }
             }
-            tokio::time::sleep(Duration::from_millis(25)).await;
         }
     });
 

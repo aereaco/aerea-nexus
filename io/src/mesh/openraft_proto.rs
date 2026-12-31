@@ -2720,12 +2720,73 @@ pub async fn check_quorum_freshness(
     }
 }
 
+/// Immutable, shared in-memory snapshot of committed OpenRaft state (`Arc`-backed ZCZS read cache).
+/// `redb` remains the sole durable authority: new snapshots are published atomically ONLY AFTER
+/// `redb::WriteTransaction::commit()` succeeds in `apply()` / `install_snapshot()`, or when loaded
+/// from durable disk state during startup/recovery.
+#[derive(Debug, Clone)]
+pub struct AppliedStateSnapshot {
+    pub generation: u64,
+    pub last_applied: Option<LogId<u64>>,
+    pub last_membership: StoredMembership<u64, NexusRaftNode>,
+    pub state: Arc<NexusAppliedState>,
+}
+
+/// Independent OpenRaft consensus timing parameters (explicitly decoupled from health-probe intervals).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenRaftTimingConfig {
+    pub heartbeat_interval_ms: u64,
+    pub election_timeout_min_ms: u64,
+    pub election_timeout_max_ms: u64,
+}
+
+impl OpenRaftTimingConfig {
+    /// Fast timings for local/unit/integration tests.
+    pub const FAST_LOCAL: Self = Self {
+        heartbeat_interval_ms: 250,
+        election_timeout_min_ms: 900,
+        election_timeout_max_ms: 1_800,
+    };
+
+    /// WAN/mobile-resilient production defaults (1s heartbeat, 5s–10s election timeout).
+    pub const WAN_PRODUCTION: Self = Self {
+        heartbeat_interval_ms: 1_000,
+        election_timeout_min_ms: 5_000,
+        election_timeout_max_ms: 10_000,
+    };
+
+    /// Enforce OpenRaft invariants (`election_min >= 3 * heartbeat`, `election_max > election_min`).
+    pub fn sanitized(self) -> Self {
+        let hb = self.heartbeat_interval_ms.clamp(50, 10_000);
+        let min_e = self.election_timeout_min_ms.max(hb.saturating_mul(3));
+        let max_e = self
+            .election_timeout_max_ms
+            .max(min_e.saturating_add(hb.max(200)));
+        Self {
+            heartbeat_interval_ms: hb,
+            election_timeout_min_ms: min_e,
+            election_timeout_max_ms: max_e,
+        }
+    }
+}
+
+impl Default for OpenRaftTimingConfig {
+    fn default() -> Self {
+        Self::FAST_LOCAL
+    }
+}
+
 #[derive(Clone)]
 pub struct RedbRaftStateMachine {
     db: Arc<RedbDatabase>,
     peer_pubkeys: Arc<RwLock<BTreeMap<u64, String>>>,
     /// All usable (`Active` + `Rotating`) Ed25519 pubkeys per Raft node (supports zero-downtime key rotation).
     peer_all_pubkeys: Arc<RwLock<BTreeMap<u64, Vec<String>>>>,
+    /// Derived in-memory read cache of the latest durably committed `(last_applied, membership, state)`.
+    cached_snapshot: Arc<RwLock<Option<Arc<AppliedStateSnapshot>>>>,
+    /// Watch channel publishing monotonically increasing committed-state generations ONLY after
+    /// durable `redb` commit (preserves latest generation across notification coalescing).
+    applied_gen_tx: Arc<tokio::sync::watch::Sender<u64>>,
     #[cfg(feature = "storage-p2p")]
     peer_iroh_ids: Option<Arc<RwLock<BTreeMap<iroh::EndpointId, u64>>>>,
 }
@@ -2736,13 +2797,105 @@ impl RedbRaftStateMachine {
             .read()
             .map(|g| g.iter().map(|(k, v)| (*k, vec![v.clone()])).collect())
             .unwrap_or_default();
+        let (applied_gen_tx, _) = tokio::sync::watch::channel(0u64);
         Self {
             db,
             peer_pubkeys,
             peer_all_pubkeys: Arc::new(RwLock::new(initial_all)),
+            cached_snapshot: Arc::new(RwLock::new(None)),
+            applied_gen_tx: Arc::new(applied_gen_tx),
             #[cfg(feature = "storage-p2p")]
             peer_iroh_ids: None,
         }
+    }
+
+    /// Subscribe to committed applied-state generations (bumps strictly after durable `redb` commit).
+    pub fn subscribe_applied_generation(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.applied_gen_tx.subscribe()
+    }
+
+    /// Publish a durably committed snapshot into the in-memory ZCZS read cache and notify watchers.
+    fn publish_committed_snapshot(
+        &self,
+        last_applied: Option<LogId<u64>>,
+        last_membership: StoredMembership<u64, NexusRaftNode>,
+        state: NexusAppliedState,
+        bump_generation: bool,
+    ) -> Arc<AppliedStateSnapshot> {
+        let mut guard = self
+            .cached_snapshot
+            .write()
+            .unwrap_or_else(|p| p.into_inner());
+        let prev_gen = guard.as_ref().map(|s| s.generation).unwrap_or(0);
+        let next_gen = if bump_generation {
+            prev_gen.saturating_add(1)
+        } else {
+            prev_gen
+        };
+        let snap = Arc::new(AppliedStateSnapshot {
+            generation: next_gen,
+            last_applied,
+            last_membership,
+            state: Arc::new(state),
+        });
+        *guard = Some(snap.clone());
+        drop(guard);
+        if bump_generation {
+            let _ = self.applied_gen_tx.send_replace(next_gen);
+        }
+        snap
+    }
+
+    /// Zero-copy, zero-deserialization read of the latest durably committed applied-state snapshot.
+    /// Cold-loads durably from `redb` on first access after open/recovery; subsequent reads return
+    /// an `Arc<AppliedStateSnapshot>` clone with zero `redb` or JSON overhead.
+    pub fn read_applied_snapshot(&self) -> Result<Arc<AppliedStateSnapshot>> {
+        if let Ok(guard) = self.cached_snapshot.read() {
+            if let Some(ref snap) = *guard {
+                return Ok(snap.clone());
+            }
+        }
+        let (last_applied, last_membership, app_state) = self.load_meta_and_state_from_redb()?;
+        let mut guard = self
+            .cached_snapshot
+            .write()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(ref existing) = *guard {
+            return Ok(existing.clone());
+        }
+        let snap = Arc::new(AppliedStateSnapshot {
+            generation: 0,
+            last_applied,
+            last_membership,
+            state: Arc::new(app_state),
+        });
+        *guard = Some(snap.clone());
+        Ok(snap)
+    }
+
+    fn load_meta_and_state_from_redb(
+        &self,
+    ) -> Result<(
+        Option<LogId<u64>>,
+        StoredMembership<u64, NexusRaftNode>,
+        NexusAppliedState,
+    )> {
+        let rt = self.db.begin_read()?;
+        let meta = rt.open_table(SM_META)?;
+        let st = rt.open_table(SM_STATE)?;
+        let last_applied = match meta.get("last_applied")? {
+            Some(g) => serde_json::from_slice(g.value())?,
+            None => None,
+        };
+        let last_membership = match meta.get("last_membership")? {
+            Some(g) => serde_json::from_slice(g.value())?,
+            None => StoredMembership::default(),
+        };
+        let app_state = match st.get("app_state")? {
+            Some(g) => serde_json::from_slice(g.value())?,
+            None => NexusAppliedState::default(),
+        };
+        Ok((last_applied, last_membership, app_state))
     }
 
     pub fn with_peer_all_pubkeys(
@@ -2767,11 +2920,12 @@ impl RedbRaftStateMachine {
     }
 
     pub fn read_applied_state(&self) -> Result<(Option<LogId<u64>>, NexusAppliedState)> {
-        let (last_applied, _, app_state) = self.read_applied_state_with_membership()?;
-        Ok((last_applied, app_state))
+        let snap = self.read_applied_snapshot()?;
+        Ok((snap.last_applied, (*snap.state).clone()))
     }
 
-    /// Read `(last_applied, last_membership, app_state)` atomically in one `redb` read snapshot.
+    /// Read `(last_applied, last_membership, app_state)` atomically from the committed snapshot cache
+    /// (backed durably by `redb` on cold start/recovery).
     pub fn read_applied_state_with_membership(
         &self,
     ) -> Result<(
@@ -2779,22 +2933,12 @@ impl RedbRaftStateMachine {
         StoredMembership<u64, NexusRaftNode>,
         NexusAppliedState,
     )> {
-        let rt = self.db.begin_read()?;
-        let meta = rt.open_table(SM_META)?;
-        let st = rt.open_table(SM_STATE)?;
-        let last_applied = match meta.get("last_applied")? {
-            Some(g) => serde_json::from_slice(g.value())?,
-            None => None,
-        };
-        let last_membership = match meta.get("last_membership")? {
-            Some(g) => serde_json::from_slice(g.value())?,
-            None => StoredMembership::default(),
-        };
-        let app_state = match st.get("app_state")? {
-            Some(g) => serde_json::from_slice(g.value())?,
-            None => NexusAppliedState::default(),
-        };
-        Ok((last_applied, last_membership, app_state))
+        let snap = self.read_applied_snapshot()?;
+        Ok((
+            snap.last_applied,
+            snap.last_membership.clone(),
+            (*snap.state).clone(),
+        ))
     }
 
     /// Rebuild authorized peer pubkeys (AND Iroh EndpointIds when `storage-p2p` is active)
@@ -2938,10 +3082,15 @@ impl RaftSnapshotBuilder<NexusRaftTypeConfig> for RedbRaftStateMachine {
     ) -> std::result::Result<Snapshot<NexusRaftTypeConfig>, StorageError<u64>> {
         let this = self.clone();
         tokio::task::spawn_blocking(move || {
-            let (last_applied, last_membership, app_state) = this.load_meta_and_state()?;
-            let snapshot_bytes =
-                VerifiedSnapshotBlob::create(last_applied, last_membership.clone(), app_state)
-                    .map_err(storage_write_err)?;
+            let snap = this.read_applied_snapshot().map_err(storage_read_err)?;
+            let last_applied = snap.last_applied;
+            let last_membership = snap.last_membership.clone();
+            let snapshot_bytes = VerifiedSnapshotBlob::create(
+                last_applied,
+                last_membership.clone(),
+                (*snap.state).clone(),
+            )
+            .map_err(storage_write_err)?;
             let snap_id = format!(
                 "snap-{}-{}",
                 last_applied.map(|l| l.index).unwrap_or(0),
@@ -2981,8 +3130,11 @@ impl RaftStateMachine<NexusRaftTypeConfig> for RedbRaftStateMachine {
         &mut self,
     ) -> std::result::Result<(Option<LogId<u64>>, StoredMembership<u64, NexusRaftNode>), StorageError<u64>>
     {
+        // Always load directly from authoritative durable `redb` on startup/recovery and seed cache.
         let (last_applied, last_membership, app_state) = self.load_meta_and_state_async().await?;
-        self.rebuild_peer_pubkeys_post_commit(&last_membership, &app_state);
+        let snap =
+            self.publish_committed_snapshot(last_applied, last_membership.clone(), app_state, false);
+        self.rebuild_peer_pubkeys_post_commit(&snap.last_membership, &snap.state);
         Ok((last_applied, last_membership))
     }
 
@@ -2994,8 +3146,17 @@ impl RaftStateMachine<NexusRaftTypeConfig> for RedbRaftStateMachine {
         I: IntoIterator<Item = Entry<NexusRaftTypeConfig>> + OptionalSend,
         I::IntoIter: OptionalSend,
     {
-        let (mut last_applied, mut last_membership, mut app_state) =
-            self.load_meta_and_state_async().await?;
+        let (mut last_applied, mut last_membership, mut app_state) = if let Some(snap) =
+            self.cached_snapshot.read().ok().and_then(|g| g.clone())
+        {
+            (
+                snap.last_applied,
+                snap.last_membership.clone(),
+                (*snap.state).clone(),
+            )
+        } else {
+            self.load_meta_and_state_async().await?
+        };
         let mut responses = Vec::new();
         let mut auth_state_changed = false;
 
@@ -3069,9 +3230,11 @@ impl RaftStateMachine<NexusRaftTypeConfig> for RedbRaftStateMachine {
         .await
         .map_err(storage_write_err)??;
 
-        // Update in-memory peer authorization map ONLY AFTER durable redb commit succeeded!
+        // Publish immutable snapshot cache + bump applied generation + update peer authorization
+        // STRICTLY AFTER durable `redb` commit succeeded!
+        let snap = self.publish_committed_snapshot(last_applied, last_membership, app_state, true);
         if auth_state_changed {
-            self.rebuild_peer_pubkeys_post_commit(&last_membership, &app_state);
+            self.rebuild_peer_pubkeys_post_commit(&snap.last_membership, &snap.state);
         }
 
         Ok(responses)
@@ -3137,8 +3300,15 @@ impl RaftStateMachine<NexusRaftTypeConfig> for RedbRaftStateMachine {
         .await
         .map_err(storage_write_err)??;
 
-        // Rebuild peer authorization map ONLY AFTER snapshot durably committed!
-        self.rebuild_peer_pubkeys_post_commit(&meta.last_membership, &verified.state);
+        // Publish immutable snapshot cache + bump applied generation + rebuild peer authorization
+        // STRICTLY AFTER snapshot durably committed!
+        let snap = self.publish_committed_snapshot(
+            meta.last_log_id,
+            meta.last_membership.clone(),
+            verified.state,
+            true,
+        );
+        self.rebuild_peer_pubkeys_post_commit(&snap.last_membership, &snap.state);
         Ok(())
     }
 
@@ -4925,7 +5095,7 @@ pub struct OpenRaftDaemonHandle {
 
 impl OpenRaftDaemonHandle {
     /// Start an embedded OpenRaft runtime on the daemon's shared `Arc<RedbDatabase>` using
-    /// authenticated TCP transport (minimal `core` profile or when Iroh endpoints aren't provisioned).
+    /// authenticated TCP transport (defaults to `OpenRaftTimingConfig::FAST_LOCAL`).
     pub async fn start_tcp_on_shared_db(
         node_id: u64,
         listen_addr: &str,
@@ -4934,7 +5104,31 @@ impl OpenRaftDaemonHandle {
         initial_peer_pubkeys: BTreeMap<u64, String>,
         snapshot_threshold: u64,
     ) -> Result<Self> {
+        Self::start_tcp_on_shared_db_with_timing(
+            node_id,
+            listen_addr,
+            db,
+            local_sk_b64,
+            initial_peer_pubkeys,
+            snapshot_threshold,
+            OpenRaftTimingConfig::FAST_LOCAL,
+        )
+        .await
+    }
+
+    /// Start an embedded OpenRaft runtime on the daemon's shared `Arc<RedbDatabase>` using
+    /// authenticated TCP transport with explicit consensus timing configuration.
+    pub async fn start_tcp_on_shared_db_with_timing(
+        node_id: u64,
+        listen_addr: &str,
+        db: Arc<RedbDatabase>,
+        local_sk_b64: String,
+        initial_peer_pubkeys: BTreeMap<u64, String>,
+        snapshot_threshold: u64,
+        timing: OpenRaftTimingConfig,
+    ) -> Result<Self> {
         ensure_raft_tables(&db)?;
+        let timing = timing.sanitized();
         let peer_pubkeys = Arc::new(RwLock::new(initial_peer_pubkeys.clone()));
         let peer_all_pubkeys = Arc::new(RwLock::new(
             initial_peer_pubkeys
@@ -4951,9 +5145,9 @@ impl OpenRaftDaemonHandle {
             .with_peer_all_pubkeys(peer_all_pubkeys.clone());
 
         let mut cfg = openraft::Config {
-            heartbeat_interval: 250,
-            election_timeout_min: 900,
-            election_timeout_max: 1_800,
+            heartbeat_interval: timing.heartbeat_interval_ms,
+            election_timeout_min: timing.election_timeout_min_ms,
+            election_timeout_max: timing.election_timeout_max_ms,
             max_payload_entries: 16,
             snapshot_max_chunk_size: 128 * 1024,
             snapshot_policy: openraft::SnapshotPolicy::LogsSinceLast(snapshot_threshold.max(10)),
@@ -5007,7 +5201,7 @@ impl OpenRaftDaemonHandle {
     }
 
     /// Start an embedded OpenRaft runtime on the daemon's shared `Arc<RedbDatabase>` over
-    /// **production encrypted mutual-identity Iroh/QUIC** (`IrohOpenRaftProtocol` + `IrohRaftNetworkFactory`).
+    /// **production encrypted mutual-identity Iroh/QUIC** (defaults to `OpenRaftTimingConfig::FAST_LOCAL`).
     #[cfg(feature = "storage-p2p")]
     #[allow(clippy::too_many_arguments)]
     pub async fn start_iroh_on_shared_db(
@@ -5020,7 +5214,36 @@ impl OpenRaftDaemonHandle {
         initial_peer_iroh_ids: BTreeMap<iroh::EndpointId, u64>,
         snapshot_threshold: u64,
     ) -> Result<Self> {
+        Self::start_iroh_on_shared_db_with_timing(
+            node_id,
+            db,
+            local_sk_b64,
+            endpoint,
+            initial_peer_pubkeys,
+            initial_peer_addrs,
+            initial_peer_iroh_ids,
+            snapshot_threshold,
+            OpenRaftTimingConfig::FAST_LOCAL,
+        )
+        .await
+    }
+
+    /// Start an embedded OpenRaft runtime over Iroh/QUIC with explicit consensus timing configuration.
+    #[cfg(feature = "storage-p2p")]
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_iroh_on_shared_db_with_timing(
+        node_id: u64,
+        db: Arc<RedbDatabase>,
+        local_sk_b64: String,
+        endpoint: iroh::Endpoint,
+        initial_peer_pubkeys: BTreeMap<u64, String>,
+        initial_peer_addrs: BTreeMap<u64, iroh::EndpointAddr>,
+        initial_peer_iroh_ids: BTreeMap<iroh::EndpointId, u64>,
+        snapshot_threshold: u64,
+        timing: OpenRaftTimingConfig,
+    ) -> Result<Self> {
         ensure_raft_tables(&db)?;
+        let timing = timing.sanitized();
         let peer_pubkeys = Arc::new(RwLock::new(initial_peer_pubkeys.clone()));
         let peer_all_pubkeys = Arc::new(RwLock::new(
             initial_peer_pubkeys
@@ -5040,9 +5263,9 @@ impl OpenRaftDaemonHandle {
             .with_peer_iroh_ids(peer_iroh_ids.clone());
 
         let mut cfg = openraft::Config {
-            heartbeat_interval: 250,
-            election_timeout_min: 900,
-            election_timeout_max: 1_800,
+            heartbeat_interval: timing.heartbeat_interval_ms,
+            election_timeout_min: timing.election_timeout_min_ms,
+            election_timeout_max: timing.election_timeout_max_ms,
             max_payload_entries: 16,
             snapshot_max_chunk_size: 128 * 1024,
             snapshot_policy: openraft::SnapshotPolicy::LogsSinceLast(snapshot_threshold.max(10)),
@@ -5356,6 +5579,112 @@ mod stage4_raft_wire_tests {
         for h in handles {
             h.shutdown().await;
         }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn phase3_applied_state_snapshot_cache_consistency_watch_and_recovery() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "nexus_phase3_snap_cache_{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let db_path = tmp_dir.join("state.db");
+        let (sk, pk) = nexus_db::auth::ed25519_generate_keypair();
+
+        // 1. Start single-node OpenRaft with explicit WAN timing config
+        let timing = OpenRaftTimingConfig {
+            heartbeat_interval_ms: 150,
+            election_timeout_min_ms: 500,
+            election_timeout_max_ms: 900,
+        };
+        let sanitized = timing.sanitized();
+        assert_eq!(sanitized.heartbeat_interval_ms, 150);
+        assert!(sanitized.election_timeout_min_ms >= 450);
+
+        {
+            let db = open_raft_redb(&db_path).unwrap();
+            let mut pks = BTreeMap::new();
+            pks.insert(1, pk.clone());
+            let h = OpenRaftDaemonHandle::start_tcp_on_shared_db_with_timing(
+                1,
+                "127.0.0.1:0",
+                db,
+                sk.clone(),
+                pks,
+                20,
+                sanitized,
+            )
+            .await
+            .unwrap();
+            let mut members = BTreeMap::new();
+            members.insert(
+                1,
+                NexusRaftNode {
+                    node_id_str: "node-1".into(),
+                    addr: h.raft_listen_addr.clone(),
+                    ed25519_pubkey: pk.clone(),
+                    iroh_endpoint_id: None,
+                },
+            );
+            h.raft.initialize(members).await.unwrap();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            while tokio::time::Instant::now() < deadline {
+                if h.raft.metrics().borrow().state == openraft::ServerState::Leader {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+
+            let mut gen_rx = h.state_machine.subscribe_applied_generation();
+            let gen_before = *gen_rx.borrow();
+            let snap_before = h.state_machine.read_applied_snapshot().unwrap();
+
+            // Commit a durable command and verify watch generation advances + Arc snapshot matches redb
+            h.raft
+                .client_write(NexusRaftCommand::RevokeKey {
+                    key_id: "revoked-key-1".into(),
+                    reason: "phase3-test".into(),
+                })
+                .await
+                .unwrap();
+
+            tokio::time::timeout(Duration::from_secs(2), gen_rx.changed())
+                .await
+                .expect("applied generation watch must fire after durable commit")
+                .unwrap();
+            let gen_after = *gen_rx.borrow();
+            assert!(gen_after > gen_before);
+
+            // Concurrent readers must see identical immutable Arc pointer (ZCZS) and exact committed state
+            let snap_a = h.state_machine.read_applied_snapshot().unwrap();
+            let snap_b = h.state_machine.read_applied_snapshot().unwrap();
+            assert!(Arc::ptr_eq(&snap_a, &snap_b));
+            assert!(!Arc::ptr_eq(&snap_before, &snap_a));
+            assert!(snap_a.state.revoked_keys.contains_key("revoked-key-1"));
+
+            // Verify durable redb authority matches cached snapshot identically
+            let (disk_la, _, disk_state) = h.state_machine.load_meta_and_state_from_redb().unwrap();
+            assert_eq!(disk_la, snap_a.last_applied);
+            assert_eq!(
+                disk_state.revoked_keys.contains_key("revoked-key-1"),
+                snap_a.state.revoked_keys.contains_key("revoked-key-1")
+            );
+
+            h.shutdown().await;
+        }
+
+        // 2. Restart fresh RedbRaftStateMachine from disk -> cold recovery MUST restore committed state
+        {
+            let db = open_raft_redb(&db_path).unwrap();
+            let sm = RedbRaftStateMachine::new(db, Arc::new(RwLock::new(BTreeMap::new())));
+            let recovered = sm.read_applied_snapshot().unwrap();
+            assert!(
+                recovered.state.revoked_keys.contains_key("revoked-key-1"),
+                "Cold recovery after restart must hydrate snapshot cache from durable redb"
+            );
+        }
+
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }
