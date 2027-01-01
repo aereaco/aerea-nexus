@@ -20,12 +20,131 @@ use crate::storage::{
     PREFIX_BUCKET_META, PREFIX_CHANGEFEED, PREFIX_EDGE_IN, PREFIX_EDGE_OUT, PREFIX_EVENT_META,
     PREFIX_FIELD_META, PREFIX_FTS, PREFIX_FUNCTION_META, PREFIX_INDEX, PREFIX_INDEX_META,
     PREFIX_MODULE_META, PREFIX_PARAM_META, PREFIX_RECORD, PREFIX_SEQUENCE_META, PREFIX_TABLE_META,
-    PREFIX_USER_META, PREFIX_VEC, PREFIX_VEC_GRAPH, PREFIX_VERSION,
+    PREFIX_USER_META, PREFIX_VEC, PREFIX_VEC_GRAPH, PREFIX_VERSION, PREFIX_VERSION_META,
 };
 use crate::value::Value;
 
-/// Default bounded MVCC version history per user record (configurable via `NexusDb::set_mvcc_max_versions`).
+/// Default bounded MVCC version history per user record (configurable via `NexusDb::set_mvcc_max_versions`
+/// or `[database] mvcc_max_versions` in `nexus.toml`).
 pub const DEFAULT_MVCC_MAX_VERSIONS: u64 = 64;
+/// Upper bound for finite per-record MVCC retention limits (use `None` / `"unlimited"` for unbounded audit history).
+pub const MAX_CONFIGURABLE_MVCC_VERSIONS: u64 = 1_000_000;
+
+/// Validate a configured per-record MVCC retention policy (`Some(0..=1_000_000)` or `None` for unlimited).
+pub fn validate_mvcc_max_versions(limit: Option<u64>) -> Result<Option<u64>> {
+    match limit {
+        None => Ok(None),
+        Some(n) if n <= MAX_CONFIGURABLE_MVCC_VERSIONS => Ok(Some(n)),
+        Some(n) => Err(anyhow!(
+            "Invalid mvcc_max_versions {}: expected 0..={} or \"unlimited\"",
+            n,
+            MAX_CONFIGURABLE_MVCC_VERSIONS
+        )),
+    }
+}
+
+/// Parse an MVCC retention value from CLI/env/config text (`"unlimited"` or integer `0..=1_000_000`).
+pub fn parse_mvcc_max_versions(raw: &str) -> Result<Option<u64>> {
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("unlimited") || trimmed.eq_ignore_ascii_case("none") {
+        return Ok(None);
+    }
+    let parsed = trimmed.parse::<u64>().map_err(|_| {
+        anyhow!(
+            "Invalid mvcc_max_versions '{}': expected non-negative integer (0..={}) or \"unlimited\"",
+            raw,
+            MAX_CONFIGURABLE_MVCC_VERSIONS
+        )
+    })?;
+    validate_mvcc_max_versions(Some(parsed))
+}
+
+const MVCC_META_MAGIC: [u8; 4] = *b"NXMV";
+const MVCC_META_FORMAT_VERSION: u8 = 1;
+const MVCC_META_ENCODED_LEN: usize = 38;
+const MVCC_FLAG_HISTORY_DISABLED: u8 = 0x01;
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Per-record MVCC retention & lifecycle metadata stored under `PREFIX_VERSION_META`.
+/// Enables strict 4-state historical queries (`VERSION <seq>`):
+/// 1. Record did not yet exist at `<seq>` (`seq < first_seq`)
+/// 2. Record version was pruned by retention (`first_seq <= seq <= pruned_through_seq`, or history disabled)
+/// 3. Record was later deleted, but its historical state at `<seq>` remains available
+/// 4. Corrupt or incomplete MVCC history (fail closed)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MvccRecordMeta {
+    flags: u8,
+    first_seq: u64,
+    latest_seq: u64,
+    pruned_through_seq: u64,
+}
+
+impl MvccRecordMeta {
+    fn encode(&self) -> [u8; MVCC_META_ENCODED_LEN] {
+        let mut out = [0u8; MVCC_META_ENCODED_LEN];
+        out[0..4].copy_from_slice(&MVCC_META_MAGIC);
+        out[4] = MVCC_META_FORMAT_VERSION;
+        out[5] = self.flags;
+        out[6..14].copy_from_slice(&self.first_seq.to_le_bytes());
+        out[14..22].copy_from_slice(&self.latest_seq.to_le_bytes());
+        out[22..30].copy_from_slice(&self.pruned_through_seq.to_le_bytes());
+        let csum = fnv1a_64(&out[0..30]);
+        out[30..38].copy_from_slice(&csum.to_le_bytes());
+        out
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() != MVCC_META_ENCODED_LEN {
+            return Err(anyhow!(
+                "MVCC history corruption: invalid metadata length {} (expected {})",
+                bytes.len(),
+                MVCC_META_ENCODED_LEN
+            ));
+        }
+        if bytes[0..4] != MVCC_META_MAGIC {
+            return Err(anyhow!("MVCC history corruption: invalid metadata magic"));
+        }
+        if bytes[4] != MVCC_META_FORMAT_VERSION {
+            return Err(anyhow!(
+                "MVCC history corruption: unsupported metadata format version {}",
+                bytes[4]
+            ));
+        }
+        let expected_csum = u64::from_le_bytes(bytes[30..38].try_into().unwrap());
+        let actual_csum = fnv1a_64(&bytes[0..30]);
+        if expected_csum != actual_csum {
+            return Err(anyhow!(
+                "MVCC history corruption: metadata checksum mismatch"
+            ));
+        }
+        let flags = bytes[5];
+        let first_seq = u64::from_le_bytes(bytes[6..14].try_into().unwrap());
+        let latest_seq = u64::from_le_bytes(bytes[14..22].try_into().unwrap());
+        let pruned_through_seq = u64::from_le_bytes(bytes[22..30].try_into().unwrap());
+        if first_seq == 0 || latest_seq < first_seq || pruned_through_seq > latest_seq {
+            return Err(anyhow!(
+                "MVCC history corruption: inconsistent metadata bounds (first={}, latest={}, pruned_through={})",
+                first_seq,
+                latest_seq,
+                pruned_through_seq
+            ));
+        }
+        Ok(Self {
+            flags,
+            first_seq,
+            latest_seq,
+            pruned_through_seq,
+        })
+    }
+}
 
 const MAX_EXPR_DEPTH: u16 = 64;
 
@@ -274,6 +393,17 @@ impl<'a> ExecContext<'a> {
         Ok(best)
     }
 
+    fn scan_prefix_keys_raw(&self, prefix: &[u8]) -> Result<Vec<Vec<u8>>> {
+        if self.tx_overlay.is_some() {
+            return Ok(self
+                .scan_prefix_raw(prefix)?
+                .into_iter()
+                .map(|(k, _)| k)
+                .collect());
+        }
+        self.storage.scan_prefix_keys(prefix, usize::MAX)
+    }
+
     fn next_monotonic_seq(&self, prefix: &[u8]) -> Result<u64> {
         let Some(last_key) = self.last_key_with_prefix_raw(prefix)? else {
             return Ok(1);
@@ -514,62 +644,223 @@ impl<'a> ExecContext<'a> {
         let (tb, id_opt) = self.resolve_target(target)?;
 
         if let Some(ver) = version {
-            let ver_pfx = encode_key(PREFIX_VERSION, &[&self.ns, &self.db, &tb]);
-            let mut by_id: BTreeMap<String, Value> = BTreeMap::new();
-            let mut min_seq_by_id: BTreeMap<String, u64> = BTreeMap::new();
-            for (k_bytes, raw) in self.scan_prefix_raw(&ver_pfx)? {
-                let tail = &k_bytes[ver_pfx.len()..];
-                let parts: Vec<String> = tail
-                    .split(|&b| b == 0x00)
-                    .filter(|p| !p.is_empty())
-                    .map(|p| String::from_utf8_lossy(p).to_string())
-                    .collect();
-                if parts.len() >= 2 {
-                    let rec_id = &parts[0];
-                    if let Some(ref want_id) = id_opt {
-                        if want_id != rec_id {
-                            continue;
-                        }
-                    }
-                    if let Ok(seq) = parts[1].parse::<u64>() {
-                        min_seq_by_id
-                            .entry(rec_id.clone())
-                            .and_modify(|m| {
-                                if seq < *m {
-                                    *m = seq;
-                                }
-                            })
-                            .or_insert(seq);
-                        if seq <= ver {
-                            if let Ok(v) = decode_value(&raw) {
-                                by_id.insert(rec_id.clone(), v);
-                            }
-                        }
-                    }
-                }
-            }
-            if by_id.is_empty() {
-                if let Some((pruned_id, oldest)) =
-                    min_seq_by_id.iter().find(|(_, &oldest)| ver < oldest)
-                {
-                    let policy_desc = match self.mvcc_max_versions {
-                        Some(n) => format!("max_versions={}", n),
-                        None => "unlimited".to_string(),
-                    };
+            let policy_desc = match self.mvcc_max_versions {
+                Some(n) => format!("max_versions={}", n),
+                None => "unlimited".to_string(),
+            };
+
+            let meta_pfx = encode_key(PREFIX_VERSION_META, &[&self.ns, &self.db, &tb]);
+            let mut meta_by_id: BTreeMap<String, MvccRecordMeta> = BTreeMap::new();
+            for (k_bytes, raw) in self.scan_prefix_raw(&meta_pfx)? {
+                let tail = &k_bytes[meta_pfx.len()..];
+                let parts: Vec<&[u8]> = tail.split(|&b| b == 0x00).filter(|p| !p.is_empty()).collect();
+                if parts.len() != 1 {
                     return Err(anyhow!(
-                        "Historical version {} for '{}:{}' was pruned by MVCC retention policy (oldest retained version: {}, {})",
-                        ver,
-                        tb,
-                        pruned_id,
-                        oldest,
-                        policy_desc
+                        "MVCC history corruption: malformed version metadata key in table '{}'",
+                        tb
                     ));
                 }
+                let rec_id = std::str::from_utf8(parts[0]).map_err(|_| {
+                    anyhow!(
+                        "MVCC history corruption: non-UTF8 record id in version metadata for table '{}'",
+                        tb
+                    )
+                })?;
+                if let Some(ref want_id) = id_opt {
+                    if want_id != rec_id {
+                        continue;
+                    }
+                }
+                let meta = MvccRecordMeta::decode(&raw).map_err(|e| {
+                    anyhow!("{} for '{}:{}'", e, tb, rec_id)
+                })?;
+                meta_by_id.insert(rec_id.to_string(), meta);
             }
-            return Ok((
-                format!("VersionScan({}@v{})", tb, ver),
-                by_id.into_values().collect(),
-            ));
+
+            let ver_pfx = encode_key(PREFIX_VERSION, &[&self.ns, &self.db, &tb]);
+            let mut versions_by_id: BTreeMap<String, BTreeMap<u64, Value>> = BTreeMap::new();
+            for (k_bytes, raw) in self.scan_prefix_raw(&ver_pfx)? {
+                let tail = &k_bytes[ver_pfx.len()..];
+                let parts: Vec<&[u8]> = tail.split(|&b| b == 0x00).filter(|p| !p.is_empty()).collect();
+                if parts.len() != 2 {
+                    return Err(anyhow!(
+                        "MVCC history corruption: malformed version key in table '{}'",
+                        tb
+                    ));
+                }
+                let rec_id = std::str::from_utf8(parts[0]).map_err(|_| {
+                    anyhow!(
+                        "MVCC history corruption: non-UTF8 record id in version key for table '{}'",
+                        tb
+                    )
+                })?;
+                if let Some(ref want_id) = id_opt {
+                    if want_id != rec_id {
+                        continue;
+                    }
+                }
+                let seq_str = std::str::from_utf8(parts[1]).map_err(|_| {
+                    anyhow!(
+                        "MVCC history corruption: non-UTF8 sequence key for '{}:{}'",
+                        tb,
+                        rec_id
+                    )
+                })?;
+                let seq = seq_str.parse::<u64>().map_err(|_| {
+                    anyhow!(
+                        "MVCC history corruption: invalid sequence '{}' for '{}:{}'",
+                        seq_str,
+                        tb,
+                        rec_id
+                    )
+                })?;
+                let decoded = decode_value(&raw).map_err(|e| {
+                    anyhow!(
+                        "MVCC history corruption: failed decoding version {} for '{}:{}': {}",
+                        seq,
+                        tb,
+                        rec_id,
+                        e
+                    )
+                })?;
+                versions_by_id
+                    .entry(rec_id.to_string())
+                    .or_default()
+                    .insert(seq, decoded);
+            }
+
+            let mut all_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+            all_ids.extend(meta_by_id.keys().cloned());
+            all_ids.extend(versions_by_id.keys().cloned());
+
+            let mut rows = Vec::new();
+            for rec_id in all_ids {
+                let retained = versions_by_id.get(&rec_id);
+                if let Some(meta) = meta_by_id.get(&rec_id) {
+                    if meta.flags & MVCC_FLAG_HISTORY_DISABLED != 0 {
+                        if ver < meta.first_seq {
+                            // State 1: record did not yet exist at `ver`.
+                            continue;
+                        }
+                        // State 2: history recording was disabled by retention policy (`mvcc_max_versions=0`).
+                        return Err(anyhow!(
+                            "Historical version {} for '{}:{}' was pruned or disabled by MVCC retention policy ({})",
+                            ver,
+                            tb,
+                            rec_id,
+                            policy_desc
+                        ));
+                    }
+
+                    let expected_oldest = if meta.pruned_through_seq >= meta.first_seq {
+                        meta.pruned_through_seq.saturating_add(1)
+                    } else {
+                        meta.first_seq
+                    };
+
+                    // State 4: verify retained history is complete relative to authoritative metadata.
+                    if meta.latest_seq >= expected_oldest {
+                        let Some(vers) = retained else {
+                            return Err(anyhow!(
+                                "MVCC history corruption: missing retained versions {}..={} for '{}:{}'",
+                                expected_oldest,
+                                meta.latest_seq,
+                                tb,
+                                rec_id
+                            ));
+                        };
+                        let Some(&min_seq) = vers.keys().next() else {
+                            return Err(anyhow!(
+                                "MVCC history corruption: empty retained version set for '{}:{}'",
+                                tb,
+                                rec_id
+                            ));
+                        };
+                        let Some(&max_seq) = vers.keys().next_back() else {
+                            return Err(anyhow!(
+                                "MVCC history corruption: empty retained version set for '{}:{}'",
+                                tb,
+                                rec_id
+                            ));
+                        };
+                        if min_seq != expected_oldest || max_seq != meta.latest_seq {
+                            return Err(anyhow!(
+                                "MVCC history corruption: incomplete retained versions for '{}:{}' (expected {}..={}, found {}..={})",
+                                tb,
+                                rec_id,
+                                expected_oldest,
+                                meta.latest_seq,
+                                min_seq,
+                                max_seq
+                            ));
+                        }
+                    }
+
+                    // State 1: record did not yet exist at `ver`.
+                    if ver < meta.first_seq {
+                        continue;
+                    }
+                    // State 2: requested version was genuinely pruned by retention policy.
+                    if ver <= meta.pruned_through_seq {
+                        return Err(anyhow!(
+                            "Historical version {} for '{}:{}' was pruned by MVCC retention policy (oldest retained version: {}, {})",
+                            ver,
+                            tb,
+                            rec_id,
+                            expected_oldest,
+                            policy_desc
+                        ));
+                    }
+
+                    // State 3 (and normal retained read): locate latest version `<= ver`.
+                    let Some(vers) = retained else {
+                        return Err(anyhow!(
+                            "MVCC history corruption: retained version data missing for '{}:{}' at version {}",
+                            tb,
+                            rec_id,
+                            ver
+                        ));
+                    };
+                    let Some((_, val)) = vers.range(..=ver).next_back() else {
+                        return Err(anyhow!(
+                            "MVCC history corruption: no retained entry <= {} for '{}:{}' despite first_seq={}",
+                            ver,
+                            tb,
+                            rec_id,
+                            meta.first_seq
+                        ));
+                    };
+                    // A `Value::None` tombstone indicates the record had been deleted at or before `ver`.
+                    if !matches!(val, Value::None) {
+                        rows.push(val.clone());
+                    }
+                } else if let Some(vers) = retained {
+                    // Legacy pre-metadata records: `seq == 0` never existed; `1 <= ver < oldest` was pruned.
+                    if ver == 0 {
+                        continue;
+                    }
+                    let Some(&oldest) = vers.keys().next() else {
+                        continue;
+                    };
+                    if ver < oldest {
+                        return Err(anyhow!(
+                            "Historical version {} for '{}:{}' was pruned by MVCC retention policy (oldest retained version: {}, {})",
+                            ver,
+                            tb,
+                            rec_id,
+                            oldest,
+                            policy_desc
+                        ));
+                    }
+                    if let Some((_, val)) = vers.range(..=ver).next_back() {
+                        if !matches!(val, Value::None) {
+                            rows.push(val.clone());
+                        }
+                    }
+                }
+            }
+
+            return Ok((format!("VersionScan({}@v{})", tb, ver), rows));
         }
 
         if id_opt.is_none() {
@@ -1322,32 +1613,7 @@ impl<'a> ExecContext<'a> {
         // Append MVCC version entry (for `SELECT ... VERSION <seq>`) in O(log N) according to the
         // configured retention policy (`self.mvcc_max_versions`). Ephemeral `nexus::system`
         // projection tables skip MVCC history to prevent telemetry bloat.
-        let is_ephemeral_system = self.ns == "nexus" && self.db == "system";
-        if !is_ephemeral_system && self.mvcc_max_versions != Some(0) {
-            let ver_pfx = encode_key(PREFIX_VERSION, &[&self.ns, &self.db, tb, id]);
-            let next_seq = self.next_monotonic_seq(&ver_pfx)?;
-            let ver_key = encode_key(
-                PREFIX_VERSION,
-                &[&self.ns, &self.db, tb, id, &format!("{:020}", next_seq)],
-            );
-            self.put_raw(ver_key, bytes)?;
-            if let Some(max_versions) = self.mvcc_max_versions {
-                if next_seq > max_versions {
-                    let prune_before_seq = next_seq - max_versions;
-                    let oldest_keys = self.storage.scan_prefix_keys(&ver_pfx, 16)?;
-                    for old_k in oldest_keys {
-                        let seq_str = extract_last_key_part(&old_k);
-                        if let Ok(seq) = seq_str.parse::<u64>() {
-                            if seq <= prune_before_seq {
-                                let _ = self.delete_raw(old_k);
-                            } else {
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        self.append_mvcc_version(tb, id, bytes)?;
 
         // Append Changefeed entry if enabled on table (O(log N) sequence lookup, zero full scan)
         if let Some(meta) = self.load_table_meta(tb)? {
@@ -1377,6 +1643,89 @@ impl<'a> ExecContext<'a> {
         };
         self.fire_events(tb, ev_name, old_val.clone(), Some(val.clone()))?;
         Ok((old_val, val))
+    }
+
+    fn append_mvcc_version(&mut self, tb: &str, id: &str, payload: Vec<u8>) -> Result<()> {
+        let is_ephemeral_system = self.ns == "nexus" && self.db == "system";
+        if is_ephemeral_system {
+            return Ok(());
+        }
+        let ver_pfx = encode_key(PREFIX_VERSION, &[&self.ns, &self.db, tb, id]);
+        let meta_key = encode_key(PREFIX_VERSION_META, &[&self.ns, &self.db, tb, id]);
+        let mut meta = match self.get_raw(&meta_key)? {
+            Some(raw) => MvccRecordMeta::decode(&raw)
+                .map_err(|e| anyhow!("{} for '{}:{}'", e, tb, id))?,
+            None => {
+                // Upgrade path for records created before `PREFIX_VERSION_META` existed.
+                let existing_keys = self.scan_prefix_keys_raw(&ver_pfx)?;
+                if existing_keys.is_empty() {
+                    MvccRecordMeta {
+                        flags: 0,
+                        first_seq: 1,
+                        latest_seq: 0,
+                        pruned_through_seq: 0,
+                    }
+                } else {
+                    let oldest = extract_last_key_part(&existing_keys[0])
+                        .parse::<u64>()
+                        .unwrap_or(1);
+                    let newest = extract_last_key_part(existing_keys.last().unwrap())
+                        .parse::<u64>()
+                        .unwrap_or(oldest);
+                    MvccRecordMeta {
+                        flags: 0,
+                        first_seq: 1,
+                        latest_seq: newest,
+                        pruned_through_seq: oldest.saturating_sub(1),
+                    }
+                }
+            }
+        };
+
+        let next_seq = meta.latest_seq.saturating_add(1).max(1);
+        if self.mvcc_max_versions == Some(0) {
+            meta.flags |= MVCC_FLAG_HISTORY_DISABLED;
+            meta.latest_seq = next_seq;
+            self.put_raw(meta_key, meta.encode().to_vec())?;
+            return Ok(());
+        }
+
+        let ver_key = encode_key(
+            PREFIX_VERSION,
+            &[&self.ns, &self.db, tb, id, &format!("{:020}", next_seq)],
+        );
+        self.put_raw(ver_key, payload)?;
+        meta.latest_seq = next_seq;
+
+        if let Some(max_versions) = self.mvcc_max_versions {
+            if next_seq > max_versions {
+                let prune_before_seq = next_seq - max_versions;
+                let existing_keys = self.scan_prefix_keys_raw(&ver_pfx)?;
+                let mut highest_pruned = 0u64;
+                for old_k in existing_keys {
+                    let seq_str = extract_last_key_part(&old_k);
+                    if let Ok(seq) = seq_str.parse::<u64>() {
+                        if seq <= prune_before_seq {
+                            self.delete_raw(old_k)?;
+                            if seq > highest_pruned {
+                                highest_pruned = seq;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                if prune_before_seq >= meta.first_seq {
+                    meta.pruned_through_seq = meta
+                        .pruned_through_seq
+                        .max(prune_before_seq)
+                        .max(highest_pruned);
+                }
+            }
+        }
+
+        self.put_raw(meta_key, meta.encode().to_vec())?;
+        Ok(())
     }
 
     fn apply_mutation_data(
@@ -2304,6 +2653,9 @@ impl<'a> ExecContext<'a> {
                             }
                             let key = encode_key(PREFIX_RECORD, &[&self.ns, &self.db, &tb, id]);
                             self.delete_raw(key)?;
+                            // Record MVCC deletion tombstone so historical queries BEFORE the delete
+                            // still resolve cleanly while queries AT/AFTER the delete observe absence.
+                            self.append_mvcc_version(&tb, id, encode_value(&Value::None))?;
                             self.live
                                 .publish(&self.ns, &self.db, &tb, LiveAction::Delete, &row);
                             self.fire_events(&tb, "DELETE", Some(row.clone()), None)?;

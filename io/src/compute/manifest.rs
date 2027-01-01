@@ -60,11 +60,64 @@ pub struct AppManifest {
     #[serde(default)]
     pub runtime: Option<RuntimeTuningSpec>,
     #[serde(default)]
+    pub database: Option<DatabaseSpec>,
+    #[serde(default)]
     pub defaults: CellDefaults,
     #[serde(default)]
     pub gateway: Option<GatewaySpec>,
     #[serde(default)]
     pub cells: BTreeMap<String, CellSpec>,
+}
+
+/// Declarative database configuration (`[database]` in `nexus.toml`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseSpec {
+    /// Per-record MVCC version retention policy:
+    /// - integer `1..=1_000_000`: keep the last `N` versions per user record (default: `64`)
+    /// - integer `0`: disable MVCC version history recording
+    /// - `"unlimited"`: retain full audit history without pruning
+    #[serde(default = "default_mvcc_retention_spec")]
+    pub mvcc_max_versions: MvccRetentionSpec,
+}
+
+impl Default for DatabaseSpec {
+    fn default() -> Self {
+        Self {
+            mvcc_max_versions: default_mvcc_retention_spec(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum MvccRetentionSpec {
+    Count(i64),
+    Mode(String),
+}
+
+fn default_mvcc_retention_spec() -> MvccRetentionSpec {
+    MvccRetentionSpec::Count(nexus_db::DEFAULT_MVCC_MAX_VERSIONS as i64)
+}
+
+impl DatabaseSpec {
+    /// Resolve and validate `mvcc_max_versions` into `NexusDb`'s authoritative `Option<u64>`
+    /// (`None` = unlimited, `Some(0)` = disabled, `Some(n)` = keep last `n` versions).
+    pub fn resolve_mvcc_max_versions(&self) -> Result<Option<u64>> {
+        match &self.mvcc_max_versions {
+            MvccRetentionSpec::Count(n) => {
+                if *n < 0 {
+                    anyhow::bail!(
+                        "Invalid database.mvcc_max_versions {}: expected non-negative integer (0..={}) or \"unlimited\"",
+                        n,
+                        nexus_db::MAX_CONFIGURABLE_MVCC_VERSIONS
+                    );
+                }
+                nexus_db::validate_mvcc_max_versions(Some(*n as u64))
+            }
+            MvccRetentionSpec::Mode(raw) => nexus_db::parse_mvcc_max_versions(raw),
+        }
+    }
 }
 
 /// Optional operator-definable Wasmtime density & virtual-memory tuning block (`[runtime]`).
@@ -651,6 +704,14 @@ impl AppManifest {
         Ok(blake3::hash(&bytes).to_hex().to_string())
     }
 
+    /// Resolve the validated database MVCC version retention policy (default: `Some(64)`).
+    pub fn resolved_mvcc_max_versions(&self) -> Result<Option<u64>> {
+        match &self.database {
+            Some(db) => db.resolve_mvcc_max_versions(),
+            None => Ok(Some(nexus_db::DEFAULT_MVCC_MAX_VERSIONS)),
+        }
+    }
+
     /// Validate schema version, identifiers, immutable artifacts, secret hygiene, and stateful/migration invariants.
     pub fn validate(&self) -> Result<ValidatedManifest> {
         if self.api_version != MANIFEST_API_VERSION {
@@ -672,6 +733,7 @@ impl AppManifest {
         if self.metadata.version.trim().is_empty() {
             anyhow::bail!("metadata.version must not be empty");
         }
+        let _ = self.resolved_mvcc_max_versions()?;
         if self.cells.is_empty() && self.gateway.is_none() {
             anyhow::bail!("AppManifest must declare at least one cell or a [gateway] section");
         }
@@ -1510,5 +1572,123 @@ allow = ["db.read", "db.write"]
         )
         .await
         .is_err());
+    }
+
+    #[test]
+    fn rc1_manifest_database_mvcc_config_validation_and_restart_consistency() {
+        // 1. Default when `[database]` is omitted must be documented default 64
+        let default_manifest = AppManifest::from_toml(
+            r#"
+api_version = "nexus.io/v1"
+kind = "Application"
+
+[metadata]
+name = "mvcc-default"
+version = "0.1.0"
+
+[gateway]
+bind = "127.0.0.1:8443"
+"#,
+        )
+        .unwrap();
+        default_manifest.validate().unwrap();
+        assert_eq!(default_manifest.resolved_mvcc_max_versions().unwrap(), Some(64));
+
+        // 2. Explicit finite integer (`8`) and `"unlimited"` and `0` validate cleanly
+        let finite_toml = r#"
+api_version = "nexus.io/v1"
+kind = "Application"
+
+[metadata]
+name = "mvcc-finite"
+version = "0.1.0"
+
+[database]
+mvcc_max_versions = 8
+
+[gateway]
+bind = "127.0.0.1:8443"
+"#;
+        let finite_manifest = AppManifest::from_toml(finite_toml).unwrap();
+        finite_manifest.validate().unwrap();
+        assert_eq!(finite_manifest.resolved_mvcc_max_versions().unwrap(), Some(8));
+
+        let unlimited_manifest = AppManifest::from_toml(&finite_toml.replace("= 8", r#"= "unlimited""#)).unwrap();
+        unlimited_manifest.validate().unwrap();
+        assert_eq!(unlimited_manifest.resolved_mvcc_max_versions().unwrap(), None);
+
+        let disabled_manifest = AppManifest::from_toml(&finite_toml.replace("= 8", "= 0")).unwrap();
+        disabled_manifest.validate().unwrap();
+        assert_eq!(disabled_manifest.resolved_mvcc_max_versions().unwrap(), Some(0));
+
+        // 3. Invalid negative, out-of-range, and unknown string policies fail validation closed
+        for bad in ["-1", "2000000", r#""forever""#, r#""auto""#] {
+            let m = AppManifest::from_toml(&finite_toml.replace("= 8", &format!("= {}", bad)))
+                .unwrap();
+            assert!(
+                m.validate().is_err(),
+                "Invalid mvcc_max_versions {} must fail validation",
+                bad
+            );
+        }
+
+        // 4. Startup & restart consistency: `nexus.toml` applies identical policy to NexusDb & ShardDbManager
+        let dir = std::env::temp_dir().join(format!(
+            "nexus_manifest_mvcc_restart_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest_path = dir.join("nexus.toml");
+        std::fs::write(&manifest_path, finite_toml).unwrap();
+
+        let apply_from_disk = || -> (Option<u64>, nexus_db::NexusDb, crate::daemon::nexus_db_shards::ShardDbManager) {
+            let loaded = AppManifest::from_file(&manifest_path).unwrap();
+            loaded.validate().unwrap();
+            let mvcc = loaded.resolved_mvcc_max_versions().unwrap();
+            let db = nexus_db::NexusDb::open_disk_with_mvcc(dir.join("nexus.db"), mvcc).unwrap();
+            let shards = crate::daemon::nexus_db_shards::ShardDbManager::new_with_mvcc(
+                dir.join("shards"),
+                mvcc,
+            );
+            (mvcc, db, shards)
+        };
+
+        // First boot: write 12 versions -> retained 5..=12, pruned 1..=4
+        {
+            let (mvcc, db, shards) = apply_from_disk();
+            assert_eq!(mvcc, Some(8));
+            assert_eq!(db.mvcc_max_versions(), Some(8));
+            let sdb = shards.get_or_open("shard-a").unwrap();
+            assert_eq!(sdb.mvcc_max_versions(), Some(8));
+            for i in 1..=12i64 {
+                db.query_scoped("app", "main", &format!("UPSERT cfg:1 SET n = {};", i), vec![])
+                    .unwrap();
+                sdb.query_scoped("app", "main", &format!("UPSERT cfg:1 SET n = {};", i), vec![])
+                    .unwrap();
+            }
+        }
+
+        // Cold restart: reload `nexus.toml` and verify both primary & shard enforce `Some(8)` consistently
+        {
+            let (mvcc, db, shards) = apply_from_disk();
+            assert_eq!(mvcc, Some(8));
+            assert_eq!(db.mvcc_max_versions(), Some(8));
+            let sdb = shards.get_or_open("shard-a").unwrap();
+            assert_eq!(sdb.mvcc_max_versions(), Some(8));
+            for instance in [&db, &sdb] {
+                assert!(instance
+                    .query_scoped("app", "main", "SELECT n FROM cfg:1 VERSION 4;", vec![])
+                    .is_err());
+                let v5 = instance
+                    .query_scoped("app", "main", "SELECT n FROM cfg:1 VERSION 5;", vec![])
+                    .unwrap();
+                assert_eq!(v5[0].to_json()["n"], 5);
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

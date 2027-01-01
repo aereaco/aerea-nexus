@@ -186,15 +186,29 @@ impl Database {
     }
 
     pub async fn init() -> Self {
+        Self::init_with_mvcc(Some(nexus_db::DEFAULT_MVCC_MAX_VERSIONS)).await
+    }
+
+    pub async fn init_with_mvcc(mvcc_max_versions: Option<u64>) -> Self {
         let dir = std::env::var("NEXUS_DATA_DIR").unwrap_or_else(|_| ".nexus".to_string());
-        Self::init_in(dir).await
+        Self::init_in_with_mvcc(dir, mvcc_max_versions).await
     }
 
     /// Initialize `nexus-db` (`redb` ACID MVCC disk store) inside an explicit writable `data_dir`.
     pub async fn init_in(data_dir: impl AsRef<std::path::Path>) -> Self {
+        Self::init_in_with_mvcc(data_dir, Some(nexus_db::DEFAULT_MVCC_MAX_VERSIONS)).await
+    }
+
+    /// Initialize `nexus-db` (`redb` ACID MVCC disk store) inside an explicit writable `data_dir`
+    /// with a validated per-record MVCC retention policy.
+    pub async fn init_in_with_mvcc(
+        data_dir: impl AsRef<std::path::Path>,
+        mvcc_max_versions: Option<u64>,
+    ) -> Self {
         let _ = std::fs::create_dir_all(data_dir.as_ref());
         let db_path = data_dir.as_ref().join("nexus.redb");
-        let inner = NexusDb::open_disk(&db_path).expect("Failed to open nexus-db redb store");
+        let inner = NexusDb::open_disk_with_mvcc(&db_path, mvcc_max_versions)
+            .expect("Failed to open nexus-db redb store");
         let client = DbClient::new(inner.clone());
 
         // Load schema definitions (best-effort; table definitions are idempotent)

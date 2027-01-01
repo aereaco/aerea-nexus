@@ -424,6 +424,7 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(2);
             };
             let (manifest, gw_cfg) = load_gateway_from_manifest(std::path::Path::new(&mpath))?;
+            let mvcc_max_versions = manifest.resolved_mvcc_max_versions()?;
             println!(
                 "🚀 Nexus-IO '{}' ({}) loading declared manifest '{}'",
                 manifest.metadata.name,
@@ -442,7 +443,7 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                         .build()
                         .expect("tokio runtime for GUI gateway");
                     rt.block_on(async {
-                        let db = Arc::new(db::Database::init().await);
+                        let db = Arc::new(db::Database::init_with_mvcc(mvcc_max_versions).await);
                         let bridge = Arc::new(
                             storage::BlobBridge::new(db.clone())
                                 .await
@@ -460,7 +461,7 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                 .enable_all()
                 .build()?;
             rt.block_on(async {
-                let db = Arc::new(db::Database::init().await);
+                let db = Arc::new(db::Database::init_with_mvcc(mvcc_max_versions).await);
                 let bridge = Arc::new(
                     storage::BlobBridge::new(db.clone())
                         .await
@@ -868,6 +869,22 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                         parse_flag_value(&args[3..], "", "--overlay-relay-peer");
                     cfg.stun_server = parse_flag_value(&args[3..], "", "--stun-server");
                     cfg.stun_endpoint = parse_flag_value(&args[3..], "", "--stun-endpoint");
+                    // Database MVCC retention precedence: CLI `--mvcc-max-versions` > `NEXUS_MVCC_MAX_VERSIONS`
+                    // > optional `<data_dir>/nexus.toml` `[database]` > default (`64`).
+                    if let Some(raw_mvcc) = parse_flag_value(&args[3..], "", "--mvcc-max-versions")
+                        .or_else(|| std::env::var("NEXUS_MVCC_MAX_VERSIONS").ok())
+                    {
+                        cfg.mvcc_max_versions = nexus_db::parse_mvcc_max_versions(&raw_mvcc)?;
+                    } else {
+                        let manifest_path = cfg.data_dir.join("nexus.toml");
+                        if manifest_path.is_file() {
+                            let m = nexus_io::compute::manifest::AppManifest::from_file(
+                                &manifest_path,
+                            )?;
+                            m.validate()?;
+                            cfg.mvcc_max_versions = m.resolved_mvcc_max_versions()?;
+                        }
+                    }
                     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
                     rt.block_on(nexus_io::daemon::run_node_daemon(cfg))?;
                     return Ok(());

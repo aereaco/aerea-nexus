@@ -41,13 +41,19 @@ use crate::security::{now_ms, OperatorRole};
 
 pub struct ShardDbManager {
     shards_root: PathBuf,
+    mvcc_max_versions: Option<u64>,
     dbs: RwLock<BTreeMap<String, NexusDb>>,
 }
 
 impl ShardDbManager {
     pub fn new(shards_root: PathBuf) -> Self {
+        Self::new_with_mvcc(shards_root, Some(nexus_db::DEFAULT_MVCC_MAX_VERSIONS))
+    }
+
+    pub fn new_with_mvcc(shards_root: PathBuf, mvcc_max_versions: Option<u64>) -> Self {
         Self {
             shards_root,
+            mvcc_max_versions,
             dbs: RwLock::new(BTreeMap::new()),
         }
     }
@@ -75,7 +81,7 @@ impl ShardDbManager {
         }
         let dir = self.shards_root.join(&clean);
         std::fs::create_dir_all(&dir)?;
-        let db = NexusDb::open_disk(dir.join("nexus.db"))?;
+        let db = NexusDb::open_disk_with_mvcc(dir.join("nexus.db"), self.mvcc_max_versions)?;
         guard.insert(clean, db.clone());
         Ok(db)
     }

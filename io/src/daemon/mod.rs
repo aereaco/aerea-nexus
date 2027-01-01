@@ -350,6 +350,8 @@ pub struct NodeDaemonConfig {
     pub raft_timing: crate::mesh::openraft_proto::OpenRaftTimingConfig,
     /// Slice 1: Default HRW replication factor for distributed object storage PUTs (default `2`).
     pub storage_replication_factor: usize,
+    /// Per-record NexusDb MVCC version retention policy (`Some(64)` default, `Some(0)` off, `None` unlimited).
+    pub mvcc_max_versions: Option<u64>,
     /// Workstream 1: Optional PostgreSQL v3 wire-protocol TCP listen address (e.g. `127.0.0.1:5432`).
     pub pgwire_addr: Option<String>,
     /// Workstream 1: Optional MySQL v10 wire-protocol TCP listen address (e.g. `127.0.0.1:3306`).
@@ -416,6 +418,7 @@ impl NodeDaemonConfig {
             node_dead_timeout_ms: 3_000,
             raft_timing: crate::mesh::openraft_proto::OpenRaftTimingConfig::FAST_LOCAL,
             storage_replication_factor: 2,
+            mvcc_max_versions: Some(nexus_db::DEFAULT_MVCC_MAX_VERSIONS),
             pgwire_addr: None,
             mysqlwire_addr: None,
             wire_require_auth: false,
@@ -4838,13 +4841,16 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
     // Open the single persistent multi-model Nexus-DB store (`<data_dir>/nexus.db`), shared
     // natively across SurrealQL, KV, Graph, FTS, Vector, GraphQL, ISO GQL, `LIVE SELECT`,
     // `DEFINE API`, `BlobBridge`, and `nexus::system` infrastructure tables!
+    let validated_mvcc_max_versions = nexus_db::validate_mvcc_max_versions(cfg.mvcc_max_versions)
+        .context("Invalid NodeDaemonConfig.mvcc_max_versions")?;
     let nexus_db_path = cfg.data_dir.join("nexus.db");
-    let nexus_db = nexus_db::NexusDb::open_disk(&nexus_db_path).with_context(|| {
-        format!(
-            "Failed opening persistent Nexus-DB at '{}'",
-            nexus_db_path.display()
-        )
-    })?;
+    let nexus_db = nexus_db::NexusDb::open_disk_with_mvcc(&nexus_db_path, validated_mvcc_max_versions)
+        .with_context(|| {
+            format!(
+                "Failed opening persistent Nexus-DB at '{}'",
+                nexus_db_path.display()
+            )
+        })?;
     let cas_dir = cfg.data_dir.join("cas");
     let db = Arc::new(Database::from_nexus_db(nexus_db.clone()));
     let blob_bridge = Arc::new(BlobBridge::new_in(db.clone(), &cas_dir).await?);
@@ -5059,8 +5065,9 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
             .shared_hardware
             .unwrap_or_else(|| Arc::new(crate::hardware::HardwareRegistry::new())),
         device_sessions: Arc::new(crate::hardware::fabric::LocalDeviceSessionManager::new()),
-        shard_dbs: Arc::new(nexus_db_shards::ShardDbManager::new(
+        shard_dbs: Arc::new(nexus_db_shards::ShardDbManager::new_with_mvcc(
             cfg.data_dir.join("shards"),
+            validated_mvcc_max_versions,
         )),
         #[cfg(feature = "runtime-wasm")]
         plugins: Arc::new(crate::execution::plugins::WasmPluginRegistry::with_persistence(

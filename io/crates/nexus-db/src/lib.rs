@@ -39,8 +39,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, RwLock};
 
-use crate::engine::{ApiMeta, ExecContext, DEFAULT_MVCC_MAX_VERSIONS};
-pub use crate::engine::StatementOutcome;
+use crate::engine::{ApiMeta, ExecContext};
+pub use crate::engine::{
+    parse_mvcc_max_versions, validate_mvcc_max_versions, StatementOutcome,
+    DEFAULT_MVCC_MAX_VERSIONS, MAX_CONFIGURABLE_MVCC_VERSIONS,
+};
 use crate::live::{LiveBroker, LiveNotification};
 use crate::parser::{parse_surql, Statement};
 use crate::rpc::RpcSession;
@@ -119,11 +122,29 @@ impl NexusDb {
         })
     }
 
+    /// Open a persistent ACID MVCC `redb` database on disk with a validated MVCC retention policy.
+    pub fn open_disk_with_mvcc<P: AsRef<Path>>(
+        path: P,
+        mvcc_max_versions: Option<u64>,
+    ) -> Result<Self> {
+        let validated = validate_mvcc_max_versions(mvcc_max_versions)?;
+        let db = Self::open_disk(path)?;
+        db.set_mvcc_max_versions(validated);
+        Ok(db)
+    }
+
     /// Configure per-record MVCC version retention (`Some(n)` = keep last `n` versions,
     /// `Some(0)` = disable version history, `None` = unlimited audit history).
     pub fn set_mvcc_max_versions(&self, limit: Option<u64>) {
         self.mvcc_max_versions
             .store(limit.unwrap_or(u64::MAX), Ordering::Release);
+    }
+
+    /// Validate and configure per-record MVCC version retention (fails closed on out-of-range values).
+    pub fn set_mvcc_max_versions_checked(&self, limit: Option<u64>) -> Result<()> {
+        let validated = validate_mvcc_max_versions(limit)?;
+        self.set_mvcc_max_versions(validated);
+        Ok(())
     }
 
     /// Return the active per-record MVCC version retention policy (`None` = unlimited).
@@ -2576,5 +2597,228 @@ mod tests {
             .query_scoped("app", "main", "SELECT v FROM audit:1 VERSION 1;", vec![])
             .unwrap();
         assert_eq!(v1[0].to_json()["v"], 1);
+    }
+
+    #[test]
+    fn rc1_mvcc_four_state_semantics_table_wide_deletion_corruption_and_restart() {
+        let dir = std::env::temp_dir().join(format!(
+            "nexus_db_mvcc_rc1_3_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("mvcc.db");
+
+        // Config validation checks
+        assert_eq!(parse_mvcc_max_versions("64").unwrap(), Some(64));
+        assert_eq!(parse_mvcc_max_versions("0").unwrap(), Some(0));
+        assert_eq!(parse_mvcc_max_versions("unlimited").unwrap(), None);
+        assert!(parse_mvcc_max_versions("-1").is_err());
+        assert!(parse_mvcc_max_versions("forever").is_err());
+        assert!(validate_mvcc_max_versions(Some(MAX_CONFIGURABLE_MVCC_VERSIONS + 1)).is_err());
+        assert!(NexusDb::open_disk_with_mvcc(&db_path, Some(u64::MAX)).is_err());
+
+        {
+            let db = NexusDb::open_disk_with_mvcc(&db_path, Some(5)).unwrap();
+            assert_eq!(db.mvcc_max_versions(), Some(5));
+
+            // Record A: written 10 times -> versions 1..=5 pruned, 6..=10 retained
+            for i in 1..=10i64 {
+                db.query_scoped("app", "main", &format!("UPSERT items:a SET v = {};", i), vec![])
+                    .unwrap();
+            }
+            // Record B: written 2 times (never pruned) -> versions 1..=2 retained
+            db.query_scoped("app", "main", "CREATE items:b SET v = 100;", vec![])
+                .unwrap();
+            db.query_scoped("app", "main", "UPDATE items:b SET v = 200;", vec![])
+                .unwrap();
+            // Record C: created (v1), updated (v2), then DELETED (v3 tombstone)
+            db.query_scoped("app", "main", "CREATE items:c SET v = 10;", vec![])
+                .unwrap();
+            db.query_scoped("app", "main", "UPDATE items:c SET v = 20;", vec![])
+                .unwrap();
+            db.query_scoped("app", "main", "DELETE items:c;", vec![])
+                .unwrap();
+
+            // STATE 1: Record did NOT yet exist at VERSION 0 -> empty, NOT a pruning error!
+            let v0_single = db
+                .query_scoped("app", "main", "SELECT v FROM items:b VERSION 0;", vec![])
+                .unwrap();
+            assert!(v0_single.is_empty(), "VERSION 0 must return empty (did not exist yet)");
+            let v0_table = db
+                .query_scoped("app", "main", "SELECT v FROM items VERSION 0;", vec![])
+                .unwrap();
+            assert!(v0_table.is_empty(), "Table-wide VERSION 0 must return empty without pruning error");
+
+            // STATE 2 (single + table-wide mixed!): items:b has v2, items:c has v2,
+            // BUT items:a had v2 pruned -> table-wide SELECT MUST fail closed!
+            let err_table = db
+                .query_scoped("app", "main", "SELECT v FROM items VERSION 2;", vec![])
+                .unwrap_err();
+            assert!(
+                err_table.to_string().contains("pruned by MVCC retention policy"),
+                "Table-wide query must fail closed when ANY record in table had requested version pruned, got: {}",
+                err_table
+            );
+
+            // Targeted query on unpruned items:b at VERSION 2 succeeds cleanly!
+            let b_v2 = db
+                .query_scoped("app", "main", "SELECT v FROM items:b VERSION 2;", vec![])
+                .unwrap();
+            assert_eq!(b_v2[0].to_json()["v"], 200);
+
+            // STATE 3: Deleted record items:c still returns historical state at VERSION 1 & 2,
+            // and returns empty at VERSION 3 (post-delete tombstone) & current query!
+            let c_now = db
+                .query_scoped("app", "main", "SELECT v FROM items:c;", vec![])
+                .unwrap();
+            assert!(c_now.is_empty(), "Deleted record must not appear in current query");
+            let c_v2 = db
+                .query_scoped("app", "main", "SELECT v FROM items:c VERSION 2;", vec![])
+                .unwrap();
+            assert_eq!(c_v2[0].to_json()["v"], 20, "Deleted record must remain readable at pre-delete VERSION 2");
+            let c_v3 = db
+                .query_scoped("app", "main", "SELECT v FROM items:c VERSION 3;", vec![])
+                .unwrap();
+            assert!(c_v3.is_empty(), "Deleted record must be absent at deletion tombstone VERSION 3");
+
+            // Table-wide query at VERSION 7: items:a@7 (retained), items:b@2 (retained), items:c@3 (deleted tombstone -> absent)
+            let tbl_v7 = db
+                .query_scoped("app", "main", "SELECT v FROM items ORDER BY v ASC VERSION 7;", vec![])
+                .unwrap();
+            let vals: Vec<i64> = tbl_v7
+                .iter()
+                .map(|r| r.to_json()["v"].as_i64().unwrap())
+                .collect();
+            assert_eq!(vals, vec![7, 200]);
+
+            // STATE 1B (non-zero first_seq): a newer record created starting at sequence 5
+            // (`first_seq=5, pruned_through=0`) must NOT cause a false pruning error when
+            // querying an earlier sequence `VERSION 3`!
+            {
+                let mut newer_meta = [0u8; 38];
+                newer_meta[0..4].copy_from_slice(b"NXMV");
+                newer_meta[4] = 1;
+                newer_meta[5] = 0;
+                newer_meta[6..14].copy_from_slice(&5u64.to_le_bytes()); // first_seq = 5
+                newer_meta[14..22].copy_from_slice(&5u64.to_le_bytes()); // latest_seq = 5
+                newer_meta[22..30].copy_from_slice(&0u64.to_le_bytes()); // pruned_through = 0
+                let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+                for &b in &newer_meta[0..30] {
+                    h ^= b as u64;
+                    h = h.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+                newer_meta[30..38].copy_from_slice(&h.to_le_bytes());
+                let mk = crate::storage::encode_key(
+                    crate::storage::PREFIX_VERSION_META,
+                    &["app", "main", "timeline", "newer"],
+                );
+                db.storage.put(&mk, &newer_meta).unwrap();
+                let vk = crate::storage::encode_key(
+                    crate::storage::PREFIX_VERSION,
+                    &["app", "main", "timeline", "newer", "00000000000000000005"],
+                );
+                let mut m = std::collections::BTreeMap::new();
+                m.insert("v".to_string(), Value::Int(500));
+                db.storage
+                    .put(&vk, &crate::codec::encode_value(&Value::Object(m)))
+                    .unwrap();
+                db.query_scoped("app", "main", "CREATE timeline:early SET v = 10;", vec![])
+                    .unwrap();
+                db.query_scoped("app", "main", "UPDATE timeline:early SET v = 30;", vec![])
+                    .unwrap();
+                let tl_v2 = db
+                    .query_scoped("app", "main", "SELECT v FROM timeline VERSION 2;", vec![])
+                    .unwrap();
+                assert_eq!(tl_v2.len(), 1);
+                assert_eq!(tl_v2[0].to_json()["v"], 30);
+                let tl_v5 = db
+                    .query_scoped("app", "main", "SELECT v FROM timeline ORDER BY v ASC VERSION 5;", vec![])
+                    .unwrap();
+                let tl_vals: Vec<i64> = tl_v5
+                    .iter()
+                    .map(|r| r.to_json()["v"].as_i64().unwrap())
+                    .collect();
+                assert_eq!(tl_vals, vec![30, 500]);
+            }
+
+            // Record written when MVCC history disabled (`Some(0)`) must fail closed on VERSION >= 1
+            db.set_mvcc_max_versions_checked(Some(0)).unwrap();
+            db.query_scoped("app", "main", "CREATE nohist:1 SET v = 42;", vec![])
+                .unwrap();
+            let nohist_v0 = db
+                .query_scoped("app", "main", "SELECT v FROM nohist:1 VERSION 0;", vec![])
+                .unwrap();
+            assert!(nohist_v0.is_empty());
+            let nohist_err = db
+                .query_scoped("app", "main", "SELECT v FROM nohist:1 VERSION 1;", vec![])
+                .unwrap_err();
+            assert!(nohist_err.to_string().contains("MVCC retention policy"));
+        }
+
+        // RESTART CONSISTENCY: Reopen with same configured retention (5) and verify pruned_through survives restart!
+        {
+            let db = NexusDb::open_disk_with_mvcc(&db_path, Some(5)).unwrap();
+            assert_eq!(db.mvcc_max_versions(), Some(5));
+            let err = db
+                .query_scoped("app", "main", "SELECT v FROM items:a VERSION 3;", vec![])
+                .unwrap_err();
+            assert!(err.to_string().contains("pruned by MVCC retention policy"));
+            let ok = db
+                .query_scoped("app", "main", "SELECT v FROM items:a VERSION 6;", vec![])
+                .unwrap();
+            assert_eq!(ok[0].to_json()["v"], 6);
+
+            // STATE 4A: Corrupt MVCC version payload -> MUST fail closed!
+            let corrupt_ver_key = crate::storage::encode_key(
+                crate::storage::PREFIX_VERSION,
+                &["app", "main", "items", "b", "00000000000000000001"],
+            );
+            db.storage.put(&corrupt_ver_key, &[0xFF, 0xDE, 0xAD]).unwrap();
+            let corrupt_err = db
+                .query_scoped("app", "main", "SELECT v FROM items:b VERSION 2;", vec![])
+                .unwrap_err();
+            assert!(
+                corrupt_err.to_string().contains("MVCC history corruption"),
+                "Corrupt version payload must fail closed, got: {}",
+                corrupt_err
+            );
+
+            // STATE 4B: Corrupt MVCC metadata checksum -> MUST fail closed!
+            let meta_key = crate::storage::encode_key(
+                crate::storage::PREFIX_VERSION_META,
+                &["app", "main", "items", "c"],
+            );
+            let mut raw_meta = db.storage.get(&meta_key).unwrap().unwrap();
+            raw_meta[10] ^= 0x55; // flip a bit inside payload
+            db.storage.put(&meta_key, &raw_meta).unwrap();
+            let meta_err = db
+                .query_scoped("app", "main", "SELECT v FROM items:c VERSION 2;", vec![])
+                .unwrap_err();
+            assert!(
+                meta_err.to_string().contains("MVCC history corruption"),
+                "Corrupt MVCC metadata must fail closed, got: {}",
+                meta_err
+            );
+
+            // STATE 4C: Missing/deleted retained version key (incomplete history not caused by pruning) -> MUST fail closed!
+            let missing_key = crate::storage::encode_key(
+                crate::storage::PREFIX_VERSION,
+                &["app", "main", "items", "a", "00000000000000000006"],
+            );
+            db.storage.delete(&missing_key).unwrap();
+            let gap_err = db
+                .query_scoped("app", "main", "SELECT v FROM items:a VERSION 8;", vec![])
+                .unwrap_err();
+            assert!(
+                gap_err.to_string().contains("MVCC history corruption"),
+                "Missing expected retained version must fail closed as incomplete/corrupt history, got: {}",
+                gap_err
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
