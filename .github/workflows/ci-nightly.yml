@@ -21,6 +21,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: io -> target
+      - name: Install and Verify Vulkan Lavapipe ICD for Headless Linux GPU Acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-tools
+          # Fail closed if Lavapipe/Vulkan software ICD is not actually enumerated on this runner
+          vulkaninfo --summary 2>&1 | tee /tmp/vulkan-summary.txt
+          grep -qiE "llvmpipe|vulkan" /tmp/vulkan-summary.txt
       - name: Run Full Consolidated Beta Acceptance Gate
         shell: bash
         run: bash io/scripts/ci/verify-beta-acceptance.sh
