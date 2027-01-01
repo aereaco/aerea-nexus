@@ -1099,7 +1099,6 @@ pub mod engine {
             }
 
             let local_pub = self.public_key_bytes();
-            let now = now_ms();
             let mut scratch = [0u8; WG_SCRATCH_BUF_LEN];
             let mut nxrl_buf = [0u8; WG_SCRATCH_BUF_LEN];
 
@@ -1107,12 +1106,18 @@ pub mod engine {
                 peer.refresh_handshake_confirmation();
 
                 // 2. Direct-path failure detection -> automatic opaque `NXRL` relay fallback
+                //    Uses the exact same monotonic `Instant` predicate as `next_timer_deadline()`
+                //    so due deadlines always fire and advance on the first tick (0 arbitrary floors).
                 if !peer.using_relay {
                     if let Some(relay_ep) = peer.relay_endpoint {
                         let direct_stalled = peer
                             .direct_tx_since_rx
-                            .is_some_and(|t| t.elapsed() >= Duration::from_secs(4))
-                            && now.saturating_sub(peer.last_direct_rx_ms) >= 4_000;
+                            .is_some_and(|t| {
+                                now_inst.saturating_duration_since(t) >= Duration::from_secs(4)
+                            })
+                            && peer.last_direct_rx_instant.is_none_or(|r| {
+                                now_inst.saturating_duration_since(r) >= Duration::from_secs(4)
+                            });
                         if direct_stalled {
                             peer.using_relay = true;
                             peer.reset_punch_backoff();
@@ -1366,6 +1371,7 @@ pub mod engine {
             };
             if let Some(peer) = self.peers_by_slot.get_mut(&sid) {
                 peer.last_direct_rx_ms = now_ms().saturating_sub(age_ms);
+                peer.last_direct_rx_instant = Instant::now().checked_sub(Duration::from_millis(age_ms));
                 return true;
             }
             false
@@ -2170,17 +2176,14 @@ fn spawn_deadline_timer_thread(
                         }
                         Some(deadline) => {
                             let now = Instant::now();
-                            let wait_dur = if deadline > now {
-                                deadline.saturating_duration_since(now)
-                            } else {
-                                // Safety floor so an already-due edge deadline can never busy-spin
-                                Duration::from_millis(50)
-                            };
-                            let (g, _) = match cvar.wait_timeout(guard, wait_dur) {
-                                Ok(r) => r,
-                                Err(p) => p.into_inner(),
-                            };
-                            guard = g;
+                            if deadline > now {
+                                let wait_dur = deadline.saturating_duration_since(now);
+                                let (g, _) = match cvar.wait_timeout(guard, wait_dur) {
+                                    Ok(r) => r,
+                                    Err(p) => p.into_inner(),
+                                };
+                                guard = g;
+                            }
                         }
                     }
                 }
