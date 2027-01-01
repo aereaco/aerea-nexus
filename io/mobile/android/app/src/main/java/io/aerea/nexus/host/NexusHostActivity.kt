@@ -69,6 +69,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipInputStream
 
 object NexusNativeAbi {
     init {
@@ -107,6 +108,7 @@ class NexusHostActivity : Activity() {
     companion object {
         private const val PERM_REQ_CODE = 4201
         private const val VPN_REQ_CODE = 4202
+        private const val IMPORT_PROFILE_REQ_CODE = 4203
         private const val HOST_ALERT_CHANNEL_ID = "nexus_host_alerts"
         private const val NXHB_HEADER_SIZE = 24
         private const val NXHB_ABI_VERSION: Short = 1
@@ -493,7 +495,33 @@ class NexusHostActivity : Activity() {
                 .put("app_version", verName)
                 .put("app_version_code", verCode)
                 .put("can_install_updates", canInstall)
+                .put("has_mesh_profile", File(File(filesDir, "nexus-mesh"), "mesh-config.json").isFile)
                 .toString()
+        }
+
+        @JavascriptInterface
+        fun importMeshProfile() {
+            if (!isLocalConsole()) return
+            runOnUiThread {
+                try {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(
+                            Intent.EXTRA_MIME_TYPES,
+                            arrayOf(
+                                "application/zip",
+                                "application/x-zip-compressed",
+                                "application/octet-stream"
+                            )
+                        )
+                    }
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, IMPORT_PROFILE_REQ_CODE)
+                } catch (e: Exception) {
+                    pushProfileImportResult(false, "Failed opening file picker: ${e.message}")
+                }
+            }
         }
 
         @JavascriptInterface
@@ -859,6 +887,128 @@ class NexusHostActivity : Activity() {
         }
     }
 
+    private fun pushProfileImportResult(ok: Boolean, message: String) {
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized && currentWebOrigin == LOCAL_CONSOLE_ORIGIN) {
+                val msgQ = JSONObject.quote(message)
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('nexus-profile-imported', { detail: { ok: $ok, message: $msgQ } }));",
+                    null
+                )
+            }
+            pushConsoleRefresh()
+        }
+    }
+
+    /**
+     * Securely import a Node Enrollment / Mesh Profile `.zip` selected via Android Storage Access
+     * Framework (`ACTION_OPEN_DOCUMENT`) into app-private `<filesDir>/nexus-mesh/`.
+     * Works on non-debuggable Release APKs with zero `adb run-as` and zero storage permissions.
+     * Enforces strict Zip-Slip canonical path containment, entry count cap (512), and size cap (64 MiB).
+     */
+    private fun importMeshProfileZipOnWorker(uri: Uri) {
+        val maxEntries = 512
+        val maxTotalBytes = 64L * 1024L * 1024L
+        val stagingDir = File(filesDir, "nexus-mesh.import-tmp")
+        val targetDir = File(filesDir, "nexus-mesh")
+        val backupDir = File(filesDir, "nexus-mesh.import-bak")
+        try {
+            if (NexusVpnService.isMeshActive) {
+                try {
+                    startService(Intent(this, NexusVpnService::class.java).apply {
+                        action = NexusVpnService.ACTION_STOP
+                    })
+                } catch (_: Exception) {}
+                Thread.sleep(400)
+            }
+            if (stagingDir.exists()) stagingDir.deleteRecursively()
+            stagingDir.mkdirs()
+            val stagingCanon = stagingDir.canonicalFile
+
+            var entryCount = 0
+            var totalBytes = 0L
+            val buf = ByteArray(16 * 1024)
+
+            val input = contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Unable to open selected file")
+            ZipInputStream(input.buffered()).use { zis ->
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    entryCount += 1
+                    if (entryCount > maxEntries) {
+                        throw IllegalArgumentException("Archive exceeds max allowed entries ($maxEntries)")
+                    }
+                    var rel = entry.name.replace('\\', '/').trimStart('/')
+                    // Support both full backup layouts (`files/nexus-mesh/...`, `nexus-mesh/...`) and flat bundles
+                    if (rel.startsWith("files/nexus-mesh/")) {
+                        rel = rel.removePrefix("files/nexus-mesh/")
+                    } else if (rel.startsWith("nexus-mesh/")) {
+                        rel = rel.removePrefix("nexus-mesh/")
+                    } else if (rel == "files/" || rel == "files/nexus-mesh/" || rel == "nexus-mesh/") {
+                        zis.closeEntry()
+                        continue
+                    } else if (rel.startsWith("files/")) {
+                        // Ignore top-level `files/nexus.db` or `files/profileInstalled` outside `nexus-mesh/`
+                        zis.closeEntry()
+                        continue
+                    }
+                    if (rel.isEmpty() || rel.split('/').any { it == ".." || it == "." }) {
+                        zis.closeEntry()
+                        continue
+                    }
+                    val outFile = File(stagingDir, rel).canonicalFile
+                    if (!outFile.path.startsWith(stagingCanon.path + File.separator)) {
+                        throw SecurityException("Blocked Zip-Slip path escape: ${entry.name}")
+                    }
+                    if (entry.isDirectory) {
+                        outFile.mkdirs()
+                    } else {
+                        outFile.parentFile?.mkdirs()
+                        outFile.outputStream().use { fos ->
+                            while (true) {
+                                val n = zis.read(buf)
+                                if (n <= 0) break
+                                totalBytes += n.toLong()
+                                if (totalBytes > maxTotalBytes) {
+                                    throw IllegalArgumentException("Archive exceeds 64 MiB safety limit")
+                                }
+                                fos.write(buf, 0, n)
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                }
+            }
+
+            val cfgFile = File(stagingDir, "mesh-config.json")
+            if (!cfgFile.isFile) {
+                throw IllegalArgumentException("ZIP does not contain mesh-config.json")
+            }
+            // Validate JSON parses cleanly before committing swap
+            val cfgObj = JSONObject(cfgFile.readText(Charsets.UTF_8))
+            val nodeId = cfgObj.optString("node_id", "mobile-node")
+
+            if (backupDir.exists()) backupDir.deleteRecursively()
+            if (targetDir.exists() && !targetDir.renameTo(backupDir)) {
+                throw IllegalStateException("Failed staging existing mesh directory")
+            }
+            if (!stagingDir.renameTo(targetDir)) {
+                if (backupDir.exists()) backupDir.renameTo(targetDir)
+                throw IllegalStateException("Failed activating imported mesh profile")
+            }
+            if (backupDir.exists()) backupDir.deleteRecursively()
+
+            pushProfileImportResult(
+                true,
+                "Imported mesh profile '$nodeId' ($entryCount entries). Tap Connect Mesh VPN to join!"
+            )
+        } catch (e: Exception) {
+            Log.e("NexusHost", "Mesh profile ZIP import failed: ${e.message}", e)
+            if (stagingDir.exists()) stagingDir.deleteRecursively()
+            pushProfileImportResult(false, "Import failed: ${e.message ?: "invalid archive"}")
+        }
+    }
+
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -869,6 +1019,9 @@ class NexusHostActivity : Activity() {
                     action = NexusVpnService.ACTION_START
                 }
             )
+        } else if (requestCode == IMPORT_PROFILE_REQ_CODE && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            workerHandler.post { importMeshProfileZipOnWorker(uri) }
         }
     }
 

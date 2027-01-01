@@ -78,8 +78,22 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 fn free_local_addr() -> String {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap().to_string()
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static ALLOCATED: OnceLock<Mutex<HashSet<u16>>> = OnceLock::new();
+    let set = ALLOCATED.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut guard = set.lock().unwrap();
+    let mut held = Vec::new();
+    for _ in 0..128 {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        if guard.insert(addr.port()) {
+            return addr.to_string();
+        }
+        // Hold duplicate listener open while probing so the OS hands out a distinct ephemeral port
+        held.push(l);
+    }
+    panic!("Failed allocating unique free loopback port after 128 attempts");
 }
 
 /// Helper to build a 3-node cluster with distinct non-colliding mesh, raft, and api ports.

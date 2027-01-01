@@ -16,8 +16,8 @@
     latestVersion: '',
     initMeta: () => {
       try {
-        if (window.NexusAndroidConsole && typeof window.NexusAndroidConsole.getVpnSummary === 'function') {
-          const s = JSON.parse(window.NexusAndroidConsole.getVpnSummary() || '{}');
+        if (window.nexusAndroidHost && typeof window.nexusAndroidHost.getVpnSummary === 'function') {
+          const s = JSON.parse(window.nexusAndroidHost.getVpnSummary() || '{}');
           if (s.app_version) appVersion = s.app_version;
           if (s.app_version_code) appVersionCode = String(s.app_version_code);
         }

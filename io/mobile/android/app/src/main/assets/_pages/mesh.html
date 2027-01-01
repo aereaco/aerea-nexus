@@ -40,7 +40,8 @@
   }"
   data-effect="if (!initialized) { initialized = true; refresh(); }"
   data-on-nexus-native-ready_window="refresh()"
-  data-on-nexus-vpn-status_window="refresh()">
+  data-on-nexus-vpn-status_window="refresh()"
+  data-on-nexus-profile-imported_window="error = ($evt?.detail?.ok ? '' : ($evt?.detail?.message || 'Import failed')); if (typeof notify === 'function') notify('Mesh Profile', $evt?.detail?.message || 'Updated', $evt?.detail?.ok ? 'success' : 'error', 'normal', 5000); refresh()">
 
   <!-- Hero Status Card -->
   <div class="card bg-base-200/80 border border-base-content/10 shadow-md">
@@ -101,6 +102,12 @@
           <iconify-icon icon="material-symbols-light:refresh" class="text-lg"
             data-class="{ 'animate-spin': loading }"></iconify-icon>
           <span>Refresh</span>
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm border border-base-content/15 min-h-11"
+          data-class="{ 'btn-accent btn-outline': vpn?.has_mesh_profile === false }"
+          data-on-click="window.nexusAndroidHost?.importMeshProfile()">
+          <iconify-icon icon="material-symbols-light:upload-file-outline" class="text-lg"></iconify-icon>
+          <span>Import Profile</span>
         </button>
         <button type="button" class="btn btn-ghost btn-sm border border-base-content/15 min-h-11"
           data-on-click="window.nexusAndroidHost?.openRemoteShell()">
