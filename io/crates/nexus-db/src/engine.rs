@@ -236,6 +236,42 @@ impl<'a> ExecContext<'a> {
         Ok(merged.into_iter().collect())
     }
 
+    fn last_key_with_prefix_raw(&self, prefix: &[u8]) -> Result<Option<Vec<u8>>> {
+        let base_last = self.storage.last_key_with_prefix(prefix)?;
+        let Some(ref overlay) = self.tx_overlay else {
+            return Ok(base_last);
+        };
+        let mut best = base_last;
+        // Overlay keys starting with `prefix` may supersede or delete `base_last`.
+        for (k, v_opt) in overlay.range(prefix.to_vec()..) {
+            if !k.starts_with(prefix) {
+                break;
+            }
+            match v_opt {
+                Some(_) => {
+                    if best.as_ref().is_none_or(|b| k > b) {
+                        best = Some(k.clone());
+                    }
+                }
+                None => {
+                    if best.as_ref() == Some(k) {
+                        // Tombstoned the base max inside a tx: fall back to exact merged scan
+                        return Ok(self.scan_prefix_raw(prefix)?.into_iter().last().map(|(k, _)| k));
+                    }
+                }
+            }
+        }
+        Ok(best)
+    }
+
+    fn next_monotonic_seq(&self, prefix: &[u8]) -> Result<u64> {
+        let Some(last_key) = self.last_key_with_prefix_raw(prefix)? else {
+            return Ok(1);
+        };
+        let tail = extract_last_key_part(&last_key);
+        Ok(tail.parse::<u64>().unwrap_or(0).saturating_add(1))
+    }
+
     fn put_raw(&mut self, key: Vec<u8>, val: Vec<u8>) -> Result<()> {
         if let Some(overlay) = self.tx_overlay.as_mut() {
             overlay.insert(key, Some(val));
@@ -1063,20 +1099,40 @@ impl<'a> ExecContext<'a> {
         let bytes = encode_value(&val);
         self.put_raw(key, bytes.clone())?;
 
-        // Append MVCC version entry (for `SELECT ... VERSION <seq>`)
-        let ver_pfx = encode_key(PREFIX_VERSION, &[&self.ns, &self.db, tb, id]);
-        let next_seq = (self.scan_prefix_raw(&ver_pfx)?.len() as u64) + 1;
-        let ver_key = encode_key(
-            PREFIX_VERSION,
-            &[&self.ns, &self.db, tb, id, &format!("{:020}", next_seq)],
-        );
-        self.put_raw(ver_key, bytes)?;
+        // Append bounded MVCC version entry (for `SELECT ... VERSION <seq>`) in O(log N) without
+        // scanning all prior versions into RAM. Skip ephemeral `nexus::system` projection tables
+        // (which otherwise accumulate hundreds of thousands of redundant telemetry snapshots).
+        const MAX_MVCC_VERSIONS_PER_RECORD: u64 = 64;
+        let is_ephemeral_system = self.ns == "nexus" && self.db == "system";
+        if !is_ephemeral_system {
+            let ver_pfx = encode_key(PREFIX_VERSION, &[&self.ns, &self.db, tb, id]);
+            let next_seq = self.next_monotonic_seq(&ver_pfx)?;
+            let ver_key = encode_key(
+                PREFIX_VERSION,
+                &[&self.ns, &self.db, tb, id, &format!("{:020}", next_seq)],
+            );
+            self.put_raw(ver_key, bytes)?;
+            if next_seq > MAX_MVCC_VERSIONS_PER_RECORD {
+                let prune_before_seq = next_seq - MAX_MVCC_VERSIONS_PER_RECORD;
+                let oldest_keys = self.storage.scan_prefix_keys(&ver_pfx, 16)?;
+                for old_k in oldest_keys {
+                    let seq_str = extract_last_key_part(&old_k);
+                    if let Ok(seq) = seq_str.parse::<u64>() {
+                        if seq <= prune_before_seq {
+                            let _ = self.delete_raw(old_k);
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
 
-        // Append Changefeed entry if enabled on table
+        // Append Changefeed entry if enabled on table (O(log N) sequence lookup, zero full scan)
         if let Some(meta) = self.load_table_meta(tb)? {
             if meta.changefeed.is_some() {
                 let cf_pfx = encode_key(PREFIX_CHANGEFEED, &[&self.ns, &self.db, tb]);
-                let cf_seq = (self.scan_prefix_raw(&cf_pfx)?.len() as u64) + 1;
+                let cf_seq = self.next_monotonic_seq(&cf_pfx)?;
                 let cf_key = encode_key(
                     PREFIX_CHANGEFEED,
                     &[&self.ns, &self.db, tb, &format!("{:020}", cf_seq)],

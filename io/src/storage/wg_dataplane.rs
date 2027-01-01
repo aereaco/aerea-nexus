@@ -166,7 +166,14 @@ pub mod engine {
     }
 
     pub enum OutboundAction<'a> {
-        SendUdp { dst: SocketAddr, packet: &'a [u8] },
+        SendUdp {
+            dst: SocketAddr,
+            packet: &'a [u8],
+            /// True ONLY when this packet starts a new unacked-TX window (`direct_tx_since_rx`
+            /// transitioned `None -> Some`), so `nexus-wg-timers` is woken once per burst rather
+            /// than on every individual outbound packet.
+            wake_timer: bool,
+        },
         Drop,
     }
 
@@ -187,6 +194,7 @@ pub mod engine {
         using_relay: bool,
         direct_tx_since_rx: Option<Instant>,
         last_direct_rx_ms: u64,
+        last_direct_rx_instant: Option<Instant>,
         punch_backoff_attempt: u32,
         next_punch_probe_at: Instant,
         last_wg_timer_tick: Instant,
@@ -529,6 +537,7 @@ pub mod engine {
                 using_relay: false,
                 direct_tx_since_rx: None,
                 last_direct_rx_ms: 0,
+                last_direct_rx_instant: None,
                 punch_backoff_attempt: 0,
                 next_punch_probe_at: Instant::now() - Duration::from_secs(1),
                 last_wg_timer_tick: Instant::now(),
@@ -637,6 +646,7 @@ pub mod engine {
                         return OutboundAction::SendUdp {
                             dst: relay_ep,
                             packet: &scratch[..n],
+                            wake_timer: false,
                         };
                     }
                     _ => return OutboundAction::Drop,
@@ -649,10 +659,12 @@ pub mod engine {
                 TunnResult::WriteToNetwork(pkt) => {
                     peer.tx_packets = peer.tx_packets.saturating_add(1);
                     peer.tx_bytes = peer.tx_bytes.saturating_add(ip_packet.len() as u64);
+                    let started_unacked_window = peer.direct_tx_since_rx.is_none();
                     peer.direct_tx_since_rx.get_or_insert_with(Instant::now);
                     OutboundAction::SendUdp {
                         dst: dst_addr,
                         packet: pkt,
+                        wake_timer: started_unacked_window,
                     }
                 }
                 _ => OutboundAction::Drop,
@@ -720,6 +732,7 @@ pub mod engine {
                                 if let Some(peer) = self.peers_by_slot.get_mut(&sid) {
                                     peer.endpoint = Some(src);
                                     peer.last_direct_rx_ms = now_ms();
+                                    peer.last_direct_rx_instant = Some(Instant::now());
                                     peer.direct_tx_since_rx = None;
                                     peer.reset_punch_backoff();
                                     if peer.using_relay {
@@ -976,6 +989,7 @@ pub mod engine {
                     peer.rx_bytes = peer.rx_bytes.saturating_add(pkt.len() as u64);
                     peer.last_rx_ms = now;
                     peer.last_direct_rx_ms = now;
+                    peer.last_direct_rx_instant = Some(Instant::now());
                     peer.direct_tx_since_rx = None;
                     peer.reset_punch_backoff();
                     if peer.using_relay {
@@ -990,6 +1004,7 @@ pub mod engine {
                     peer.endpoint = Some(src);
                     peer.last_rx_ms = now;
                     peer.last_direct_rx_ms = now;
+                    peer.last_direct_rx_instant = Some(Instant::now());
                     peer.direct_tx_since_rx = None;
                     peer.reset_punch_backoff();
                     if peer.using_relay {
@@ -1007,6 +1022,7 @@ pub mod engine {
                     peer.endpoint = Some(src);
                     peer.last_rx_ms = now;
                     peer.last_direct_rx_ms = now;
+                    peer.last_direct_rx_instant = Some(Instant::now());
                     peer.direct_tx_since_rx = None;
                     peer.reset_punch_backoff();
                     if peer.using_relay {
@@ -1192,10 +1208,15 @@ pub mod engine {
                     .0
                     .is_some_and(|age| age < Duration::from_secs(180));
 
-                // Direct-path stall fallback deadline (4s after first unacked direct TX)
+                // Direct-path stall fallback deadline (4s after BOTH first unacked direct TX and
+                // last confirmed direct RX, matching `tick_timers()` so a fresh RX never yields a past deadline)
                 if !peer.using_relay && peer.relay_endpoint.is_some() {
                     if let Some(tx_since) = peer.direct_tx_since_rx {
-                        consider(tx_since + Duration::from_secs(4));
+                        let mut stall_dl = tx_since + Duration::from_secs(4);
+                        if let Some(last_rx) = peer.last_direct_rx_instant {
+                            stall_dl = stall_dl.max(last_rx + Duration::from_secs(4));
+                        }
+                        consider(stall_dl);
                     }
                 }
 
@@ -2149,14 +2170,17 @@ fn spawn_deadline_timer_thread(
                         }
                         Some(deadline) => {
                             let now = Instant::now();
-                            if deadline > now {
-                                let wait_dur = deadline.saturating_duration_since(now);
-                                let (g, _) = match cvar.wait_timeout(guard, wait_dur) {
-                                    Ok(r) => r,
-                                    Err(p) => p.into_inner(),
-                                };
-                                guard = g;
-                            }
+                            let wait_dur = if deadline > now {
+                                deadline.saturating_duration_since(now)
+                            } else {
+                                // Safety floor so an already-due edge deadline can never busy-spin
+                                Duration::from_millis(50)
+                            };
+                            let (g, _) = match cvar.wait_timeout(guard, wait_dur) {
+                                Ok(r) => r,
+                                Err(p) => p.into_inner(),
+                            };
+                            guard = g;
                         }
                     }
                 }
@@ -2272,15 +2296,20 @@ fn spawn_posix_tun_pump_threads(tunnel: &Arc<LiveWgTunnel>) {
                 }
                 let udp_sock = t1_udp.read().ok().map(|g| g.clone());
                 if let (Ok(mut eng), Some(udp)) = (t1_eng.lock(), udp_sock) {
-                    if let engine::OutboundAction::SendUdp { dst, packet } =
-                        eng.encapsulate_outbound(&tun_buf[..n as usize], &mut out_buf)
+                    if let engine::OutboundAction::SendUdp {
+                        dst,
+                        packet,
+                        wake_timer,
+                    } = eng.encapsulate_outbound(&tun_buf[..n as usize], &mut out_buf)
                     {
                         let _ = udp.send_to(packet, dst);
-                        // Wake timer thread so 4s direct-stall fallback or handshake retry schedules promptly
-                        let (lock, cvar) = &*t1_timer;
-                        if let Ok(mut seq) = lock.lock() {
-                            *seq = seq.wrapping_add(1);
-                            cvar.notify_all();
+                        // Wake timer thread ONLY when starting a new unacked-TX window (not per-packet!)
+                        if wake_timer {
+                            let (lock, cvar) = &*t1_timer;
+                            if let Ok(mut seq) = lock.lock() {
+                                *seq = seq.wrapping_add(1);
+                                cvar.notify_all();
+                            }
                         }
                     }
                 }
@@ -2559,16 +2588,21 @@ fn spawn_windows_pump_threads(
                     Ok(pkt) => {
                         let raw = pkt.bytes();
                         if let Ok(mut eng) = t1_eng.lock() {
-                            if let engine::OutboundAction::SendUdp { dst, packet } =
-                                eng.encapsulate_outbound(raw, &mut out_buf)
+                            if let engine::OutboundAction::SendUdp {
+                                dst,
+                                packet,
+                                wake_timer,
+                            } = eng.encapsulate_outbound(raw, &mut out_buf)
                             {
                                 if let Some(udp) = t1_udp.read().ok().map(|g| g.clone()) {
                                     let _ = udp.send_to(packet, dst);
                                 }
-                                let (lock, cvar) = &*t1_timer;
-                                if let Ok(mut seq) = lock.lock() {
-                                    *seq = seq.wrapping_add(1);
-                                    cvar.notify_all();
+                                if wake_timer {
+                                    let (lock, cvar) = &*t1_timer;
+                                    if let Ok(mut seq) = lock.lock() {
+                                        *seq = seq.wrapping_add(1);
+                                        cvar.notify_all();
+                                    }
                                 }
                             }
                         }
@@ -2832,7 +2866,7 @@ mod tests {
 
         let pkt_v4 = make_ipv4_udp_test_pkt(ip4_a, ip4_b, b"NEXUS-IPV4-ENCRYPTED-OK");
         let wire_v4 = match eng_a.encapsulate_outbound(&pkt_v4, &mut s_tx) {
-            OutboundAction::SendUdp { dst, packet } => {
+            OutboundAction::SendUdp { dst, packet, .. } => {
                 assert_eq!(dst, addr_b);
                 assert_ne!(packet, pkt_v4.as_slice(), "Wire packet MUST be encrypted");
                 packet.to_vec()
@@ -3029,7 +3063,7 @@ mod tests {
         run_handshake(&mut eng_a, "node-a", ep_a, &mut eng_b, "node-b", ep_b);
         let pkt_v4 = make_ipv4_udp_test_pkt(ip4_a, ip4_b, b"direct-lan-payload");
         let direct_wire = match eng_a.encapsulate_outbound(&pkt_v4, &mut scratch) {
-            OutboundAction::SendUdp { dst, packet } => {
+            OutboundAction::SendUdp { dst, packet, .. } => {
                 assert_eq!(dst, ep_b, "Direct path must go directly to peer, not relay");
                 assert!(!is_nxrl_packet(packet));
                 packet.to_vec()
@@ -3047,7 +3081,7 @@ mod tests {
         assert!(eng_a.set_peer_using_relay("node-b", true));
         let pkt_relayed = make_ipv4_udp_test_pkt(ip4_a, ip4_b, b"secret-relayed-payload");
         let relayed_wire = match eng_a.encapsulate_outbound(&pkt_relayed, &mut scratch) {
-            OutboundAction::SendUdp { dst, packet } => {
+            OutboundAction::SendUdp { dst, packet, .. } => {
                 assert_eq!(dst, ep_relay);
                 assert!(is_nxrl_packet(packet));
                 // Verify relay CANNOT see plaintext inside opaque WireGuard ciphertext!
@@ -3117,7 +3151,7 @@ mod tests {
         // Next outbound packet from A goes DIRECTLY to B (NOT relay!), automatically upgrading B too!
         let relay_count_before = eng_r.relay_forwarded_packets;
         let back_to_direct = match eng_a.encapsulate_outbound(&pkt_v4, &mut scratch) {
-            OutboundAction::SendUdp { dst, packet } => {
+            OutboundAction::SendUdp { dst, packet, .. } => {
                 assert_eq!(dst, ep_b);
                 assert!(!is_nxrl_packet(packet));
                 packet.to_vec()

@@ -2333,4 +2333,68 @@ mod tests {
         let (_, r2) = my.handle_command(s2, &p2).unwrap();
         assert_eq!(r2[4], 0xFF);
     }
+
+    #[test]
+    fn phase5_bounded_mvcc_and_zero_system_version_bloat() {
+        let dir = std::env::temp_dir().join(format!(
+            "nexus_db_mvcc_bound_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("test.db");
+        let db = NexusDb::open_disk(&db_path).unwrap();
+
+        // 1. User table: 90 updates must stay bounded to <= 64 MVCC versions and preserve VERSION query
+        for i in 1..=90i64 {
+            db.query_scoped(
+                "app",
+                "main",
+                &format!("UPSERT counter:1 SET n = {};", i),
+                vec![],
+            )
+            .unwrap();
+        }
+        let user_ver_pfx = crate::storage::encode_key(
+            crate::storage::PREFIX_VERSION,
+            &["app", "main", "counter", "1"],
+        );
+        let user_versions = db.storage.scan_prefix(&user_ver_pfx).unwrap();
+        assert!(
+            user_versions.len() <= 64,
+            "MVCC version history must stay bounded <= 64, got {}",
+            user_versions.len()
+        );
+        let v90 = db
+            .query_scoped("app", "main", "SELECT n FROM counter:1 VERSION 90;", vec![])
+            .unwrap();
+        assert_eq!(v90[0].to_json()["n"], 90);
+
+        // 2. Ephemeral `nexus::system` projection table: 50 upserts must create ZERO MVCC version rows!
+        for i in 1..=50i64 {
+            db.query_scoped(
+                "nexus",
+                "system",
+                &format!("UPSERT sys_devices:dev0 SET seq = {};", i),
+                vec![],
+            )
+            .unwrap();
+        }
+        let sys_ver_pfx =
+            crate::storage::encode_key(crate::storage::PREFIX_VERSION, &["nexus", "system"]);
+        assert_eq!(
+            db.storage.scan_prefix(&sys_ver_pfx).unwrap().len(),
+            0,
+            "nexus::system telemetry projections must not accumulate MVCC version history"
+        );
+        let cur_sys = db
+            .query_scoped("nexus", "system", "SELECT seq FROM sys_devices:dev0;", vec![])
+            .unwrap();
+        assert_eq!(cur_sys[0].to_json()["seq"], 50);
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -47,6 +47,19 @@ pub fn encode_key(prefix: u8, parts: &[&str]) -> Vec<u8> {
     buf
 }
 
+/// Compute the exclusive upper bound for a byte-prefix range scan (`None` if all `0xFF`).
+pub fn prefix_upper_bound(prefix: &[u8]) -> Option<Vec<u8>> {
+    let mut upper = prefix.to_vec();
+    for i in (0..upper.len()).rev() {
+        if upper[i] < 0xFF {
+            upper[i] += 1;
+            upper.truncate(i + 1);
+            return Some(upper);
+        }
+    }
+    None
+}
+
 /// Synchronous ordered KV storage backend (implemented by `MemStorage`, `RedbStorage`, and `StagingOverlay`).
 pub trait StorageBackend: Send + Sync {
     fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>>;
@@ -54,6 +67,24 @@ pub trait StorageBackend: Send + Sync {
     fn delete(&self, key: &[u8]) -> Result<bool>;
     fn scan_prefix(&self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>>;
     fn apply_batch(&self, ops: Vec<BatchOp>) -> Result<()>;
+
+    /// Return ONLY the lexicographically greatest key starting with `prefix` (`O(log N)` B-tree
+    /// seek with ZERO value allocations — used for monotonic sequence generation without scanning
+    /// historical values into RAM).
+    fn last_key_with_prefix(&self, prefix: &[u8]) -> Result<Option<Vec<u8>>> {
+        Ok(self.scan_prefix(prefix)?.into_iter().last().map(|(k, _)| k))
+    }
+
+    /// Return up to `limit` lexicographically earliest keys starting with `prefix` without
+    /// allocating/cloning their values (used for bounded MVCC/changefeed pruning).
+    fn scan_prefix_keys(&self, prefix: &[u8], limit: usize) -> Result<Vec<Vec<u8>>> {
+        Ok(self
+            .scan_prefix(prefix)?
+            .into_iter()
+            .take(limit)
+            .map(|(k, _)| k)
+            .collect())
+    }
 
     /// Zero-copy borrowed read helper: runs `f` directly against a borrowed `&[u8]` slice
     /// (on `RedbStorage`, directly against `redb`'s memory-mapped guard without allocating a `Vec<u8>`).
@@ -324,6 +355,34 @@ impl StorageBackend for MemStorage {
         Ok(out)
     }
 
+    fn last_key_with_prefix(&self, prefix: &[u8]) -> Result<Option<Vec<u8>>> {
+        let guard = self.map.read().unwrap();
+        let last = if let Some(upper) = prefix_upper_bound(prefix) {
+            guard
+                .range(prefix.to_vec()..upper)
+                .next_back()
+                .map(|(k, _)| k.clone())
+        } else {
+            guard
+                .range(prefix.to_vec()..)
+                .next_back()
+                .map(|(k, _)| k.clone())
+        };
+        Ok(last.filter(|k| k.starts_with(prefix)))
+    }
+
+    fn scan_prefix_keys(&self, prefix: &[u8], limit: usize) -> Result<Vec<Vec<u8>>> {
+        let guard = self.map.read().unwrap();
+        let mut out = Vec::new();
+        for (k, _) in guard.range(prefix.to_vec()..) {
+            if !k.starts_with(prefix) || out.len() >= limit {
+                break;
+            }
+            out.push(k.clone());
+        }
+        Ok(out)
+    }
+
     fn apply_batch(&self, ops: Vec<BatchOp>) -> Result<()> {
         let mut guard = self.map.write().unwrap();
         for op in ops {
@@ -455,10 +514,58 @@ impl RedbStorage {
             let _ = write_txn.open_table(WAL_META_TABLE)?;
         }
         write_txn.commit()?;
-        // Automatically reclaim fragmented free B-tree pages on startup when an existing DB file
-        // has grown beyond 128 MiB (e.g. legacy uncompacted files) without losing any committed data.
-        if prior_len > 128 * 1024 * 1024 {
-            let _ = db.compact();
+        // One-time chunked purge of legacy ephemeral `nexus::system` MVCC version history bloat
+        // (left over from pre-event-driven 500ms projections) followed by B-tree compaction.
+        // Leaves all user tables, current `PREFIX_RECORD` rows, and `WAL_TABLE` 100% untouched!
+        if prior_len > 64 * 1024 * 1024 {
+            let sys_ver_pfx = encode_key(PREFIX_VERSION, &["nexus", "system"]);
+            let sys_ver_upper = prefix_upper_bound(&sys_ver_pfx);
+            let mut purged_any = false;
+            loop {
+                let batch_keys: Vec<Vec<u8>> = {
+                    let rt = db.begin_read()?;
+                    let tbl = rt.open_table(KV_TABLE)?;
+                    let mut ks = Vec::with_capacity(4_096);
+                    let iter = if let Some(ref upper) = sys_ver_upper {
+                        tbl.range(sys_ver_pfx.as_slice()..upper.as_slice())?
+                    } else {
+                        tbl.range(sys_ver_pfx.as_slice()..)?
+                    };
+                    for item in iter {
+                        let (k, _) = item?;
+                        let kb = k.value();
+                        if !kb.starts_with(&sys_ver_pfx) {
+                            break;
+                        }
+                        ks.push(kb.to_vec());
+                        if ks.len() >= 4_096 {
+                            break;
+                        }
+                    }
+                    ks
+                };
+                if batch_keys.is_empty() {
+                    break;
+                }
+                purged_any = true;
+                let wt = db.begin_write()?;
+                {
+                    let mut tbl = wt.open_table(KV_TABLE)?;
+                    for k in &batch_keys {
+                        let _ = tbl.remove(k.as_slice())?;
+                    }
+                }
+                wt.commit()?;
+            }
+            if purged_any || prior_len > 128 * 1024 * 1024 {
+                // `redb::Database::compact()` may require up to 2 passes to fully shrink freed pages
+                for _ in 0..3 {
+                    match db.compact() {
+                        Ok(true) => continue,
+                        _ => break,
+                    }
+                }
+            }
         }
         Ok(Self { db })
     }
@@ -514,6 +621,40 @@ impl StorageBackend for RedbStorage {
                 break;
             }
             out.push((kb.to_vec(), v.value().to_vec()));
+        }
+        Ok(out)
+    }
+
+    fn last_key_with_prefix(&self, prefix: &[u8]) -> Result<Option<Vec<u8>>> {
+        let read_txn = self.db.begin_read()?;
+        let table = read_txn.open_table(KV_TABLE)?;
+        let last = if let Some(upper) = prefix_upper_bound(prefix) {
+            table
+                .range(prefix..upper.as_slice())?
+                .next_back()
+                .transpose()?
+                .map(|(k, _)| k.value().to_vec())
+        } else {
+            table
+                .range(prefix..)?
+                .next_back()
+                .transpose()?
+                .map(|(k, _)| k.value().to_vec())
+        };
+        Ok(last.filter(|k| k.starts_with(prefix)))
+    }
+
+    fn scan_prefix_keys(&self, prefix: &[u8], limit: usize) -> Result<Vec<Vec<u8>>> {
+        let read_txn = self.db.begin_read()?;
+        let table = read_txn.open_table(KV_TABLE)?;
+        let mut out = Vec::new();
+        for item in table.range(prefix..)? {
+            let (k, _) = item?;
+            let kb = k.value();
+            if !kb.starts_with(prefix) || out.len() >= limit {
+                break;
+            }
+            out.push(kb.to_vec());
         }
         Ok(out)
     }
