@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use crate::parser::VectorMetric;
 use crate::stdlib::{cosine_similarity, euclidean_distance, manhattan_distance};
@@ -34,7 +34,8 @@ impl Ord for Candidate {
 }
 
 /// Pure-Rust Hierarchical Navigable Small World (HNSW) graph index for fast approximate KNN search,
-/// with full serialization/persistence into `redb` (`PREFIX_VEC_GRAPH`).
+/// supporting incremental `upsert`/`remove` with tombstone compaction and persistence into `redb`
+/// (`PREFIX_VEC_GRAPH`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HnswIndex {
     pub metric: VectorMetric,
@@ -42,9 +43,49 @@ pub struct HnswIndex {
     pub ef_construction: usize,
     nodes: Vec<(String, Vec<f64>)>,
     neighbors: Vec<Vec<usize>>,
+    /// Per-node tombstone flags for O(1) incremental updates and deletes before periodic compaction.
+    #[serde(default)]
+    deleted: Vec<bool>,
+    /// Fast in-memory `record_id -> node_idx` lookup (rebuilt lazily after deserialization).
+    #[serde(skip)]
+    id_to_idx: HashMap<String, usize>,
 }
 
 impl HnswIndex {
+    pub fn new(metric: VectorMetric, m: usize, ef_construction: usize) -> Self {
+        Self {
+            metric,
+            m: m.max(4),
+            ef_construction: ef_construction.max(16),
+            nodes: Vec::new(),
+            neighbors: Vec::new(),
+            deleted: Vec::new(),
+            id_to_idx: HashMap::new(),
+        }
+    }
+
+    pub fn to_bytes(&self) -> anyhow::Result<Vec<u8>> {
+        Ok(serde_json::to_vec(self)?)
+    }
+
+    pub fn from_bytes(raw: &[u8]) -> anyhow::Result<Self> {
+        let mut idx: Self = serde_json::from_slice(raw)?;
+        idx.rebuild_aux();
+        Ok(idx)
+    }
+
+    fn rebuild_aux(&mut self) {
+        if self.deleted.len() < self.nodes.len() {
+            self.deleted.resize(self.nodes.len(), false);
+        }
+        self.id_to_idx.clear();
+        for (i, (id, _)) in self.nodes.iter().enumerate() {
+            if !self.deleted[i] {
+                self.id_to_idx.insert(id.clone(), i);
+            }
+        }
+    }
+
     pub fn save_to_storage(
         &self,
         storage: &dyn StorageBackend,
@@ -54,7 +95,7 @@ impl HnswIndex {
         index_name: &str,
     ) -> anyhow::Result<()> {
         let key = encode_key(PREFIX_VEC_GRAPH, &[ns, db, table, index_name]);
-        storage.put(&key, &serde_json::to_vec(self)?)
+        storage.put(&key, &self.to_bytes()?)
     }
 
     pub fn load_from_storage(
@@ -66,18 +107,30 @@ impl HnswIndex {
     ) -> anyhow::Result<Option<Self>> {
         let key = encode_key(PREFIX_VEC_GRAPH, &[ns, db, table, index_name]);
         match storage.get(&key)? {
-            Some(raw) => Ok(Some(serde_json::from_slice(&raw)?)),
+            Some(raw) => Ok(Some(Self::from_bytes(&raw)?)),
             None => Ok(None),
         }
     }
-    pub fn new(metric: VectorMetric, m: usize, ef_construction: usize) -> Self {
-        Self {
-            metric,
-            m: m.max(4),
-            ef_construction: ef_construction.max(16),
-            nodes: Vec::new(),
-            neighbors: Vec::new(),
+
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn live_len(&self) -> usize {
+        if self.deleted.is_empty() {
+            self.nodes.len()
+        } else {
+            self.deleted.iter().filter(|&&d| !d).count()
         }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.live_len() == 0
+    }
+
+    #[inline]
+    fn is_deleted(&self, idx: usize) -> bool {
+        self.deleted.get(idx).copied().unwrap_or(false)
     }
 
     #[inline]
@@ -89,17 +142,60 @@ impl HnswIndex {
         }
     }
 
-    pub fn insert(&mut self, id: String, vec: Vec<f64>) {
-        let new_idx = self.nodes.len();
-        self.nodes.push((id, vec));
-        self.neighbors.push(Vec::new());
-
-        if new_idx == 0 {
-            return;
+    /// Incrementally insert or replace `id` with `vec` without rebuilding the graph.
+    pub fn upsert(&mut self, id: String, vec: Vec<f64>) {
+        if self.id_to_idx.is_empty() && !self.nodes.is_empty() {
+            self.rebuild_aux();
         }
+        if let Some(old_idx) = self.id_to_idx.remove(&id) {
+            if old_idx < self.deleted.len() {
+                self.deleted[old_idx] = true;
+            }
+        }
+        self.insert_internal(id, vec);
+        self.maybe_compact();
+    }
 
-        let nearest = self.search_layer(&self.nodes[new_idx].1, self.ef_construction, 0);
-        let chosen: Vec<usize> = nearest.into_iter().take(self.m).map(|c| c.idx).collect();
+    /// Backward-compatible alias for `upsert`.
+    pub fn insert(&mut self, id: String, vec: Vec<f64>) {
+        self.upsert(id, vec);
+    }
+
+    /// Incrementally remove `id` (marks tombstoned and compacts when dead ratio exceeds 25%).
+    pub fn remove(&mut self, id: &str) -> bool {
+        if self.id_to_idx.is_empty() && !self.nodes.is_empty() {
+            self.rebuild_aux();
+        }
+        if let Some(idx) = self.id_to_idx.remove(id) {
+            if idx < self.deleted.len() {
+                self.deleted[idx] = true;
+            }
+            self.maybe_compact();
+            return true;
+        }
+        false
+    }
+
+    fn insert_internal(&mut self, id: String, vec: Vec<f64>) {
+        let new_idx = self.nodes.len();
+        self.nodes.push((id.clone(), vec));
+        self.neighbors.push(Vec::new());
+        self.deleted.push(false);
+        self.id_to_idx.insert(id, new_idx);
+
+        // Find any existing node to start graph traversal (preferring a live node)
+        let entry = (0..new_idx).find(|&i| !self.is_deleted(i));
+        let Some(entry_idx) = entry else {
+            return;
+        };
+
+        let nearest = self.search_layer(&self.nodes[new_idx].1, self.ef_construction, entry_idx);
+        let chosen: Vec<usize> = nearest
+            .into_iter()
+            .filter(|c| c.idx != new_idx && !self.is_deleted(c.idx))
+            .take(self.m)
+            .map(|c| c.idx)
+            .collect();
 
         for &nb in &chosen {
             self.neighbors[new_idx].push(nb);
@@ -119,13 +215,46 @@ impl HnswIndex {
         }
     }
 
+    fn maybe_compact(&mut self) {
+        let total = self.nodes.len();
+        if total < 32 {
+            return;
+        }
+        let dead = self.deleted.iter().filter(|&&d| d).count();
+        if dead * 4 >= total {
+            self.compact();
+        }
+    }
+
+    /// Compact tombstoned nodes out of the graph while preserving all live vectors.
+    pub fn compact(&mut self) {
+        let live_items: Vec<(String, Vec<f64>)> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !self.is_deleted(*i))
+            .map(|(_, pair)| pair.clone())
+            .collect();
+        let mut rebuilt = Self::new(self.metric, self.m, self.ef_construction);
+        for (id, vec) in live_items {
+            rebuilt.insert_internal(id, vec);
+        }
+        *self = rebuilt;
+    }
+
     pub fn search_knn(&self, query: &[f64], k: usize, ef: usize) -> Vec<(String, f64)> {
         if self.nodes.is_empty() || k == 0 {
             return Vec::new();
         }
-        let found = self.search_layer(query, ef.max(k), 0);
+        let Some(entry) = (0..self.nodes.len()).find(|&i| !self.is_deleted(i)) else {
+            return Vec::new();
+        };
+        let dead_count = self.deleted.iter().filter(|&&d| d).count();
+        let search_ef = ef.max(k).saturating_add(dead_count.min(k * 4));
+        let found = self.search_layer(query, search_ef, entry);
         found
             .into_iter()
+            .filter(|c| !self.is_deleted(c.idx))
             .take(k)
             .map(|c| (self.nodes[c.idx].0.clone(), c.dist))
             .collect()

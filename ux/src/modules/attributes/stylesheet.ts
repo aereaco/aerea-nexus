@@ -248,6 +248,7 @@ const pendingClasses: { className: string; el?: HTMLElement; runtime?: RuntimeCo
 let jitDirtyGeneration = 0;
 let jitFlushedGeneration = 0;
 let jitFlushScheduled = false;
+let lastFlushedCss = '';
 
 function scheduleJitFlush(): void {
   if (jitFlushScheduled || !tailwindCompiler) return;
@@ -264,8 +265,9 @@ function flushJitSync(): void {
   const targetGen = jitDirtyGeneration;
   try {
     const compiledCSS = tailwindCompiler.build(Array.from(compiledClassesSet));
-    if (typeof jitSheet.replaceSync === 'function') {
+    if (compiledCSS !== lastFlushedCss && typeof jitSheet.replaceSync === 'function') {
       jitSheet.replaceSync(compiledCSS);
+      lastFlushedCss = compiledCSS;
     }
     jitFlushedGeneration = targetGen;
   } catch (err) {
@@ -286,6 +288,7 @@ export function _setJitCompilerForTest(
   jitDirtyGeneration = 0;
   jitFlushedGeneration = 0;
   jitFlushScheduled = false;
+  lastFlushedCss = '';
 }
 
 function coreLoadStylesheet(id: string): { path: string; base: string; content: string } {
@@ -465,6 +468,23 @@ class StyleSheetManager {
     // Passive scan of classes within the target root element (if provided)
     if (rootEl) {
       this.adoptElementSubtree(rootEl);
+    }
+  }
+
+  /**
+   * Zero-allocation fast path for live `class` attribute mutations from MutationObserver.
+   * Only checks `el.classList` against `_knownClasses`, skipping redundant regex scans on
+   * `data-class` and attribute enumeration (which already ran once on initial hydration).
+   */
+  public adoptClassListFast(el: Element): void {
+    if (!el || typeof document === 'undefined') return;
+    const list = el.classList;
+    if (!list) return;
+    for (let i = 0; i < list.length; i++) {
+      const cls = list[i];
+      if (!this._knownClasses.has(cls)) {
+        this.adoptClass(cls, el as HTMLElement);
+      }
     }
   }
 

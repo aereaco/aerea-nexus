@@ -1,4 +1,4 @@
-<div class="grid grid-cols-[0rem_1fr] transition-[grid-template-columns] duration-300"
+<div class="grid grid-cols-[0rem_1fr]"
   data-on-keydown_window="if (($evt.ctrlKey || $evt.metaKey) && ($evt.key === 'k' || $evt.key === 'K')) { $evt.preventDefault(); favModalOpen = false; favDeleteModalOpen = false; searchQuery = ''; searchDebouncedQuery = ''; searchTokens = []; searchResults = []; flatResults = []; searchActiveIndex = 0; searchOpen = true; } else if ($evt.ctrlKey && ($evt.key === '`' || $evt.key === '~')) { $evt.preventDefault(); if (typeof toggleTerminalHud === 'function') toggleTerminalHud(); }"
   data-signal_global="{
     shellConfig: Object.assign({
@@ -54,7 +54,7 @@
   data-effect="if (!window.__nexusShellBackBound) { window.__nexusShellBackBound = true; window.__nexusShellHandleBack = () => { const g = window.UX?.signals || {}; if (g.ctxMenu?.open) { g.ctxMenu = { ...g.ctxMenu, open: false }; return true; } if (g.searchOpen) { g.searchOpen = false; return true; } if (g.favModalOpen) { g.favModalOpen = false; return true; } if (g.favDeleteModalOpen) { g.favDeleteModalOpen = false; return true; } if (g.sidebarOpen) { g.sidebarOpen = false; g.activeSidebarTab = 1; return true; } if (g.chatbarOpen && g.isMobile) { g.chatbarOpen = false; return true; } if (g.terminalOpen && g.isMobile) { g.terminalOpen = false; return true; } return false; }; }">
   <input id="my-drawer-4" type="checkbox" class="drawer-toggle" />
   <div
-    class="drawer-content flex flex-col transition-[padding] duration-300 ease-in-out h-dvh max-h-dvh overflow-hidden"
+    class="drawer-content flex flex-col h-dvh max-h-dvh overflow-hidden"
     data-class="{ 'h-full overflow-hidden': fixedHeader, 'min-h-dvh': !fixedHeader, 'md:pe-96': chatbarDocked && chatbarOpen, 'pe-0': !chatbarDocked || !chatbarOpen }">
 
     <!-- Top Navbar Header -->

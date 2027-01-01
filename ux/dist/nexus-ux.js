@@ -2640,12 +2640,14 @@ ${suggestion}`);
     _freeSlots = [];
     _nextIndex = 0;
     _shared = false;
+    _sharedBuffer = null;
     constructor(size = 1024, shared = false) {
       this._shared = shared && ZCZS_SUPPORTED;
       this._seg0Capacity = size;
       this._totalCapacity = size;
       if (this._shared) {
         const sab = new SharedArrayBuffer(size * 16);
+        this._sharedBuffer = sab;
         this._segments = [{
           float: new Float64Array(sab, 0, size),
           int: new Int32Array(sab, size * 8, size),
@@ -2712,6 +2714,18 @@ ${suggestion}`);
     }
     get segmentCount() {
       return this._segments.length;
+    }
+    get isShared() {
+      return this._shared;
+    }
+    getSharedBuffer() {
+      return this._sharedBuffer;
+    }
+    getSlot(key) {
+      return this._indexMap.get(key);
+    }
+    getLayout() {
+      return { slotCount: this._seg0Capacity, shared: this._shared };
     }
     allocateForValue(key, value) {
       if (typeof value === "number") {
@@ -2796,24 +2810,45 @@ ${suggestion}`);
     setInt(key, value) {
       const index = this.allocateInt(key);
       const loc = this._locate(index);
-      if (loc)
-        loc.seg.int[loc.offset] = value;
+      if (!loc)
+        return;
+      if (this._shared && index < this._seg0Capacity && typeof Atomics !== "undefined") {
+        Atomics.store(loc.seg.int, loc.offset, value | 0);
+      } else {
+        loc.seg.int[loc.offset] = value | 0;
+      }
     }
     getInt(key) {
       const index = this._indexMap.get(key);
       const loc = index !== void 0 ? this._locate(index) : null;
-      return loc ? loc.seg.int[loc.offset] : void 0;
+      if (!loc || index === void 0)
+        return void 0;
+      if (this._shared && index < this._seg0Capacity && typeof Atomics !== "undefined") {
+        return Atomics.load(loc.seg.int, loc.offset);
+      }
+      return loc.seg.int[loc.offset];
     }
     setBoolean(key, value) {
       const index = this.allocateBoolean(key);
       const loc = this._locate(index);
-      if (loc)
-        loc.seg.bool[loc.offset] = value ? 1 : 0;
+      if (!loc)
+        return;
+      const bit = value ? 1 : 0;
+      if (this._shared && index < this._seg0Capacity && typeof Atomics !== "undefined") {
+        Atomics.store(loc.seg.bool, loc.offset, bit);
+      } else {
+        loc.seg.bool[loc.offset] = bit;
+      }
     }
     getBoolean(key) {
       const index = this._indexMap.get(key);
       const loc = index !== void 0 ? this._locate(index) : null;
-      return loc ? loc.seg.bool[loc.offset] === 1 : void 0;
+      if (!loc || index === void 0)
+        return void 0;
+      if (this._shared && index < this._seg0Capacity && typeof Atomics !== "undefined") {
+        return Atomics.load(loc.seg.bool, loc.offset) === 1;
+      }
+      return loc.seg.bool[loc.offset] === 1;
     }
     setString(key, value) {
       this._allocateSlot(key, "string");
@@ -2889,6 +2924,7 @@ ${suggestion}`);
       newInt.set(prevSeg0.int.subarray(0, Math.min(prevSeg0.int.length, slotCount)));
       newBool.set(prevSeg0.bool.subarray(0, Math.min(prevSeg0.bool.length, slotCount)));
       this._shared = true;
+      this._sharedBuffer = sab;
       const delta = slotCount - this._seg0Capacity;
       this._seg0Capacity = slotCount;
       this._totalCapacity += delta;
@@ -3555,16 +3591,27 @@ ${suggestion}`);
   }
   function unifiedRef(initialValue, key, typeHints) {
     const allocatedKeys = /* @__PURE__ */ new Set();
+    const heapBackedProps = /* @__PURE__ */ new Set();
     const heapKey = key || `unified_${Math.random().toString(36).slice(2)}`;
     if (typeHints) {
       Object.entries(typeHints).forEach(([k, type]) => {
         const fullKey = `${heapKey}.${k}`;
         if (type === "number") {
-          heap.allocateNumeric(fullKey);
+          const init = initialValue[k];
+          if (typeof init === "number")
+            heap.set(fullKey, init);
+          else
+            heap.allocateNumeric(fullKey);
           allocatedKeys.add(fullKey);
+          heapBackedProps.add(k);
         } else if (type === "boolean") {
-          heap.allocateBoolean(fullKey);
+          const init = initialValue[k];
+          if (typeof init === "boolean")
+            heap.setBoolean(fullKey, init);
+          else
+            heap.allocateBoolean(fullKey);
           allocatedKeys.add(fullKey);
+          heapBackedProps.add(k);
         }
       });
     } else {
@@ -3573,41 +3620,83 @@ ${suggestion}`);
         if (typeof v === "number" || typeof v === "boolean") {
           heap.set(fullKey, v);
           allocatedKeys.add(fullKey);
+          heapBackedProps.add(k);
         }
       });
     }
     let state = reactive(initialValue);
     const ownerId = heapKey;
     ownership.acquire(state, ownerId);
-    const uRef = customRef((track2, trigger2) => ({
+    const createHeapProxy = (targetState) => new Proxy(targetState, {
+      get(target, prop, receiver) {
+        if (typeof prop === "string" && heapBackedProps.has(prop)) {
+          track(target, prop);
+          const val = heap.get(`${heapKey}.${prop}`);
+          if (val !== void 0)
+            return val;
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+      set(target, prop, value, receiver) {
+        if (typeof prop === "string") {
+          const fullKey = `${heapKey}.${prop}`;
+          if (typeof value === "number" || typeof value === "boolean") {
+            const prev = heapBackedProps.has(prop) ? heap.get(fullKey) : target[prop];
+            heap.set(fullKey, value);
+            allocatedKeys.add(fullKey);
+            heapBackedProps.add(prop);
+            if (!Object.is(prev, value)) {
+              target[prop] = value;
+              trigger(target, prop);
+            }
+            return true;
+          } else if (heapBackedProps.has(prop)) {
+            heap.delete(fullKey);
+            allocatedKeys.delete(fullKey);
+            heapBackedProps.delete(prop);
+          }
+        }
+        return Reflect.set(target, prop, value, receiver);
+      }
+    });
+    let proxiedState = createHeapProxy(state);
+    const uRef = customRef((trackRef, triggerRefFn) => ({
       get() {
-        track2();
+        trackRef();
         ownership.validateBorrow(state, "immutable");
-        return state;
+        return proxiedState;
       },
       set(newValue) {
         ownership.validateBorrow(state, "mutable");
         if (newValue && typeof newValue === "object") {
           Object.entries(newValue).forEach(([k, v]) => {
-            if (typeof v === "number" || typeof v === "boolean") {
-              const fullKey = `${heapKey}.${k}`;
-              heap.set(fullKey, v);
-              allocatedKeys.add(fullKey);
-            }
-            state[k] = v;
+            proxiedState[k] = v;
           });
         } else {
           state = newValue;
+          proxiedState = state;
         }
-        trigger2();
+        triggerRefFn();
       }
     }));
+    uRef.heapSlot = (prop) => heap.getSlot(`${heapKey}.${prop}`);
+    uRef.notifyHeapChange = (prop) => {
+      if (prop) {
+        trigger(state, prop);
+      } else {
+        for (const p of heapBackedProps) {
+          trigger(state, p);
+        }
+      }
+      trigger(uRef, "value");
+    };
     uRef.dispose = () => {
       ownership.release(state, ownerId);
       for (const fullKey of allocatedKeys) {
         heap.delete(fullKey);
       }
       allocatedKeys.clear();
+      heapBackedProps.clear();
     };
     return uRef;
   }
@@ -13162,11 +13251,6 @@ ${match}</ul>
         }
       }
       this.terminateWorkers();
-      if (this.autoScaleEnabled && this.currentTier > 0) {
-        this.startMonitoring();
-      } else {
-        this.stopMonitoring();
-      }
     }
     /**
      * Lazily ensure workers are spawned for the current tier.
@@ -13228,11 +13312,15 @@ ${match}</ul>
         }
       }
       /* @__PURE__ */ console.log(`[Nexus Topology] Spawned ${this.workers.length} worker(s) for Tier ${tier}`);
+      if (this.autoScaleEnabled && this.workers.length > 0) {
+        this.startMonitoring();
+      }
     }
     /**
      * Terminate all worker threads
      */
     terminateWorkers() {
+      this.stopMonitoring();
       this.workers.forEach((w) => w.terminate());
       this.workers = [];
       pendingWorkerTasks.forEach((p) => p.reject(new Error("Worker terminated")));
@@ -16872,7 +16960,9 @@ ${match}</ul>
                 if (shouldIgnoreNode(target))
                   return;
                 const attrName = mutation.attributeName;
-                if (attrName === "class" || attrName === "data-theme") {
+                if (attrName === "class") {
+                  stylesheet.adoptClassListFast(target);
+                } else if (attrName === "data-theme") {
                   context.adoptStyle(target);
                   if (target === document.documentElement) {
                     markExternalStylesSettled();
@@ -17145,6 +17235,7 @@ ${decls}
   var jitDirtyGeneration = 0;
   var jitFlushedGeneration = 0;
   var jitFlushScheduled = false;
+  var lastFlushedCss = "";
   function scheduleJitFlush() {
     if (jitFlushScheduled || !tailwindCompiler)
       return;
@@ -17162,8 +17253,9 @@ ${decls}
     const targetGen = jitDirtyGeneration;
     try {
       const compiledCSS = tailwindCompiler.build(Array.from(compiledClassesSet));
-      if (typeof jitSheet.replaceSync === "function") {
+      if (compiledCSS !== lastFlushedCss && typeof jitSheet.replaceSync === "function") {
         jitSheet.replaceSync(compiledCSS);
+        lastFlushedCss = compiledCSS;
       }
       jitFlushedGeneration = targetGen;
     } catch (err) {
@@ -17180,6 +17272,7 @@ ${decls}
     jitDirtyGeneration = 0;
     jitFlushedGeneration = 0;
     jitFlushScheduled = false;
+    lastFlushedCss = "";
   }
   function coreLoadStylesheet(id) {
     if (!coreCss)
@@ -17318,6 +17411,24 @@ ${bridge}`, {
       this._preflightEmitted = true;
       if (rootEl) {
         this.adoptElementSubtree(rootEl);
+      }
+    }
+    /**
+     * Zero-allocation fast path for live `class` attribute mutations from MutationObserver.
+     * Only checks `el.classList` against `_knownClasses`, skipping redundant regex scans on
+     * `data-class` and attribute enumeration (which already ran once on initial hydration).
+     */
+    adoptClassListFast(el) {
+      if (!el || typeof document === "undefined")
+        return;
+      const list = el.classList;
+      if (!list)
+        return;
+      for (let i = 0; i < list.length; i++) {
+        const cls = list[i];
+        if (!this._knownClasses.has(cls)) {
+          this.adoptClass(cls, el);
+        }
       }
     }
     adoptSingleElement(el) {

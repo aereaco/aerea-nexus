@@ -71,6 +71,9 @@ pub struct ReleaseManifest {
     pub version: String,
     pub git_sha: String,
     pub published_at_ms: u64,
+    /// Optional explicit manifest expiration timestamp (UTC ms); fail-closed if expired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<u64>,
     pub targets: BTreeMap<String, ReleaseTargetArtifact>,
 }
 
@@ -303,6 +306,7 @@ pub fn build_and_sign_release_manifest(
         version: version.to_string(),
         git_sha: git_sha.to_string(),
         published_at_ms: published_at_ms.unwrap_or_else(now_ms),
+        expires_at_ms: None,
         targets,
     };
 
@@ -351,7 +355,75 @@ pub fn verify_and_parse_manifest(
     if manifest.published_at_ms == 0 {
         anyhow::bail!("Release manifest has invalid published_at_ms == 0");
     }
+    let current_ms = now_ms();
+    // Reject manifests more than 24h in the future (protects against forged future timestamps
+    // permanently pinning anti-rollback state).
+    const MAX_FUTURE_SKEW_MS: u64 = 24 * 60 * 60 * 1000;
+    if current_ms > 0 && manifest.published_at_ms > current_ms.saturating_add(MAX_FUTURE_SKEW_MS) {
+        anyhow::bail!(
+            "Release manifest published_at_ms {} exceeds allowed clock skew from current time {}",
+            manifest.published_at_ms,
+            current_ms
+        );
+    }
+    if let Some(exp_ms) = manifest.expires_at_ms {
+        if current_ms > 0 && current_ms > exp_ms {
+            anyhow::bail!(
+                "Release manifest expired at {} (current time {})",
+                exp_ms,
+                current_ms
+            );
+        }
+    }
+    for (target_name, art) in &manifest.targets {
+        validate_safe_artifact_filename(&art.filename).with_context(|| {
+            format!("Invalid artifact filename for target '{}'", target_name)
+        })?;
+    }
     Ok((manifest, sig))
+}
+
+fn validate_safe_artifact_filename(filename: &str) -> Result<()> {
+    if filename.is_empty()
+        || filename.len() > 128
+        || filename.contains("..")
+        || filename.contains('/')
+        || filename.contains('\\')
+        || !filename
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        anyhow::bail!("Unsafe release artifact filename '{}'", filename);
+    }
+    Ok(())
+}
+
+fn sync_parent_dir(path: &Path) {
+    #[cfg(unix)]
+    {
+        if let Some(parent) = path.parent() {
+            if let Ok(dir) = std::fs::File::open(parent) {
+                let _ = dir.sync_all();
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+fn cleanup_stale_staging_files(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let s = name.to_string_lossy();
+        if s.starts_with(".nexus-update-") && (s.ends_with(".tmp") || s.ends_with(".exe")) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Execute fail-closed self-update (or `--check` dry-run) using `trust_store`.
@@ -405,10 +477,30 @@ pub async fn run_self_update(
     }
 
     // Anti-rollback & already-up-to-date checks against local installed state + live executable digest.
+    // Fail closed if `.nexus-update-state.json` exists on disk but is corrupt/unreadable (prevents
+    // anti-rollback bypass via state-file corruption) unless `--allow-downgrade` is explicitly passed.
     let state_path = state_path_for_exe(&exe_path);
-    let installed_state: Option<InstalledReleaseState> = std::fs::read(&state_path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok());
+    let installed_state: Option<InstalledReleaseState> = if state_path.exists() {
+        let raw = std::fs::read(&state_path).with_context(|| {
+            format!(
+                "Failed reading installed update state '{}' (fail-closed anti-rollback)",
+                state_path.display()
+            )
+        })?;
+        match serde_json::from_slice::<InstalledReleaseState>(&raw) {
+            Ok(st) => Some(st),
+            Err(e) if !opts.allow_downgrade => {
+                anyhow::bail!(
+                    "Corrupted update state '{}' ({}); refusing update to protect anti-rollback (pass --allow-downgrade to reset)",
+                    state_path.display(),
+                    e
+                );
+            }
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
 
     if let Some(ref prev) = installed_state {
         if !opts.allow_downgrade && manifest.published_at_ms < prev.published_at_ms {
@@ -458,6 +550,7 @@ pub async fn run_self_update(
 
     let exe_dir = exe_path.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(exe_dir)?;
+    cleanup_stale_staging_files(exe_dir);
     let staging_ext = if cfg!(windows) { "exe" } else { "tmp" };
     let staging_path = exe_dir.join(format!(
         ".nexus-update-{}-{}.{}",
@@ -563,8 +656,9 @@ pub async fn run_self_update(
             )
         });
     }
+    sync_parent_dir(&exe_path);
 
-    // Persist installed release state atomically.
+    // Persist installed release state atomically with fsync durability.
     let state = InstalledReleaseState {
         channel: manifest.channel.clone(),
         version: manifest.version.clone(),
@@ -575,9 +669,18 @@ pub async fn run_self_update(
         updated_at_ms: now_ms(),
     };
     let state_tmp = exe_dir.join(format!(".nexus-update-state-{}.tmp", std::process::id()));
-    if std::fs::write(&state_tmp, serde_json::to_vec_pretty(&state)?).is_ok() {
-        let _ = std::fs::rename(&state_tmp, &state_path);
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&state_tmp).with_context(|| {
+            format!("Failed creating update state staging file '{}'", state_tmp.display())
+        })?;
+        f.write_all(&serde_json::to_vec_pretty(&state)?)?;
+        f.sync_all()?;
     }
+    std::fs::rename(&state_tmp, &state_path).with_context(|| {
+        format!("Failed committing update state '{}'", state_path.display())
+    })?;
+    sync_parent_dir(&state_path);
 
     Ok(SelfUpdateReport {
         ok: true,
@@ -996,6 +1099,9 @@ where
             if let Some(pos) = pending.windows(2).position(|w| w == b"\r\n") {
                 break pos;
             }
+            if pending.len() > 1024 {
+                anyhow::bail!("HTTP chunk header line exceeded 1 KiB limit");
+            }
             let n = tokio::time::timeout(Duration::from_secs(60), resp.stream.read(&mut read_buf))
                 .await
                 .map_err(|_| anyhow!("Timed out reading chunk header"))??;
@@ -1306,6 +1412,45 @@ mod tests {
         let rb = rollback_self_update(Some(&exe_path), true).await.unwrap();
         assert_eq!(rb["action"], "rolled_back");
         assert_eq!(std::fs::read(&exe_path).unwrap(), b"OLD-BINARY-V1");
+
+        // 8. Security hardening: corrupt update state fails closed unless --allow-downgrade
+        let state_file = state_path_for_exe(&exe_path);
+        std::fs::write(&state_file, b"{corrupt json").unwrap();
+        assert!(
+            run_self_update(&opts, &trust).await.is_err(),
+            "Corrupt .nexus-update-state.json must fail closed"
+        );
+        let _ = std::fs::remove_file(&state_file);
+
+        // 9. Security hardening: expired manifest and path-traversal filename fail closed
+        let mut expired = manifest.clone();
+        expired.expires_at_ms = Some(1);
+        let exp_raw = serde_json::to_vec_pretty(&expired).unwrap();
+        let exp_sig = serde_json::to_vec_pretty(
+            &ReleaseTrustStore::sign_manifest_bytes("test-key-v1", SignatureAlgorithm::Ed25519, &sk, &exp_raw).unwrap(),
+        ).unwrap();
+        assert!(
+            verify_and_parse_manifest(&trust, "beta", &exp_raw, &exp_sig).is_err(),
+            "Expired manifest must fail closed"
+        );
+
+        let mut traversal = manifest.clone();
+        traversal.targets.get_mut(target_key).unwrap().filename = "../evil.exe".to_string();
+        let trav_raw = serde_json::to_vec_pretty(&traversal).unwrap();
+        let trav_sig = serde_json::to_vec_pretty(
+            &ReleaseTrustStore::sign_manifest_bytes("test-key-v1", SignatureAlgorithm::Ed25519, &sk, &trav_raw).unwrap(),
+        ).unwrap();
+        assert!(
+            verify_and_parse_manifest(&trust, "beta", &trav_raw, &trav_sig).is_err(),
+            "Path-traversal artifact filename must fail closed"
+        );
+
+        // 10. Crash recovery: stale `.nexus-update-*.tmp` files are cleaned up automatically
+        let stale = install_dir.join(".nexus-update-99999-1.tmp");
+        std::fs::write(&stale, b"stale-partial-download").unwrap();
+        let rep_clean = run_self_update(&opts, &trust).await.unwrap();
+        assert_eq!(rep_clean.action, "updated");
+        assert!(!stale.exists(), "Stale staging file must be cleaned up on update");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

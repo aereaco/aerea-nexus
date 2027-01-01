@@ -36,9 +36,10 @@ pub mod sqlite_compat;
 use anyhow::Result;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{mpsc, Arc};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, RwLock};
 
-use crate::engine::{ApiMeta, ExecContext};
+use crate::engine::{ApiMeta, ExecContext, DEFAULT_MVCC_MAX_VERSIONS};
 pub use crate::engine::StatementOutcome;
 use crate::live::{LiveBroker, LiveNotification};
 use crate::parser::{parse_surql, Statement};
@@ -80,6 +81,10 @@ pub struct NexusDb {
     write_lock: Arc<std::sync::Mutex<()>>,
     #[cfg(feature = "ml")]
     ml: Arc<crate::ml::MlRegistry>,
+    #[cfg(feature = "vector")]
+    hnsw_cache: Arc<RwLock<HashMap<Vec<u8>, Arc<crate::vector_hnsw::HnswIndex>>>>,
+    /// Per-record MVCC retention policy (`u64::MAX` = unlimited, `0` = off, `N` = keep last `N` versions).
+    mvcc_max_versions: Arc<AtomicU64>,
     module_invoker: Option<ModuleInvoker>,
 }
 
@@ -92,6 +97,9 @@ impl NexusDb {
             write_lock: Arc::new(std::sync::Mutex::new(())),
             #[cfg(feature = "ml")]
             ml: Arc::new(crate::ml::MlRegistry::new()),
+            #[cfg(feature = "vector")]
+            hnsw_cache: Arc::new(RwLock::new(HashMap::new())),
+            mvcc_max_versions: Arc::new(AtomicU64::new(DEFAULT_MVCC_MAX_VERSIONS)),
             module_invoker: None,
         }
     }
@@ -104,8 +112,50 @@ impl NexusDb {
             write_lock: Arc::new(std::sync::Mutex::new(())),
             #[cfg(feature = "ml")]
             ml: Arc::new(crate::ml::MlRegistry::new()),
+            #[cfg(feature = "vector")]
+            hnsw_cache: Arc::new(RwLock::new(HashMap::new())),
+            mvcc_max_versions: Arc::new(AtomicU64::new(DEFAULT_MVCC_MAX_VERSIONS)),
             module_invoker: None,
         })
+    }
+
+    /// Configure per-record MVCC version retention (`Some(n)` = keep last `n` versions,
+    /// `Some(0)` = disable version history, `None` = unlimited audit history).
+    pub fn set_mvcc_max_versions(&self, limit: Option<u64>) {
+        self.mvcc_max_versions
+            .store(limit.unwrap_or(u64::MAX), Ordering::Release);
+    }
+
+    /// Return the active per-record MVCC version retention policy (`None` = unlimited).
+    pub fn mvcc_max_versions(&self) -> Option<u64> {
+        let raw = self.mvcc_max_versions.load(Ordering::Acquire);
+        if raw == u64::MAX {
+            None
+        } else {
+            Some(raw)
+        }
+    }
+
+    fn clear_hnsw_cache(&self) {
+        #[cfg(feature = "vector")]
+        if let Ok(mut guard) = self.hnsw_cache.write() {
+            guard.clear();
+        }
+    }
+
+    fn configure_ctx<'a>(&'a self, ctx: &mut ExecContext<'a>) {
+        #[cfg(feature = "ml")]
+        {
+            ctx.ml = Some(self.ml.as_ref());
+        }
+        #[cfg(feature = "vector")]
+        {
+            ctx.hnsw_cache = Some(self.hnsw_cache.as_ref());
+        }
+        ctx.mvcc_max_versions = self.mvcc_max_versions();
+        if let Some(ref inv) = self.module_invoker {
+            ctx.module_invoker = Some(inv.as_ref());
+        }
     }
 
     fn needs_write_lock(stmts: &[Statement]) -> bool {
@@ -163,13 +213,7 @@ impl NexusDb {
             db_clean,
             params,
         );
-        #[cfg(feature = "ml")]
-        {
-            ctx.ml = Some(self.ml.as_ref());
-        }
-        if let Some(ref inv) = self.module_invoker {
-            ctx.module_invoker = Some(inv.as_ref());
-        }
+        self.configure_ctx(&mut ctx);
         let rows = ctx.execute_all(&[Statement::Return(meta.body)])?;
         Ok(rows.into_iter().next().unwrap_or(Value::Null))
     }
@@ -488,13 +532,7 @@ impl NexusDb {
             sanitize_ident(db),
             params,
         );
-        #[cfg(feature = "ml")]
-        {
-            ctx.ml = Some(self.ml.as_ref());
-        }
-        if let Some(ref inv) = self.module_invoker {
-            ctx.module_invoker = Some(inv.as_ref());
-        }
+        self.configure_ctx(&mut ctx);
         ctx.execute_all(&stmts)
     }
 
@@ -523,13 +561,7 @@ impl NexusDb {
             params,
         );
         ctx.auth = Some(auth);
-        #[cfg(feature = "ml")]
-        {
-            ctx.ml = Some(self.ml.as_ref());
-        }
-        if let Some(ref inv) = self.module_invoker {
-            ctx.module_invoker = Some(inv.as_ref());
-        }
+        self.configure_ctx(&mut ctx);
         ctx.execute_all(&stmts)
     }
 
@@ -555,13 +587,7 @@ impl NexusDb {
             sanitize_ident(db),
             params,
         );
-        #[cfg(feature = "ml")]
-        {
-            ctx.ml = Some(self.ml.as_ref());
-        }
-        if let Some(ref inv) = self.module_invoker {
-            ctx.module_invoker = Some(inv.as_ref());
-        }
+        self.configure_ctx(&mut ctx);
         ctx.execute_all_detailed(&stmts)
     }
 
@@ -590,13 +616,7 @@ impl NexusDb {
             params,
         );
         ctx.auth = Some(auth);
-        #[cfg(feature = "ml")]
-        {
-            ctx.ml = Some(self.ml.as_ref());
-        }
-        if let Some(ref inv) = self.module_invoker {
-            ctx.module_invoker = Some(inv.as_ref());
-        }
+        self.configure_ctx(&mut ctx);
         ctx.execute_all_detailed(&stmts)
     }
 
@@ -685,12 +705,11 @@ impl NexusDb {
         {
             ctx.auth = auth;
         }
-        #[cfg(feature = "ml")]
+        self.configure_ctx(&mut ctx);
+        #[cfg(feature = "vector")]
         {
-            ctx.ml = Some(self.ml.as_ref());
-        }
-        if let Some(ref inv) = self.module_invoker {
-            ctx.module_invoker = Some(inv.as_ref());
+            // Never publish uncommitted overlay HNSW state into the shared cache before WAL commit.
+            ctx.hnsw_cache = None;
         }
         let outcomes = ctx.execute_all_detailed(&stmts)?;
         drop(ctx);
@@ -700,6 +719,12 @@ impl NexusDb {
         if ops.is_empty() {
             return Ok((outcomes, None));
         }
+        let touched_vec_graph = ops.iter().any(|op| {
+            let k = match op {
+                crate::storage::BatchOp::Put(k, _) | crate::storage::BatchOp::Delete(k) => k,
+            };
+            k.first().copied() == Some(crate::storage::PREFIX_VEC_GRAPH)
+        });
 
         let next_lsn = cur_lsn.saturating_add(1);
         let live_events: Vec<crate::replication::WalLiveEvent> = captured
@@ -721,6 +746,9 @@ impl NexusDb {
         let frame_bytes = frame.encode_binary();
         self.storage
             .commit_wal_frame(frame.term, frame.lsn, &frame_bytes, &frame.ops)?;
+        if touched_vec_graph {
+            self.clear_hnsw_cache();
+        }
 
         for (seq, ev) in frame.live_events.iter().enumerate() {
             if let Ok(val) = crate::codec::decode_value(&ev.result_bytes) {
@@ -952,6 +980,14 @@ impl NexusDb {
         }
         self.storage
             .commit_wal_frame(frame.term, frame.lsn, frame_bytes, &frame.ops)?;
+        if frame.ops.iter().any(|op| {
+            let k = match op {
+                crate::storage::BatchOp::Put(k, _) | crate::storage::BatchOp::Delete(k) => k,
+            };
+            k.first().copied() == Some(crate::storage::PREFIX_VEC_GRAPH)
+        }) {
+            self.clear_hnsw_cache();
+        }
         for (seq, ev) in frame.live_events.iter().enumerate() {
             if let Ok(val) = crate::codec::decode_value(&ev.result_bytes) {
                 self.live.publish_committed(
@@ -1001,7 +1037,9 @@ impl NexusDb {
     /// Atomically install a compact binary snapshot on a joining or lagging replica.
     pub fn install_binary_snapshot(&self, snapshot_bytes: &[u8]) -> Result<(u64, u64)> {
         let _write_guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.storage.install_binary_snapshot(snapshot_bytes)
+        let res = self.storage.install_binary_snapshot(snapshot_bytes)?;
+        self.clear_hnsw_cache();
+        Ok(res)
     }
 
     /// Fast-path KV `get(key)` in `(ns, db)`.
@@ -2396,5 +2434,147 @@ mod tests {
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "vector")]
+    #[test]
+    fn rc1_persistent_incremental_hnsw_index_survives_restart_update_delete() {
+        let dir = std::env::temp_dir().join(format!(
+            "nexus_db_hnsw_persist_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("vec.db");
+        {
+            let db = NexusDb::open_disk(&db_path).unwrap();
+            db.query_scoped(
+                "app",
+                "main",
+                "DEFINE INDEX idx_emb ON docs FIELDS emb HNSW DIMENSION 3 DIST COSINE;",
+                vec![],
+            )
+            .unwrap();
+
+            db.query_scoped(
+                "app",
+                "main",
+                "CREATE docs:north SET label = 'north', emb = [1.0, 0.0, 0.0]; \
+                 CREATE docs:east SET label = 'east', emb = [0.0, 1.0, 0.0]; \
+                 CREATE docs:up SET label = 'up', emb = [0.0, 0.0, 1.0]; \
+                 CREATE docs:ne SET label = 'ne', emb = [0.85, 0.52, 0.0];",
+                vec![],
+            )
+            .unwrap();
+
+            // 1. Verify EXPLAIN confirms persistent HNSW index scan (NOT full table scan)
+            let plan = db
+                .query_scoped(
+                    "app",
+                    "main",
+                    "SELECT label FROM docs WHERE emb <|2,COSINE|> [1.0, 0.0, 0.0] EXPLAIN;",
+                    vec![],
+                )
+                .unwrap();
+            let op = plan[0].to_json()["operation"].as_str().unwrap().to_string();
+            assert_eq!(op, "VectorHnswIndexScan(docs.idx_emb)");
+            assert_eq!(plan[0].to_json()["rows_scanned"], 2);
+
+            // 2. Verify persisted graph exists in redb PREFIX_VEC_GRAPH
+            let gkey = crate::storage::encode_key(
+                crate::storage::PREFIX_VEC_GRAPH,
+                &["app", "main", "docs", "idx_emb"],
+            );
+            assert!(
+                db.storage.get(&gkey).unwrap().is_some(),
+                "PREFIX_VEC_GRAPH must be persisted on disk"
+            );
+
+            // 3. Query returns north & ne as top-2
+            let hits = db
+                .query_scoped(
+                    "app",
+                    "main",
+                    "SELECT label FROM docs WHERE emb <|2,COSINE|> [1.0, 0.0, 0.0];",
+                    vec![],
+                )
+                .unwrap();
+            let labels: Vec<String> = hits
+                .iter()
+                .map(|v| v.to_json()["label"].as_str().unwrap().to_string())
+                .collect();
+            assert_eq!(labels.len(), 2);
+            assert_eq!(labels[0], "north");
+            assert!(labels.contains(&"ne".to_string()));
+
+            // 4. Incremental update & delete update the persistent HNSW graph immediately
+            db.query_scoped(
+                "app",
+                "main",
+                "UPDATE docs:east SET emb = [0.99, 0.1, 0.0]; DELETE docs:north;",
+                vec![],
+            )
+            .unwrap();
+        }
+
+        // 5. Cold restart from disk: persistent HNSW graph reloads cleanly with updated/deleted state
+        let reopened = NexusDb::open_disk(&db_path).unwrap();
+        let hits = reopened
+            .query_scoped(
+                "app",
+                "main",
+                "SELECT label FROM docs WHERE emb <|2,COSINE|> [1.0, 0.0, 0.0];",
+                vec![],
+            )
+            .unwrap();
+        let labels: Vec<String> = hits
+            .iter()
+            .map(|v| v.to_json()["label"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(labels[0], "east", "Updated vector must now rank #1 after restart");
+        assert!(!labels.contains(&"north".to_string()), "Deleted vector must not appear after restart");
+
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rc1_configurable_mvcc_retention_and_pruned_version_error() {
+        let db = NexusDb::open_mem();
+        db.set_mvcc_max_versions(Some(5));
+        assert_eq!(db.mvcc_max_versions(), Some(5));
+        for i in 1..=12i64 {
+            db.query_scoped("app", "main", &format!("UPSERT item:1 SET v = {};", i), vec![])
+                .unwrap();
+        }
+        // Retained version 12 succeeds
+        let ok_res = db
+            .query_scoped("app", "main", "SELECT v FROM item:1 VERSION 12;", vec![])
+            .unwrap();
+        assert_eq!(ok_res[0].to_json()["v"], 12);
+
+        // Pruned version 1 must return an explicit retention error instead of silent empty rows!
+        let err = db
+            .query_scoped("app", "main", "SELECT v FROM item:1 VERSION 1;", vec![])
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("pruned by MVCC retention policy"),
+            "Expected explicit MVCC pruning error, got: {}",
+            err
+        );
+
+        // Unlimited retention (`None`) retains version 1 even after 80 writes!
+        db.set_mvcc_max_versions(None);
+        assert_eq!(db.mvcc_max_versions(), None);
+        for i in 1..=80i64 {
+            db.query_scoped("app", "main", &format!("UPSERT audit:1 SET v = {};", i), vec![])
+                .unwrap();
+        }
+        let v1 = db
+            .query_scoped("app", "main", "SELECT v FROM audit:1 VERSION 1;", vec![])
+            .unwrap();
+        assert_eq!(v1[0].to_json()["v"], 1);
     }
 }

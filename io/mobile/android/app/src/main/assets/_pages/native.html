@@ -19,7 +19,15 @@
     runOs: async (op, payload) => {
       try {
         const res = await window.nexusNative.callJson(4, { op, payload: payload || {} });
+        const inner = res?.data?.data || res?.data || res;
         lastResult = JSON.stringify(res?.data || res, null, 2);
+        if (op === 'os.clipboard.read' && typeof inner?.text === 'string') {
+          clipText = inner.text;
+        }
+        if (typeof notify === 'function') {
+          const ok = res?.status === 0 && inner?.ok !== false;
+          notify(op, ok ? 'Completed via NXHB v1' : (inner?.error || 'Action pending or denied'), ok ? 'success' : 'warning', 'normal', 3000);
+        }
       } catch (e) {
         lastResult = 'Error: ' + (e?.message || e);
       }

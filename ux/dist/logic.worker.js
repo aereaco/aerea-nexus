@@ -1902,6 +1902,9 @@ function executeNegProgram(program, thisValue, scope, extras) {
 
 // ux/src/engine/logic.worker.ts
 var _heapView = null;
+var _heapIntView = null;
+var _heapBoolView = null;
+var _heapShared = false;
 var compiledFnCache = /* @__PURE__ */ new Map();
 var WORKER_SAFE_GLOBALS = {
   Math,
@@ -1921,6 +1924,7 @@ var WORKER_SAFE_GLOBALS = {
   Float64Array,
   Int32Array,
   Uint8Array,
+  Atomics: typeof Atomics !== "undefined" ? Atomics : void 0,
   parseInt,
   parseFloat,
   isNaN,
@@ -1940,8 +1944,14 @@ function handleWorkerMessage(e) {
   switch (type) {
     case "INIT_HEAP":
       if (payload instanceof SharedArrayBuffer || payload instanceof ArrayBuffer) {
-        _heapView = new Float64Array(payload);
-        postLog("Heap initialized in worker");
+        const slotCount = Math.floor(payload.byteLength / 16);
+        if (slotCount > 0) {
+          _heapShared = typeof SharedArrayBuffer !== "undefined" && payload instanceof SharedArrayBuffer;
+          _heapView = new Float64Array(payload, 0, slotCount);
+          _heapIntView = new Int32Array(payload, slotCount * 8, slotCount);
+          _heapBoolView = new Uint8Array(payload, slotCount * 12, slotCount);
+          postLog("Heap initialized in worker");
+        }
       }
       break;
     case "EXECUTE":
@@ -1969,7 +1979,12 @@ function handleWorkerMessage(e) {
             }
             compiledFnCache.set(fn, program);
           }
-          const workerScope = _heapView ? { ...WORKER_SAFE_GLOBALS, __heap: _heapView } : WORKER_SAFE_GLOBALS;
+          const workerScope = _heapView ? {
+            ...WORKER_SAFE_GLOBALS,
+            __heap: _heapView,
+            __heapInt: _heapIntView,
+            __heapBool: _heapBoolView
+          } : WORKER_SAFE_GLOBALS;
           const evaluated = executeNegProgram(program, void 0, workerScope);
           if (typeof evaluated !== "function") {
             throw new TypeError("Worker EXECUTE_FN payload must evaluate to a function");
@@ -2008,6 +2023,46 @@ var tasks = {
       return false;
     }
     _heapView[index] = value;
+    return true;
+  },
+  "READ_INT": (data) => {
+    const { index } = data || {};
+    if (!_heapIntView || typeof index !== "number" || index < 0 || index >= _heapIntView.length) {
+      return void 0;
+    }
+    return _heapShared && typeof Atomics !== "undefined" ? Atomics.load(_heapIntView, index) : _heapIntView[index];
+  },
+  "WRITE_INT": (data) => {
+    const { index, value } = data || {};
+    if (!_heapIntView || typeof index !== "number" || index < 0 || index >= _heapIntView.length) {
+      return false;
+    }
+    if (_heapShared && typeof Atomics !== "undefined") {
+      Atomics.store(_heapIntView, index, value | 0);
+    } else {
+      _heapIntView[index] = value | 0;
+    }
+    return true;
+  },
+  "READ_BOOL": (data) => {
+    const { index } = data || {};
+    if (!_heapBoolView || typeof index !== "number" || index < 0 || index >= _heapBoolView.length) {
+      return void 0;
+    }
+    const raw = _heapShared && typeof Atomics !== "undefined" ? Atomics.load(_heapBoolView, index) : _heapBoolView[index];
+    return raw === 1;
+  },
+  "WRITE_BOOL": (data) => {
+    const { index, value } = data || {};
+    if (!_heapBoolView || typeof index !== "number" || index < 0 || index >= _heapBoolView.length) {
+      return false;
+    }
+    const bit = value ? 1 : 0;
+    if (_heapShared && typeof Atomics !== "undefined") {
+      Atomics.store(_heapBoolView, index, bit);
+    } else {
+      _heapBoolView[index] = bit;
+    }
     return true;
   },
   "PREDICT_TRAJECTORY": (data) => {

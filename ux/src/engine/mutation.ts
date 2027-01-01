@@ -112,7 +112,9 @@ const mutationObserverModule: ObserverModule = {
               if (shouldIgnoreNode(target)) return;
               const attrName = mutation.attributeName;
 
-              if (attrName === 'class' || attrName === 'data-theme') {
+              if (attrName === 'class') {
+                stylesheet.adoptClassListFast(target);
+              } else if (attrName === 'data-theme') {
                 context.adoptStyle(target);
                 if (target === document.documentElement) {
                   markExternalStylesSettled();

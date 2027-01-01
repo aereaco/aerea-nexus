@@ -6,23 +6,26 @@ use uuid::Uuid;
 
 use crate::codec::{decode_value, encode_value};
 use crate::live::{LiveAction, LiveBroker};
-#[cfg(not(feature = "vector"))]
 use crate::parser::VectorMetric;
 use crate::parser::{
     BinaryOp, Expr, GraphDir, GraphHop, IndexKind, MutationData, OnDeleteAction, Projection,
     ReturnMode, SetOp, Statement, Target, UnaryOp,
 };
-#[cfg(not(feature = "vector"))]
-use crate::stdlib::{cosine_similarity, euclidean_distance, manhattan_distance};
-use crate::stdlib::{eval_stdlib, tokenize_fts, value_to_vec};
+use crate::stdlib::{
+    cosine_similarity, euclidean_distance, eval_stdlib, manhattan_distance, tokenize_fts,
+    value_to_vec,
+};
 use crate::storage::{
     encode_key, BatchOp, StorageBackend, PREFIX_ACCESS_META, PREFIX_ANALYZER_META, PREFIX_API_META,
     PREFIX_BUCKET_META, PREFIX_CHANGEFEED, PREFIX_EDGE_IN, PREFIX_EDGE_OUT, PREFIX_EVENT_META,
     PREFIX_FIELD_META, PREFIX_FTS, PREFIX_FUNCTION_META, PREFIX_INDEX, PREFIX_INDEX_META,
     PREFIX_MODULE_META, PREFIX_PARAM_META, PREFIX_RECORD, PREFIX_SEQUENCE_META, PREFIX_TABLE_META,
-    PREFIX_USER_META, PREFIX_VEC, PREFIX_VERSION,
+    PREFIX_USER_META, PREFIX_VEC, PREFIX_VEC_GRAPH, PREFIX_VERSION,
 };
 use crate::value::Value;
+
+/// Default bounded MVCC version history per user record (configurable via `NexusDb::set_mvcc_max_versions`).
+pub const DEFAULT_MVCC_MAX_VERSIONS: u64 = 64;
 
 const MAX_EXPR_DEPTH: u16 = 64;
 
@@ -165,6 +168,10 @@ pub struct ExecContext<'a> {
     pub live: &'a LiveBroker,
     #[cfg(feature = "ml")]
     pub ml: Option<&'a crate::ml::MlRegistry>,
+    #[cfg(feature = "vector")]
+    pub hnsw_cache: Option<&'a std::sync::RwLock<HashMap<Vec<u8>, std::sync::Arc<crate::vector_hnsw::HnswIndex>>>>,
+    /// Per-record MVCC version retention policy (`Some(n)` = keep last `n` versions; `Some(0)` = off; `None` = unlimited).
+    pub mvcc_max_versions: Option<u64>,
     pub module_invoker: Option<&'a (dyn Fn(&str, &str, &[Value]) -> Result<Value> + Send + Sync)>,
     pub ns: String,
     pub db: String,
@@ -190,6 +197,9 @@ impl<'a> ExecContext<'a> {
             live,
             #[cfg(feature = "ml")]
             ml: None,
+            #[cfg(feature = "vector")]
+            hnsw_cache: None,
+            mvcc_max_versions: Some(DEFAULT_MVCC_MAX_VERSIONS),
             module_invoker: None,
             ns,
             db,
@@ -506,6 +516,7 @@ impl<'a> ExecContext<'a> {
         if let Some(ver) = version {
             let ver_pfx = encode_key(PREFIX_VERSION, &[&self.ns, &self.db, &tb]);
             let mut by_id: BTreeMap<String, Value> = BTreeMap::new();
+            let mut min_seq_by_id: BTreeMap<String, u64> = BTreeMap::new();
             for (k_bytes, raw) in self.scan_prefix_raw(&ver_pfx)? {
                 let tail = &k_bytes[ver_pfx.len()..];
                 let parts: Vec<String> = tail
@@ -521,12 +532,38 @@ impl<'a> ExecContext<'a> {
                         }
                     }
                     if let Ok(seq) = parts[1].parse::<u64>() {
+                        min_seq_by_id
+                            .entry(rec_id.clone())
+                            .and_modify(|m| {
+                                if seq < *m {
+                                    *m = seq;
+                                }
+                            })
+                            .or_insert(seq);
                         if seq <= ver {
                             if let Ok(v) = decode_value(&raw) {
                                 by_id.insert(rec_id.clone(), v);
                             }
                         }
                     }
+                }
+            }
+            if by_id.is_empty() {
+                if let Some((pruned_id, oldest)) =
+                    min_seq_by_id.iter().find(|(_, &oldest)| ver < oldest)
+                {
+                    let policy_desc = match self.mvcc_max_versions {
+                        Some(n) => format!("max_versions={}", n),
+                        None => "unlimited".to_string(),
+                    };
+                    return Err(anyhow!(
+                        "Historical version {} for '{}:{}' was pruned by MVCC retention policy (oldest retained version: {}, {})",
+                        ver,
+                        tb,
+                        pruned_id,
+                        oldest,
+                        policy_desc
+                    ));
                 }
             }
             return Ok((
@@ -546,6 +583,41 @@ impl<'a> ExecContext<'a> {
                         self.params.clone(),
                     );
                     return Ok((format!("MaterializedView({})", tb), sub.execute_one(&view_stmt)?));
+                }
+            }
+
+            // Persistent HNSW Vector KNN IndexScan for `WHERE <col> <|k,METRIC|> <query_vec>`
+            #[cfg(feature = "vector")]
+            if let Some(Expr::Binary {
+                left,
+                op: BinaryOp::VecKnn { k, metric },
+                right,
+            }) = where_clause
+            {
+                if let Expr::Ident(col) = left.as_ref() {
+                    let indexes = self.load_indexes(&tb)?;
+                    for idx in indexes {
+                        if let IndexKind::VectorHnsw { metric: idx_metric, .. } = idx.kind {
+                            if idx.columns.first().map(|c| c.as_str()) == Some(col.as_str())
+                                && idx_metric == *metric
+                            {
+                                let query_vec = self
+                                    .eval_expr(right, None, 0)
+                                    .ok()
+                                    .and_then(|v| value_to_vec(&v))
+                                    .unwrap_or_default();
+                                let hnsw = self.load_or_hydrate_hnsw(&tb, &idx.name, idx_metric)?;
+                                let hits = hnsw.search_knn(&query_vec, *k, (*k * 4).max(32));
+                                let mut rows = Vec::with_capacity(hits.len());
+                                for (rec_id, _) in hits {
+                                    if let Some(rec) = self.get_record(&tb, &rec_id)? {
+                                        rows.push(rec);
+                                    }
+                                }
+                                return Ok((format!("VectorHnswIndexScan({}.{})", tb, idx.name), rows));
+                            }
+                        }
+                    }
                 }
             }
 
@@ -939,7 +1011,7 @@ impl<'a> ExecContext<'a> {
                     }
                 }
             }
-            IndexKind::VectorHnsw { dim, .. } => {
+            IndexKind::VectorHnsw { dim, metric } => {
                 if let Some(col) = idx.columns.first() {
                     if let Some(vec_val) = new_row.get(col).and_then(value_to_vec) {
                         if vec_val.len() != dim {
@@ -953,8 +1025,150 @@ impl<'a> ExecContext<'a> {
                         let vkey =
                             encode_key(PREFIX_VEC, &[&self.ns, &self.db, tb, &idx.name, rec_id]);
                         self.put_raw(vkey, serde_json::to_vec(&vec_val)?)?;
+                        #[cfg(feature = "vector")]
+                        {
+                            self.upsert_hnsw_entry(tb, &idx.name, metric, rec_id, vec_val)?;
+                        }
+                        #[cfg(not(feature = "vector"))]
+                        let _ = metric;
                     }
                 }
+            }
+        }
+        Ok(())
+    }
+
+    fn invalidate_hnsw_cache_key(&self, gkey: &[u8]) {
+        #[cfg(feature = "vector")]
+        if let Some(cache) = self.hnsw_cache {
+            if let Ok(mut guard) = cache.write() {
+                guard.remove(gkey);
+            }
+        }
+        #[cfg(not(feature = "vector"))]
+        let _ = gkey;
+    }
+
+    #[cfg(feature = "vector")]
+    fn load_or_hydrate_hnsw(
+        &self,
+        tb: &str,
+        index_name: &str,
+        metric: VectorMetric,
+    ) -> Result<std::sync::Arc<crate::vector_hnsw::HnswIndex>> {
+        let gkey = encode_key(PREFIX_VEC_GRAPH, &[&self.ns, &self.db, tb, index_name]);
+        let has_overlay_override = self
+            .tx_overlay
+            .as_ref()
+            .is_some_and(|ov| ov.contains_key(&gkey));
+        if !has_overlay_override {
+            if let Some(cache) = self.hnsw_cache {
+                if let Ok(guard) = cache.read() {
+                    if let Some(hit) = guard.get(&gkey) {
+                        return Ok(hit.clone());
+                    }
+                }
+            }
+        }
+        if let Some(raw) = self.get_raw(&gkey)? {
+            let parsed = std::sync::Arc::new(crate::vector_hnsw::HnswIndex::from_bytes(&raw)?);
+            if !has_overlay_override {
+                if let Some(cache) = self.hnsw_cache {
+                    if let Ok(mut guard) = cache.write() {
+                        guard.insert(gkey, parsed.clone());
+                    }
+                }
+            }
+            return Ok(parsed);
+        }
+        // Cold hydration for legacy DBs that have `PREFIX_VEC` entries without `PREFIX_VEC_GRAPH`:
+        let mut hnsw = crate::vector_hnsw::HnswIndex::new(metric, 16, 64);
+        let vpfx = encode_key(PREFIX_VEC, &[&self.ns, &self.db, tb, index_name]);
+        for (k_bytes, raw) in self.scan_prefix_raw(&vpfx)? {
+            let rec_id = extract_last_key_part(&k_bytes);
+            if let Ok(vec_val) = serde_json::from_slice::<Vec<f64>>(&raw) {
+                hnsw.upsert(rec_id, vec_val);
+            }
+        }
+        let arc = std::sync::Arc::new(hnsw);
+        if !has_overlay_override {
+            if let Ok(bytes) = arc.to_bytes() {
+                let _ = self.storage.put(&gkey, &bytes);
+            }
+            if let Some(cache) = self.hnsw_cache {
+                if let Ok(mut guard) = cache.write() {
+                    guard.insert(gkey, arc.clone());
+                }
+            }
+        }
+        Ok(arc)
+    }
+
+    #[cfg(feature = "vector")]
+    fn upsert_hnsw_entry(
+        &mut self,
+        tb: &str,
+        index_name: &str,
+        metric: VectorMetric,
+        rec_id: &str,
+        vec_val: Vec<f64>,
+    ) -> Result<()> {
+        let gkey = encode_key(PREFIX_VEC_GRAPH, &[&self.ns, &self.db, tb, index_name]);
+        let mut hnsw = if let Some(raw) = self.get_raw(&gkey)? {
+            crate::vector_hnsw::HnswIndex::from_bytes(&raw)?
+        } else {
+            let mut fresh = crate::vector_hnsw::HnswIndex::new(metric, 16, 64);
+            let vpfx = encode_key(PREFIX_VEC, &[&self.ns, &self.db, tb, index_name]);
+            for (k_bytes, raw) in self.scan_prefix_raw(&vpfx)? {
+                let existing_id = extract_last_key_part(&k_bytes);
+                if existing_id != rec_id {
+                    if let Ok(v) = serde_json::from_slice::<Vec<f64>>(&raw) {
+                        fresh.upsert(existing_id, v);
+                    }
+                }
+            }
+            fresh
+        };
+        hnsw.upsert(rec_id.to_string(), vec_val);
+        let bytes = hnsw.to_bytes()?;
+        self.put_raw(gkey.clone(), bytes)?;
+        if self.tx_overlay.is_none() {
+            if let Some(cache) = self.hnsw_cache {
+                if let Ok(mut guard) = cache.write() {
+                    guard.insert(gkey, std::sync::Arc::new(hnsw));
+                }
+            }
+        } else {
+            self.invalidate_hnsw_cache_key(&gkey);
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "vector")]
+    fn remove_hnsw_entry(
+        &mut self,
+        tb: &str,
+        index_name: &str,
+        metric: VectorMetric,
+        rec_id: &str,
+    ) -> Result<()> {
+        let gkey = encode_key(PREFIX_VEC_GRAPH, &[&self.ns, &self.db, tb, index_name]);
+        let Some(raw) = self.get_raw(&gkey)? else {
+            let _ = metric;
+            return Ok(());
+        };
+        let mut hnsw = crate::vector_hnsw::HnswIndex::from_bytes(&raw)?;
+        if hnsw.remove(rec_id) {
+            let bytes = hnsw.to_bytes()?;
+            self.put_raw(gkey.clone(), bytes)?;
+            if self.tx_overlay.is_none() {
+                if let Some(cache) = self.hnsw_cache {
+                    if let Ok(mut guard) = cache.write() {
+                        guard.insert(gkey, std::sync::Arc::new(hnsw));
+                    }
+                }
+            } else {
+                self.invalidate_hnsw_cache_key(&gkey);
             }
         }
         Ok(())
@@ -994,9 +1208,15 @@ impl<'a> ExecContext<'a> {
                     }
                 }
             }
-            IndexKind::VectorHnsw { .. } => {
+            IndexKind::VectorHnsw { metric, .. } => {
                 let vkey = encode_key(PREFIX_VEC, &[&self.ns, &self.db, tb, &idx.name, rec_id]);
                 self.delete_raw(vkey)?;
+                #[cfg(feature = "vector")]
+                {
+                    self.remove_hnsw_entry(tb, &idx.name, metric, rec_id)?;
+                }
+                #[cfg(not(feature = "vector"))]
+                let _ = metric;
             }
         }
         Ok(())
@@ -1099,12 +1319,11 @@ impl<'a> ExecContext<'a> {
         let bytes = encode_value(&val);
         self.put_raw(key, bytes.clone())?;
 
-        // Append bounded MVCC version entry (for `SELECT ... VERSION <seq>`) in O(log N) without
-        // scanning all prior versions into RAM. Skip ephemeral `nexus::system` projection tables
-        // (which otherwise accumulate hundreds of thousands of redundant telemetry snapshots).
-        const MAX_MVCC_VERSIONS_PER_RECORD: u64 = 64;
+        // Append MVCC version entry (for `SELECT ... VERSION <seq>`) in O(log N) according to the
+        // configured retention policy (`self.mvcc_max_versions`). Ephemeral `nexus::system`
+        // projection tables skip MVCC history to prevent telemetry bloat.
         let is_ephemeral_system = self.ns == "nexus" && self.db == "system";
-        if !is_ephemeral_system {
+        if !is_ephemeral_system && self.mvcc_max_versions != Some(0) {
             let ver_pfx = encode_key(PREFIX_VERSION, &[&self.ns, &self.db, tb, id]);
             let next_seq = self.next_monotonic_seq(&ver_pfx)?;
             let ver_key = encode_key(
@@ -1112,16 +1331,18 @@ impl<'a> ExecContext<'a> {
                 &[&self.ns, &self.db, tb, id, &format!("{:020}", next_seq)],
             );
             self.put_raw(ver_key, bytes)?;
-            if next_seq > MAX_MVCC_VERSIONS_PER_RECORD {
-                let prune_before_seq = next_seq - MAX_MVCC_VERSIONS_PER_RECORD;
-                let oldest_keys = self.storage.scan_prefix_keys(&ver_pfx, 16)?;
-                for old_k in oldest_keys {
-                    let seq_str = extract_last_key_part(&old_k);
-                    if let Ok(seq) = seq_str.parse::<u64>() {
-                        if seq <= prune_before_seq {
-                            let _ = self.delete_raw(old_k);
-                        } else {
-                            break;
+            if let Some(max_versions) = self.mvcc_max_versions {
+                if next_seq > max_versions {
+                    let prune_before_seq = next_seq - max_versions;
+                    let oldest_keys = self.storage.scan_prefix_keys(&ver_pfx, 16)?;
+                    for old_k in oldest_keys {
+                        let seq_str = extract_last_key_part(&old_k);
+                        if let Ok(seq) = seq_str.parse::<u64>() {
+                            if seq <= prune_before_seq {
+                                let _ = self.delete_raw(old_k);
+                            } else {
+                                break;
+                            }
                         }
                     }
                 }
@@ -1341,6 +1562,12 @@ impl<'a> ExecContext<'a> {
                         for (k, _) in self.scan_prefix_raw(&rpfx)? {
                             self.delete_raw(k)?;
                         }
+                        let vpfx = encode_key(PREFIX_VEC_GRAPH, &[&self.ns, &self.db, name]);
+                        for (k, _) in self.scan_prefix_raw(&vpfx)? {
+                            self.delete_raw(k.clone())?;
+                            #[cfg(feature = "vector")]
+                            self.invalidate_hnsw_cache_key(&k);
+                        }
                     }
                     "FIELD" => {
                         let tb = table.as_deref().unwrap_or("");
@@ -1351,10 +1578,14 @@ impl<'a> ExecContext<'a> {
                         let tb = table.as_deref().unwrap_or("");
                         let k = encode_key(PREFIX_INDEX_META, &[&self.ns, &self.db, tb, name]);
                         self.delete_raw(k)?;
-                        for pfx_byte in [PREFIX_INDEX, PREFIX_FTS, PREFIX_VEC] {
+                        for pfx_byte in [PREFIX_INDEX, PREFIX_FTS, PREFIX_VEC, PREFIX_VEC_GRAPH] {
                             let ipfx = encode_key(pfx_byte, &[&self.ns, &self.db, tb, name]);
                             for (ek, _) in self.scan_prefix_raw(&ipfx)? {
-                                self.delete_raw(ek)?;
+                                self.delete_raw(ek.clone())?;
+                                #[cfg(feature = "vector")]
+                                if pfx_byte == PREFIX_VEC_GRAPH {
+                                    self.invalidate_hnsw_cache_key(&ek);
+                                }
                             }
                         }
                     }
@@ -1410,10 +1641,14 @@ impl<'a> ExecContext<'a> {
                     .get_raw(&ikey)?
                     .ok_or_else(|| anyhow!("Index '{}' not found on table '{}'", name, table))?;
                 let idx: IndexMeta = serde_json::from_slice(&raw)?;
-                for pfx_byte in [PREFIX_INDEX, PREFIX_FTS, PREFIX_VEC] {
+                for pfx_byte in [PREFIX_INDEX, PREFIX_FTS, PREFIX_VEC, PREFIX_VEC_GRAPH] {
                     let ipfx = encode_key(pfx_byte, &[&self.ns, &self.db, table, name]);
                     for (ek, _) in self.scan_prefix_raw(&ipfx)? {
-                        self.delete_raw(ek)?;
+                        self.delete_raw(ek.clone())?;
+                        #[cfg(feature = "vector")]
+                        if pfx_byte == PREFIX_VEC_GRAPH {
+                            self.invalidate_hnsw_cache_key(&ek);
+                        }
                     }
                 }
                 let rows = self.scan_target(table, None)?;
@@ -1821,6 +2056,17 @@ impl<'a> ExecContext<'a> {
                     kind: kind.clone(),
                 };
                 self.put_raw(key, serde_json::to_vec(&meta)?)?;
+                // Backfill existing rows into persistent HNSW graph so queries immediately use the index
+                if matches!(kind, IndexKind::VectorHnsw { .. }) {
+                    let rows = self.scan_target(table, None)?;
+                    for row in rows {
+                        if let Value::Object(map) = row {
+                            if let Some(Value::RecordId { id, .. }) = map.get("id") {
+                                self.write_index_entries(table, id, &meta, &map)?;
+                            }
+                        }
+                    }
+                }
                 Ok(Vec::new())
             }
             Statement::DefineEvent {
@@ -2156,8 +2402,12 @@ impl<'a> ExecContext<'a> {
                     }
                 }
 
-                // WHERE filter (with HNSW Vector KNN, BM25 FTS scoring, and TIMEOUT check)
-                let mut filtered: Vec<Value> = if let Some(Expr::Binary {
+                // WHERE filter (persistent HNSW Vector KNN handled in `plan_and_scan`; unindexed
+                // ad-hoc vector queries fall back cleanly to exact linear distance scoring without
+                // building a throwaway HNSW graph on every query).
+                let mut filtered: Vec<Value> = if plan_op.starts_with("VectorHnswIndexScan(") {
+                    raw_rows
+                } else if let Some(Expr::Binary {
                     left,
                     op: BinaryOp::VecKnn { k, metric },
                     right,
@@ -2168,51 +2418,23 @@ impl<'a> ExecContext<'a> {
                         .ok()
                         .and_then(|v| value_to_vec(&v))
                         .unwrap_or_default();
-
-                    #[cfg(feature = "vector")]
-                    {
-                        let mut hnsw = crate::vector_hnsw::HnswIndex::new(*metric, 16, 64);
-                        let mut by_id: HashMap<String, Value> = HashMap::new();
-                        for (idx_i, row) in raw_rows.into_iter().enumerate() {
-                            if let Ok(v) = self.eval_expr(left, Some(&row), 0) {
-                                if let Some(rv) = value_to_vec(&v) {
-                                    let rid = idx_i.to_string();
-                                    hnsw.insert(rid.clone(), rv);
-                                    by_id.insert(rid, row);
-                                }
+                    let mut scored: Vec<(f64, Value)> = Vec::new();
+                    for row in raw_rows {
+                        if let Ok(v) = self.eval_expr(left, Some(&row), 0) {
+                            if let Some(rv) = value_to_vec(&v) {
+                                let dist = match metric {
+                                    VectorMetric::Cosine => 1.0 - cosine_similarity(&rv, &query_vec),
+                                    VectorMetric::Euclidean => euclidean_distance(&rv, &query_vec),
+                                    VectorMetric::Manhattan => manhattan_distance(&rv, &query_vec),
+                                };
+                                scored.push((dist, row));
                             }
                         }
-                        hnsw.search_knn(&query_vec, *k, (*k * 4).max(32))
-                            .into_iter()
-                            .filter_map(|(rid, _)| by_id.remove(&rid))
-                            .collect()
                     }
-                    #[cfg(not(feature = "vector"))]
-                    {
-                        let mut scored: Vec<(f64, Value)> = Vec::new();
-                        for row in raw_rows {
-                            if let Ok(v) = self.eval_expr(left, Some(&row), 0) {
-                                if let Some(rv) = value_to_vec(&v) {
-                                    let dist = match metric {
-                                        VectorMetric::Cosine => {
-                                            1.0 - cosine_similarity(&rv, &query_vec)
-                                        }
-                                        VectorMetric::Euclidean => {
-                                            euclidean_distance(&rv, &query_vec)
-                                        }
-                                        VectorMetric::Manhattan => {
-                                            manhattan_distance(&rv, &query_vec)
-                                        }
-                                    };
-                                    scored.push((dist, row));
-                                }
-                            }
-                        }
-                        scored.sort_by(|a, b| {
-                            a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)
-                        });
-                        scored.into_iter().take(*k).map(|(_, r)| r).collect()
-                    }
+                    scored.sort_by(|a, b| {
+                        a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                    scored.into_iter().take(*k).map(|(_, r)| r).collect()
                 } else if let Some(Expr::Binary {
                     left: _fts_left,
                     op: BinaryOp::FtsMatch,

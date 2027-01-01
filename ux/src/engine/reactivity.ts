@@ -30,6 +30,7 @@ class SignalHeap {
   private _freeSlots: number[] = [];
   private _nextIndex: number = 0;
   private _shared: boolean = false;
+  private _sharedBuffer: SharedArrayBuffer | null = null;
 
   constructor(size: number = 1024, shared: boolean = false) {
     this._shared = shared && ZCZS_SUPPORTED;
@@ -38,6 +39,7 @@ class SignalHeap {
     if (this._shared) {
       // Partition segment 0 into non-overlapping aligned slots (16 bytes/slot: 8 Float64 + 4 Int32 + 4 Uint8/pad)
       const sab = new SharedArrayBuffer(size * 16);
+      this._sharedBuffer = sab;
       this._segments = [{
         float: new Float64Array(sab, 0, size),
         int: new Int32Array(sab, size * 8, size),
@@ -100,6 +102,12 @@ class SignalHeap {
   get activeCount(): number { return this._indexMap.size; }
   get freeSlotCount(): number { return this._freeSlots.length; }
   get segmentCount(): number { return this._segments.length; }
+  get isShared(): boolean { return this._shared; }
+  getSharedBuffer(): SharedArrayBuffer | null { return this._sharedBuffer; }
+  getSlot(key: string): number | undefined { return this._indexMap.get(key); }
+  getLayout(): { slotCount: number; shared: boolean } {
+    return { slotCount: this._seg0Capacity, shared: this._shared };
+  }
 
   allocateForValue(key: string, value: unknown): number {
     if (typeof value === 'number') {
@@ -165,22 +173,41 @@ class SignalHeap {
   setInt(key: string, value: number): void {
     const index = this.allocateInt(key);
     const loc = this._locate(index);
-    if (loc) loc.seg.int[loc.offset] = value;
+    if (!loc) return;
+    if (this._shared && index < this._seg0Capacity && typeof Atomics !== 'undefined') {
+      Atomics.store(loc.seg.int, loc.offset, value | 0);
+    } else {
+      loc.seg.int[loc.offset] = value | 0;
+    }
   }
   getInt(key: string): number | undefined {
     const index = this._indexMap.get(key);
     const loc = index !== undefined ? this._locate(index) : null;
-    return loc ? loc.seg.int[loc.offset] : undefined;
+    if (!loc || index === undefined) return undefined;
+    if (this._shared && index < this._seg0Capacity && typeof Atomics !== 'undefined') {
+      return Atomics.load(loc.seg.int, loc.offset);
+    }
+    return loc.seg.int[loc.offset];
   }
   setBoolean(key: string, value: boolean): void {
     const index = this.allocateBoolean(key);
     const loc = this._locate(index);
-    if (loc) loc.seg.bool[loc.offset] = value ? 1 : 0;
+    if (!loc) return;
+    const bit = value ? 1 : 0;
+    if (this._shared && index < this._seg0Capacity && typeof Atomics !== 'undefined') {
+      Atomics.store(loc.seg.bool, loc.offset, bit);
+    } else {
+      loc.seg.bool[loc.offset] = bit;
+    }
   }
   getBoolean(key: string): boolean | undefined {
     const index = this._indexMap.get(key);
     const loc = index !== undefined ? this._locate(index) : null;
-    return loc ? loc.seg.bool[loc.offset] === 1 : undefined;
+    if (!loc || index === undefined) return undefined;
+    if (this._shared && index < this._seg0Capacity && typeof Atomics !== 'undefined') {
+      return Atomics.load(loc.seg.bool, loc.offset) === 1;
+    }
+    return loc.seg.bool[loc.offset] === 1;
   }
   setString(key: string, value: string): void {
     this._allocateSlot(key, 'string');
@@ -248,6 +275,7 @@ class SignalHeap {
     newBool.set(prevSeg0.bool.subarray(0, Math.min(prevSeg0.bool.length, slotCount)));
 
     this._shared = true;
+    this._sharedBuffer = sab;
     const delta = slotCount - this._seg0Capacity;
     this._seg0Capacity = slotCount;
     this._totalCapacity += delta;
@@ -924,19 +952,38 @@ export function elementBoundEffect(
   return [runner, cleanup];
 }
 
-// ZCZS woven unifiedRef implementation
+// ZCZS woven unifiedRef implementation:
+// Numeric & boolean primitives are stored AUTHORITATIVELY in `SignalHeap` (SharedArrayBuffer-backed
+// typed arrays with `Atomics.load`/`Atomics.store` when cross-origin isolated), so reads and
+// worker-side mutations share one zero-copy memory slot without duplicating state across threads.
 export function unifiedRef<T extends Record<string, unknown>>(
   initialValue: T,
   key?: string,
   typeHints?: Record<string, 'number' | 'boolean' | 'string' | 'object'>
-): ReturnType<typeof customRef<T>> & { dispose: () => void } {
+): ReturnType<typeof customRef<T>> & {
+  dispose: () => void;
+  heapSlot: (prop: string) => number | undefined;
+  notifyHeapChange: (prop?: string) => void;
+} {
   const allocatedKeys = new Set<string>();
+  const heapBackedProps = new Set<string>();
   const heapKey = key || `unified_${Math.random().toString(36).slice(2)}`;
   if (typeHints) {
     Object.entries(typeHints).forEach(([k, type]) => {
       const fullKey = `${heapKey}.${k}`;
-      if (type === 'number') { heap.allocateNumeric(fullKey); allocatedKeys.add(fullKey); }
-      else if (type === 'boolean') { heap.allocateBoolean(fullKey); allocatedKeys.add(fullKey); }
+      if (type === 'number') {
+        const init = (initialValue as Record<string, unknown>)[k];
+        if (typeof init === 'number') heap.set(fullKey, init);
+        else heap.allocateNumeric(fullKey);
+        allocatedKeys.add(fullKey);
+        heapBackedProps.add(k);
+      } else if (type === 'boolean') {
+        const init = (initialValue as Record<string, unknown>)[k];
+        if (typeof init === 'boolean') heap.setBoolean(fullKey, init);
+        else heap.allocateBoolean(fullKey);
+        allocatedKeys.add(fullKey);
+        heapBackedProps.add(k);
+      }
     });
   } else {
     Object.entries(initialValue).forEach(([k, v]) => {
@@ -944,6 +991,7 @@ export function unifiedRef<T extends Record<string, unknown>>(
       if (typeof v === 'number' || typeof v === 'boolean') {
         heap.set(fullKey, v);
         allocatedKeys.add(fullKey);
+        heapBackedProps.add(k);
       }
     });
   }
@@ -952,30 +1000,79 @@ export function unifiedRef<T extends Record<string, unknown>>(
   const ownerId = heapKey;
   ownership.acquire(state, ownerId);
 
-  const uRef = customRef<T>((track, trigger) => ({
+  // Authoritative heap-backed Proxy: primitive reads come directly from `SignalHeap` (so
+  // off-thread worker `Atomics.store` writes are immediately visible with zero copy/serialization).
+  const createHeapProxy = (targetState: T): T =>
+    new Proxy(targetState as Record<string, unknown>, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string' && heapBackedProps.has(prop)) {
+          track(target, prop);
+          const val = heap.get(`${heapKey}.${prop}`);
+          if (val !== undefined) return val;
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+      set(target, prop, value, receiver) {
+        if (typeof prop === 'string') {
+          const fullKey = `${heapKey}.${prop}`;
+          if (typeof value === 'number' || typeof value === 'boolean') {
+            const prev = heapBackedProps.has(prop) ? heap.get(fullKey) : target[prop];
+            heap.set(fullKey, value);
+            allocatedKeys.add(fullKey);
+            heapBackedProps.add(prop);
+            if (!Object.is(prev, value)) {
+              target[prop] = value;
+              trigger(target, prop);
+            }
+            return true;
+          } else if (heapBackedProps.has(prop)) {
+            heap.delete(fullKey);
+            allocatedKeys.delete(fullKey);
+            heapBackedProps.delete(prop);
+          }
+        }
+        return Reflect.set(target, prop, value, receiver);
+      },
+    }) as T;
+
+  let proxiedState = createHeapProxy(state as T);
+
+  const uRef = customRef<T>((trackRef, triggerRefFn) => ({
     get() {
-      track();
+      trackRef();
       ownership.validateBorrow(state, 'immutable');
-      return state as T;
+      return proxiedState;
     },
     set(newValue) {
       ownership.validateBorrow(state, 'mutable');
       if (newValue && typeof newValue === 'object') {
         Object.entries(newValue).forEach(([k, v]) => {
-          // Only mirror numeric/boolean primitives into binary SAB heap (avoid leaking objects/arrays)
-          if (typeof v === 'number' || typeof v === 'boolean') {
-            const fullKey = `${heapKey}.${k}`;
-            heap.set(fullKey, v);
-            allocatedKeys.add(fullKey);
-          }
-          (state as any)[k] = v;
+          (proxiedState as Record<string, unknown>)[k] = v;
         });
       } else {
         state = newValue as any;
+        proxiedState = state as T;
       }
-      trigger();
+      triggerRefFn();
     }
-  })) as ReturnType<typeof customRef<T>> & { dispose: () => void };
+  })) as ReturnType<typeof customRef<T>> & {
+    dispose: () => void;
+    heapSlot: (prop: string) => number | undefined;
+    notifyHeapChange: (prop?: string) => void;
+  };
+
+  uRef.heapSlot = (prop: string) => heap.getSlot(`${heapKey}.${prop}`);
+
+  uRef.notifyHeapChange = (prop?: string) => {
+    if (prop) {
+      trigger(state as object, prop);
+    } else {
+      for (const p of heapBackedProps) {
+        trigger(state as object, p);
+      }
+    }
+    trigger(uRef, 'value');
+  };
 
   uRef.dispose = () => {
     ownership.release(state, ownerId);
@@ -983,6 +1080,7 @@ export function unifiedRef<T extends Record<string, unknown>>(
       heap.delete(fullKey);
     }
     allocatedKeys.clear();
+    heapBackedProps.clear();
   };
 
   return uRef;

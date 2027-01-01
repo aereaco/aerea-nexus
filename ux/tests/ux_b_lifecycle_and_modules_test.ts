@@ -420,3 +420,54 @@ Deno.test('Touch: zoomModifier computes two-finger pinch ratio and midpoint clea
   const r3 = capturedZoomFn!({ touches: [{ clientX: 10, clientY: 10 }] });
   assertEquals(r3, { delta: 1, x: 0, y: 0 });
 });
+
+Deno.test('RC1 ZCZS: unifiedRef reads authoritatively from SharedArrayBuffer SignalHeap mutated by logic.worker', async () => {
+  const { handleWorkerMessage } = await import('../src/engine/logic.worker.ts');
+
+  const sab = heap.getSharedBuffer() ?? new SharedArrayBuffer(1024 * 16);
+  if (!heap.isShared) {
+    heap.attachSharedBuffer(sab);
+  }
+
+  // Initialize worker with the EXACT same SharedArrayBuffer
+  const posted: any[] = [];
+  const origPost = (globalThis as any).postMessage;
+  (globalThis as any).postMessage = (msg: any) => posted.push(msg);
+
+  try {
+    handleWorkerMessage({ data: { type: 'INIT_HEAP', payload: sab } } as MessageEvent);
+
+    const state = unifiedRef({ count: 10, active: false, ratio: 1.5 }, 'rc1_sab_test');
+    const countSlot = state.heapSlot('count')!;
+    const activeSlot = state.heapSlot('active')!;
+    const ratioSlot = state.heapSlot('ratio')!;
+    assertEquals(typeof countSlot, 'number');
+    assertEquals(typeof activeSlot, 'number');
+    assertEquals(typeof ratioSlot, 'number');
+
+    let observedCount = 0;
+    const stopEff = effect(() => {
+      observedCount = state.value.count;
+    });
+    assertEquals(observedCount, 10);
+
+    // Worker mutates Int32, Bool, and Float64 slots DIRECTLY inside SharedArrayBuffer (zero serialization!)
+    handleWorkerMessage({ data: { type: 'EXECUTE', id: 1, taskName: 'WRITE_INT', payload: { index: countSlot, value: 42 } } } as MessageEvent);
+    handleWorkerMessage({ data: { type: 'EXECUTE', id: 2, taskName: 'WRITE_BOOL', payload: { index: activeSlot, value: true } } } as MessageEvent);
+    handleWorkerMessage({ data: { type: 'EXECUTE', id: 3, taskName: 'WRITE_HEAP', payload: { index: ratioSlot, value: 3.25 } } } as MessageEvent);
+
+    // Main-thread unifiedRef reads the worker's direct SAB mutations authoritatively!
+    assertEquals(state.value.count, 42);
+    assertEquals(state.value.active, true);
+    assertEquals(state.value.ratio, 3.25);
+
+    // Signaling heap change triggers dependent reactive effects immediately
+    state.notifyHeapChange('count');
+    assertEquals(observedCount, 42);
+
+    stop(stopEff);
+    state.dispose();
+  } finally {
+    (globalThis as any).postMessage = origPost;
+  }
+});

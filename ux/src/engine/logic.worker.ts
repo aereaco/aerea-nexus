@@ -7,6 +7,9 @@
 import { parseNegProgram, executeNegProgram, type CompiledNegProgram } from './negAst.ts';
 
 let _heapView: Float64Array | null = null;
+let _heapIntView: Int32Array | null = null;
+let _heapBoolView: Uint8Array | null = null;
+let _heapShared = false;
 const compiledFnCache = new Map<string, CompiledNegProgram>();
 
 const WORKER_SAFE_GLOBALS: Record<string, unknown> = {
@@ -27,6 +30,7 @@ const WORKER_SAFE_GLOBALS: Record<string, unknown> = {
   Float64Array,
   Int32Array,
   Uint8Array,
+  Atomics: typeof Atomics !== 'undefined' ? Atomics : undefined,
   parseInt,
   parseFloat,
   isNaN,
@@ -49,8 +53,15 @@ export function handleWorkerMessage(e: MessageEvent): void {
   switch (type) {
     case 'INIT_HEAP':
       if (payload instanceof SharedArrayBuffer || payload instanceof ArrayBuffer) {
-        _heapView = new Float64Array(payload);
-        postLog('Heap initialized in worker');
+        // Match SignalHeap's exact 16-byte-per-slot layout (8B Float64 + 4B Int32 + 4B Uint8/pad)
+        const slotCount = Math.floor(payload.byteLength / 16);
+        if (slotCount > 0) {
+          _heapShared = typeof SharedArrayBuffer !== 'undefined' && payload instanceof SharedArrayBuffer;
+          _heapView = new Float64Array(payload, 0, slotCount);
+          _heapIntView = new Int32Array(payload, slotCount * 8, slotCount);
+          _heapBoolView = new Uint8Array(payload, slotCount * 12, slotCount);
+          postLog('Heap initialized in worker');
+        }
       }
       break;
 
@@ -80,7 +91,12 @@ export function handleWorkerMessage(e: MessageEvent): void {
             compiledFnCache.set(fn, program);
           }
           const workerScope = _heapView
-            ? { ...WORKER_SAFE_GLOBALS, __heap: _heapView }
+            ? {
+                ...WORKER_SAFE_GLOBALS,
+                __heap: _heapView,
+                __heapInt: _heapIntView,
+                __heapBool: _heapBoolView,
+              }
             : WORKER_SAFE_GLOBALS;
           const evaluated = executeNegProgram(program, undefined, workerScope);
           if (typeof evaluated !== 'function') {
@@ -125,6 +141,54 @@ const tasks: Record<string, (data: unknown) => unknown> = {
       return false;
     }
     _heapView[index] = value;
+    return true;
+  },
+
+  'READ_INT': (data: unknown) => {
+    const { index } = (data || {}) as { index: number };
+    if (!_heapIntView || typeof index !== 'number' || index < 0 || index >= _heapIntView.length) {
+      return undefined;
+    }
+    return _heapShared && typeof Atomics !== 'undefined'
+      ? Atomics.load(_heapIntView, index)
+      : _heapIntView[index];
+  },
+
+  'WRITE_INT': (data: unknown) => {
+    const { index, value } = (data || {}) as { index: number; value: number };
+    if (!_heapIntView || typeof index !== 'number' || index < 0 || index >= _heapIntView.length) {
+      return false;
+    }
+    if (_heapShared && typeof Atomics !== 'undefined') {
+      Atomics.store(_heapIntView, index, value | 0);
+    } else {
+      _heapIntView[index] = value | 0;
+    }
+    return true;
+  },
+
+  'READ_BOOL': (data: unknown) => {
+    const { index } = (data || {}) as { index: number };
+    if (!_heapBoolView || typeof index !== 'number' || index < 0 || index >= _heapBoolView.length) {
+      return undefined;
+    }
+    const raw = _heapShared && typeof Atomics !== 'undefined'
+      ? Atomics.load(_heapBoolView, index)
+      : _heapBoolView[index];
+    return raw === 1;
+  },
+
+  'WRITE_BOOL': (data: unknown) => {
+    const { index, value } = (data || {}) as { index: number; value: boolean };
+    if (!_heapBoolView || typeof index !== 'number' || index < 0 || index >= _heapBoolView.length) {
+      return false;
+    }
+    const bit = value ? 1 : 0;
+    if (_heapShared && typeof Atomics !== 'undefined') {
+      Atomics.store(_heapBoolView, index, bit);
+    } else {
+      _heapBoolView[index] = bit;
+    }
     return true;
   },
 

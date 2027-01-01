@@ -1,18 +1,18 @@
 <div class="fixed inset-0 z-40 bg-black/50 transition-opacity duration-200" data-show="sidebarOpen"
   data-on-click="sidebarOpen = false; activeSidebarTab = 1"></div>
 <aside
-  class="dashboard-sidebar z-50 flex flex-col md:sticky md:top-0 md:h-dvh h-dvh pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] backdrop-blur-md transition-[width] duration-300 overflow-hidden"
-  style="contain: layout; will-change: width; touch-action: pan-y;"
+  class="dashboard-sidebar z-50 flex flex-col md:sticky md:top-0 md:h-dvh h-dvh pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] overflow-hidden max-md:fixed max-md:inset-y-0 max-md:start-0 max-md:w-80 max-md:max-w-[85vw] max-md:transition-transform max-md:duration-200 max-md:ease-out max-md:will-change-transform"
+  style="contain: layout paint; touch-action: pan-y;"
   data-signal="{ swipeStartX: 0, swipeStartY: 0, swipeTracking: false }"
   data-on-touchstart_passive="if (isMobile && sidebarOpen && $evt.touches?.length === 1) { swipeTracking = true; swipeStartX = $evt.touches[0].clientX; swipeStartY = $evt.touches[0].clientY; }"
   data-on-touchend_passive="if (swipeTracking && $evt.changedTouches?.length) { const dx = $evt.changedTouches[0].clientX - swipeStartX; const dy = $evt.changedTouches[0].clientY - swipeStartY; swipeTracking = false; if (dx < -60 && Math.abs(dx) > Math.abs(dy) * 1.5) { sidebarOpen = false; activeSidebarTab = 1; } }"
   data-on-touchcancel_passive="swipeTracking = false"
   data-style="{
-    backgroundColor: `color-mix(in srgb, color-mix(in oklab, var(--color-base-100) ${100 - (#sidebarDarkness ?? 30)}%, black) ${#sidebarOpacity ?? 90}%, transparent)`,
+    backgroundColor: `color-mix(in srgb, color-mix(in oklab, var(--color-base-100) ${100 - (#sidebarDarkness ?? 30)}%, black) ${Math.max(92, #sidebarOpacity ?? 95)}%, transparent)`,
     color: `color-mix(in oklab, black ${100 - (#sidebarTextLightness ?? 100)}%, white)`,
     '--color-base-content': `color-mix(in oklab, black ${100 - (#sidebarTextLightness ?? 100)}%, white)`
   }"
-  data-class="{ 'open fixed inset-y-0 start-0 w-80 max-w-[85vw] shadow-2xl': sidebarOpen, 'hovered fixed inset-y-0 start-0 w-80 shadow-2xl': hovered && !sidebarOpen, 'md:w-80': !collapsed, 'w-0 md:w-16 collapsed-rail': collapsed && !hovered && !sidebarOpen }"
+  data-class="{ 'open max-md:translate-x-0 shadow-2xl': sidebarOpen, 'max-md:-translate-x-full max-md:rtl:translate-x-full max-md:pointer-events-none': !sidebarOpen, 'hovered fixed inset-y-0 start-0 w-80 shadow-2xl': hovered && !sidebarOpen && !isMobile, 'md:w-80': !collapsed, 'md:w-16 collapsed-rail': collapsed && !hovered && !sidebarOpen }"
   data-on-mouseenter="if (!isMobile) { sidebarHovered = true; if (collapsed && !sidebarOpen) hovered = true; }"
   data-on-mouseleave="if (!isMobile) { sidebarHovered = false; if (!ctxMenu?.open || ctxMenu?.source !== 'sidebar') hovered = false; }"
   data-effect="

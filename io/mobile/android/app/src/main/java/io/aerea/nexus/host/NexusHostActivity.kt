@@ -37,9 +37,12 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.Log
+import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -145,6 +148,8 @@ class NexusHostActivity : Activity() {
     private var trustedOrigins: Set<String> = DEFAULT_TRUSTED_ORIGINS
     @Volatile
     private var currentWebOrigin: String = LOCAL_CONSOLE_ORIGIN
+    @Volatile
+    private var pendingNotification: Pair<String, String>? = null
 
     // Reusable off-heap direct buffers accessed exclusively on `workerThread`.
     private val directReqBuf: ByteBuffer = ByteBuffer.allocateDirect(64 * 1024)
@@ -679,6 +684,26 @@ class NexusHostActivity : Activity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == PERM_REQ_CODE) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            val notifPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                permissions.contains(android.Manifest.permission.POST_NOTIFICATIONS)
+            } else false
+            if (granted && notifPerm) {
+                pendingNotification?.let { (title, body) ->
+                    pendingNotification = null
+                    postAndroidNotification(title, body)
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
         NexusVpnService.removeStatusListener(vpnStatusListener)
         if (hostHandle > 0L) {
@@ -703,10 +728,31 @@ class NexusHostActivity : Activity() {
             val channel = NotificationChannel(
                 HOST_ALERT_CHANNEL_ID,
                 "Nexus-IO Host Alerts",
-                NotificationManager.IMPORTANCE_DEFAULT
-            )
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Notifications delivered via Nexus-IO Native Host ABI"
+                enableVibration(true)
+            }
             nm.createNotificationChannel(channel)
         }
+    }
+
+    private fun postAndroidNotification(title: String, body: String): Int? {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return null
+        val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, HOST_ALERT_CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+            .setContentTitle(title)
+            .setContentText(body)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setAutoCancel(true)
+            .build()
+        val id = nextNotifId.incrementAndGet()
+        nm.notify(id, notif)
+        return id
     }
 
     private fun androidPermForCapability(capability: String): String? = when (capability) {
@@ -738,17 +784,34 @@ class NexusHostActivity : Activity() {
     }
 
     private fun triggerHaptics(style: String): Boolean {
-        val durationMs = when (style.lowercase()) {
-            "heavy" -> 45L
-            "medium" -> 25L
-            "tick", "selection" -> 10L
-            else -> 16L
+        val lower = style.lowercase()
+        val durationMs = when (lower) {
+            "heavy" -> 50L
+            "medium" -> 30L
+            "tick", "selection" -> 15L
+            else -> 22L
         }
-        val amp = when (style.lowercase()) {
-            "heavy" -> 220
-            "medium" -> 160
-            "tick", "selection" -> 90
+        val amp = when (lower) {
+            "heavy" -> 255
+            "medium" -> 185
+            "tick", "selection" -> 120
             else -> VibrationEffect.DEFAULT_AMPLITUDE
+        }
+        // Trigger immediate UI-view haptic feedback so Samsung One UI honors touch haptics even in silent mode
+        val viewConst = when (lower) {
+            "heavy" -> HapticFeedbackConstants.LONG_PRESS
+            "tick", "selection" -> HapticFeedbackConstants.CLOCK_TICK
+            else -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HapticFeedbackConstants.CONFIRM
+            } else {
+                HapticFeedbackConstants.VIRTUAL_KEY
+            }
+        }
+        runOnUiThread {
+            if (::webView.isInitialized && !isFinishing && !isDestroyed) {
+                @Suppress("DEPRECATION")
+                webView.performHapticFeedback(viewConst, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)
+            }
         }
         val vib: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
@@ -758,7 +821,15 @@ class NexusHostActivity : Activity() {
             getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         }
         if (vib == null || !vib.hasVibrator()) return false
-        vib.vibrate(VibrationEffect.createOneShot(durationMs, amp))
+        val effect = VibrationEffect.createOneShot(durationMs, amp)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val attrs = VibrationAttributes.Builder()
+                .setUsage(VibrationAttributes.USAGE_TOUCH)
+                .build()
+            vib.vibrate(effect, attrs)
+        } else {
+            vib.vibrate(effect)
+        }
         return true
     }
 
@@ -847,24 +918,27 @@ class NexusHostActivity : Activity() {
                         android.Manifest.permission.POST_NOTIFICATIONS
                     ) == PackageManager.PERMISSION_GRANTED
                 if (!canNotify) {
-                    JSONObject().put("ok", false).put("error", "POST_NOTIFICATIONS permission not granted")
-                        .toString().toByteArray(Charsets.UTF_8)
-                } else {
-                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                    val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        Notification.Builder(this, HOST_ALERT_CHANNEL_ID)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        Notification.Builder(this)
+                    pendingNotification = Pair(title, body)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                ActivityCompat.requestPermissions(
+                                    this,
+                                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                                    PERM_REQ_CODE
+                                )
+                            }
+                        }
                     }
-                        .setContentTitle(title)
-                        .setContentText(body)
-                        .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-                        .setAutoCancel(true)
-                        .build()
-                    val id = nextNotifId.incrementAndGet()
-                    nm?.notify(id, notif)
-                    JSONObject().put("ok", nm != null).put("notification_id", id)
+                    JSONObject()
+                        .put("ok", false)
+                        .put("permission_requested", true)
+                        .put("error", "POST_NOTIFICATIONS permission requested — approve prompt to deliver notification")
+                        .toString()
+                        .toByteArray(Charsets.UTF_8)
+                } else {
+                    val id = postAndroidNotification(title, body)
+                    JSONObject().put("ok", id != null).put("notification_id", id ?: -1)
                         .toString().toByteArray(Charsets.UTF_8)
                 }
             }

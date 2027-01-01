@@ -136,15 +136,9 @@ class EngineTopology {
       }
     }
 
-    // Terminate existing workers so tier change cleans up; workers are lazily respawned on demand
+    // Terminate existing workers so tier change cleans up; workers are lazily respawned on demand.
+    // Lag monitoring only runs while workers are active (zero idle timer wakeups on idle pages).
     this.terminateWorkers();
-
-    // Start lag monitoring for auto-scaling only if explicitly enabled
-    if (this.autoScaleEnabled && this.currentTier > 0) {
-      this.startMonitoring();
-    } else {
-      this.stopMonitoring();
-    }
   }
 
   /**
@@ -216,12 +210,16 @@ class EngineTopology {
     }
 
     console.log(`[Nexus Topology] Spawned ${this.workers.length} worker(s) for Tier ${tier}`);
+    if (this.autoScaleEnabled && this.workers.length > 0) {
+      this.startMonitoring();
+    }
   }
 
   /**
    * Terminate all worker threads
    */
   private terminateWorkers() {
+    this.stopMonitoring();
     this.workers.forEach(w => w.terminate());
     this.workers = [];
     pendingWorkerTasks.forEach(p => p.reject(new Error('Worker terminated')));
