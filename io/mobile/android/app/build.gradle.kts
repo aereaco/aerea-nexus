@@ -33,6 +33,12 @@ android {
         jvmTarget = "17"
     }
 
+    androidResources {
+        // Android AGP's default ignoreAssetsPattern includes `<dir>_*`, which silently strips
+        // Nexus-Shell's `_components/`, `_pages/`, and `_assets/` directories from the APK.
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
+    }
+
     sourceSets {
         getByName("main") {
             jniLibs.srcDirs("src/main/jniLibs")

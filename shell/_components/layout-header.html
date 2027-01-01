@@ -4,7 +4,7 @@
     cartItemCount: () => (cartItems || []).reduce((acc, i) => acc + i.qty, 0),
     unreadNotificationCount: () => (notifications || []).filter(n => !n.read).length
   }">
-  <div class="flex-1">
+  <div class="flex-none lg:flex-1">
     <button class="btn btn-circle btn-ghost md:hidden" data-on-click="sidebarOpen = !sidebarOpen"
       aria-label="open sidebar">
       <!-- Sidebar toggle icon -->
@@ -20,7 +20,7 @@
     </div>
 
   </div>
-  <div class="navbar-center flex-1 flex justify-start" data-show="shellConfig?.showMegamenu !== false">
+  <div class="navbar-center hidden lg:flex flex-1 justify-start" data-show="shellConfig?.showMegamenu !== false">
     <div class="megamenu max-md:megamenu-vertical megamenu-wide w-full flex justify-center" id="my-megamenu-4"
       popover>
       <span class="megamenu-active"></span>
@@ -121,38 +121,38 @@
       </div>
     </div>
   </div>
-  <div class="flex-1 justify-end flex items-center gap-1 sm:gap-2">
+  <div class="flex-1 justify-end flex items-center gap-0.5 sm:gap-2 min-w-0">
 
     <!-- Terminal HUD Button -->
     <button type="button" data-show="shellConfig?.showTerminal !== false"
-      class="btn btn-ghost btn-circle hover:scale-105 transition-all"
+      class="btn btn-ghost btn-circle btn-sm sm:btn-md hover:scale-105 transition-all"
       aria-label="Toggle Terminal HUD (Ctrl+` or Click)" title="Terminal HUD (Ctrl+`)"
       data-class="{ 'text-primary bg-primary/10 ring-1 ring-primary/30': terminalOpen }"
       data-on-click="if (typeof toggleTerminalHud === 'function') toggleTerminalHud()">
-      <iconify-icon icon="material-symbols-light:terminal" class="text-2xl"></iconify-icon>
+      <iconify-icon icon="material-symbols-light:terminal" class="text-xl sm:text-2xl"></iconify-icon>
     </button>
 
     <!-- Search Button -->
     <button type="button" data-show="shellConfig?.showSearch !== false"
-      class="btn btn-ghost btn-circle hover:scale-102" aria-label="Open search (Ctrl+K)"
+      class="btn btn-ghost btn-circle btn-sm sm:btn-md hover:scale-102" aria-label="Open search (Ctrl+K)"
       title="Search (Ctrl+K)"
       data-on-click="favModalOpen = false; favDeleteModalOpen = false; searchQuery = ''; searchDebouncedQuery = ''; searchTokens = []; searchResults = []; flatResults = []; searchActiveIndex = 0; searchOpen = true;">
-      <iconify-icon icon="material-symbols-light:search" class="text-2xl"></iconify-icon>
+      <iconify-icon icon="material-symbols-light:search" class="text-xl sm:text-2xl"></iconify-icon>
     </button>
 
     <!-- Theme Switcher -->
     <button
-      class="btn btn-ghost btn-circle shadow-lg bg-base-100 border border-base-300 hover:scale-110 active:scale-95 transition-all"
+      class="btn btn-ghost btn-circle btn-sm sm:btn-md shadow-lg bg-base-100 border border-base-300 hover:scale-110 active:scale-95 transition-all"
       data-on-click="$switchTheme()">
-      <iconify-icon data-bind-icon="$themeIcon" class="text-2xl transition-all duration-300"></iconify-icon>
+      <iconify-icon data-bind-icon="$themeIcon" class="text-xl sm:text-2xl transition-all duration-300"></iconify-icon>
     </button>
 
     <!-- Mail Button -->
     <button type="button" data-show="shellConfig?.showMail !== false"
-      class="btn btn-ghost btn-circle" aria-label="Messages" title="Messages"
+      class="btn btn-ghost btn-circle btn-sm sm:btn-md" aria-label="Messages" title="Messages"
       data-on-click_stop="headerDropdownTab = 'mail'; headerDropdownOpen = (headerDropdownOpen && headerDropdownTab === 'mail') ? false : true">
       <div class="indicator">
-        <iconify-icon icon="material-symbols-light:mail-outline" class="text-2xl"></iconify-icon>
+        <iconify-icon icon="material-symbols-light:mail-outline" class="text-xl sm:text-2xl"></iconify-icon>
         <span data-show="unreadMailCount > 0"
           class="badge badge-xs badge-info indicator-item"
           data-bind="unreadMailCount"></span>
@@ -161,10 +161,10 @@
 
     <!-- Cart Button -->
     <button type="button" data-show="shellConfig?.showCart !== false"
-      class="btn btn-ghost btn-circle" aria-label="Shopping Cart" title="Shopping Cart"
+      class="btn btn-ghost btn-circle btn-sm sm:btn-md" aria-label="Shopping Cart" title="Shopping Cart"
       data-on-click_stop="headerDropdownTab = 'cart'; headerDropdownOpen = (headerDropdownOpen && headerDropdownTab === 'cart') ? false : true">
       <div class="indicator">
-        <iconify-icon icon="material-symbols-light:shopping-cart-outline" class="text-2xl"></iconify-icon>
+        <iconify-icon icon="material-symbols-light:shopping-cart-outline" class="text-xl sm:text-2xl"></iconify-icon>
         <span data-show="cartItemCount > 0"
           class="badge badge-xs badge-warning indicator-item"
           data-bind="cartItemCount"></span>
@@ -173,10 +173,10 @@
 
     <!-- Notification Bell Button -->
     <button type="button" data-show="shellConfig?.showNotifications !== false"
-      class="btn btn-ghost btn-circle" aria-label="Notifications" title="Notifications"
+      class="btn btn-ghost btn-circle btn-sm sm:btn-md" aria-label="Notifications" title="Notifications"
       data-on-click_stop="headerDropdownTab = 'notifications'; headerDropdownOpen = (headerDropdownOpen && headerDropdownTab === 'notifications') ? false : true">
       <div class="indicator">
-        <iconify-icon icon="material-symbols-light:notifications-outline" class="text-2xl"></iconify-icon>
+        <iconify-icon icon="material-symbols-light:notifications-outline" class="text-xl sm:text-2xl"></iconify-icon>
         <span data-show="unreadNotificationCount > 0"
           class="badge badge-xs badge-primary indicator-item"
           data-bind="unreadNotificationCount"></span>
@@ -185,12 +185,12 @@
 
     <!-- User Avatar Button -->
     <button type="button" data-show="shellConfig?.showProfile !== false"
-      class="btn btn-ghost btn-circle avatar placeholder" aria-label="User Profile"
+      class="btn btn-ghost btn-circle btn-sm sm:btn-md avatar placeholder" aria-label="User Profile"
       title="User Profile"
       data-on-click_stop="headerDropdownTab = 'profile'; headerDropdownOpen = (headerDropdownOpen && headerDropdownTab === 'profile') ? false : true">
       <div
-        class="w-8 rounded-full bg-base-200 text-base-content ring-1 ring-base-content/20 flex items-center justify-center">
-        <iconify-icon icon="material-symbols-light:person" class="text-xl"></iconify-icon>
+        class="w-7 sm:w-8 rounded-full bg-base-200 text-base-content ring-1 ring-base-content/20 flex items-center justify-center">
+        <iconify-icon icon="material-symbols-light:person" class="text-lg sm:text-xl"></iconify-icon>
       </div>
     </button>
 
@@ -289,7 +289,7 @@
     <a href="https://github.com/aereaco/aerea-nexus" aria-label="Aerea-Nexus on GitHub"
       data-show="shellConfig?.showGitHub !== false"
       title="Aerea-Nexus on GitHub" rel="noopener noreferrer" target="_blank"
-      class="btn btn-ghost group btn-sm gap-1.5 px-2.5">
+      class="btn btn-ghost group btn-sm gap-1.5 px-1.5 sm:px-2.5">
       <svg class="size-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
         <g stroke-linejoin="round" stroke-linecap="round" stroke-width="1.5" fill="none" stroke="currentColor">
           <path

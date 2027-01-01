@@ -160,6 +160,11 @@ jobs:
             echo "::error::Android Gradle assembleDebug failed: ${TAIL}"
             exit 1
           fi
+          # Fail-closed verification that Nexus-Shell underscore-prefixed assets were not stripped by aapt2
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          unzip -l "$APK" | grep -q "assets/_components/layout.html" || { echo "::error::Missing assets/_components/layout.html in APK"; exit 1; }
+          unzip -l "$APK" | grep -q "assets/_pages/manifest.json" || { echo "::error::Missing assets/_pages/manifest.json in APK"; exit 1; }
+          unzip -l "$APK" | grep -q "assets/_pages/mesh.html" || { echo "::error::Missing assets/_pages/mesh.html in APK"; exit 1; }
       - name: Upload Android Debug APK Artifact (for physical device testing)
         uses: actions/upload-artifact@v4
         with:
