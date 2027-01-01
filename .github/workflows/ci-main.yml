@@ -147,29 +147,54 @@ jobs:
           ls -lh io/mobile/android/app/src/main/jniLibs/arm64-v8a/libnexus_io.so
           ls -lh io/mobile/android/app/src/main/jniLibs/x86_64/libnexus_io.so
           nm -D io/mobile/android/app/src/main/jniLibs/x86_64/libnexus_io.so | grep Java_io_aerea_nexus_host_NexusNativeAbi_
-      - name: Compile Android Host APK (:app:assembleDebug)
+      - name: Compile Android Host APK (Signed Release when keystore configured, else Debug)
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
       - working-directory: io/mobile/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         shell: bash
         run: |
-          set -o pipefail
-          if ! gradle :app:assembleDebug --no-daemon 2>&1 | tee /tmp/android-gradle.log; then
-            TAIL="$(tail -n 25 /tmp/android-gradle.log | tr '\n' ' ' | cut -c1-1800 || true)"
-            echo "::error::Android Gradle assembleDebug failed: ${TAIL}"
-            exit 1
+          set -euo pipefail
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          export ANDROID_VERSION_CODE="$((1000 + RUN_NUM))"
+          export ANDROID_VERSION_NAME="0.1.0-beta.${GITHUB_SHA::8}"
+          echo "Building Android APK versionName=${ANDROID_VERSION_NAME} versionCode=${ANDROID_VERSION_CODE}"
+
+          mkdir -p app/build/outputs/apk/staged
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > /tmp/aerea-android-release.keystore
+            export ANDROID_KEYSTORE_PATH="/tmp/aerea-android-release.keystore"
+            if ! gradle :app:assembleRelease --no-daemon 2>&1 | tee /tmp/android-gradle.log; then
+              TAIL="$(tail -n 25 /tmp/android-gradle.log | tr '\n' ' ' | cut -c1-1800 || true)"
+              echo "::error::Android Gradle assembleRelease failed: ${TAIL}"
+              exit 1
+            fi
+            APK="app/build/outputs/apk/release/app-release.apk"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not configured; falling back to ephemeral debug APK (in-place Android self-update requires a persistent release keystore)."
+            if ! gradle :app:assembleDebug --no-daemon 2>&1 | tee /tmp/android-gradle.log; then
+              TAIL="$(tail -n 25 /tmp/android-gradle.log | tr '\n' ' ' | cut -c1-1800 || true)"
+              echo "::error::Android Gradle assembleDebug failed: ${TAIL}"
+              exit 1
+            fi
+            APK="app/build/outputs/apk/debug/app-debug.apk"
           fi
           # Fail-closed verification that Nexus-Shell underscore-prefixed assets were not stripped by aapt2
-          APK="app/build/outputs/apk/debug/app-debug.apk"
           unzip -l "$APK" | grep -q "assets/_components/layout.html" || { echo "::error::Missing assets/_components/layout.html in APK"; exit 1; }
           unzip -l "$APK" | grep -q "assets/_pages/manifest.json" || { echo "::error::Missing assets/_pages/manifest.json in APK"; exit 1; }
           unzip -l "$APK" | grep -q "assets/_pages/mesh.html" || { echo "::error::Missing assets/_pages/mesh.html in APK"; exit 1; }
-      - name: Upload Android Debug APK Artifact (for physical device testing)
+          cp "$APK" app/build/outputs/apk/staged/nexus-android-arm64.apk
+          ls -lh app/build/outputs/apk/staged/nexus-android-arm64.apk
+      - name: Upload Android Host APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: nexus-android-host-debug-apk
-          path: io/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          path: io/mobile/android/app/build/outputs/apk/staged/nexus-android-arm64.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -334,7 +359,9 @@ jobs:
               cp "release-incoming/${f}" release-dist/
             fi
           done
-          if [[ -f "release-incoming/nexus-android-host-debug-apk/app-debug.apk" ]]; then
+          if [[ -f "release-incoming/nexus-android-host-debug-apk/nexus-android-arm64.apk" ]]; then
+            cp "release-incoming/nexus-android-host-debug-apk/nexus-android-arm64.apk" release-dist/nexus-android-arm64.apk
+          elif [[ -f "release-incoming/nexus-android-host-debug-apk/app-debug.apk" ]]; then
             cp "release-incoming/nexus-android-host-debug-apk/app-debug.apk" release-dist/nexus-android-arm64.apk
           fi
           chmod +x release-dist/nexus-linux-x86_64

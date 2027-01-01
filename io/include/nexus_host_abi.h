@@ -44,6 +44,8 @@ extern "C" {
  * `abi_capabilities` as `"nxhb.v1.mesh_overlay"` when compiled with `net-vpn`; preserves
  * 100% backward compatibility with the 24-byte NXHB v1 frame header). */
 #define NEXUS_HOST_OP_MESH_OVERLAY_STATUS           19
+/* Cryptographically verified CDN self-update check/download (advertised as "nxhb.v1.host_update"). */
+#define NEXUS_HOST_OP_HOST_UPDATE                   20
 
 /* AppLifecycleState */
 #define NEXUS_LIFECYCLE_LAUNCHING   0

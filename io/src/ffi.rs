@@ -87,6 +87,9 @@ pub enum HostOpCode {
     /// Capability-negotiated live WireGuard PQ overlay & embedded node status
     /// (advertised in `abi_capabilities` as `"nxhb.v1.mesh_overlay"`).
     MeshOverlayStatus = 19,
+    /// Cryptographically verified signed CDN self-update check & artifact download
+    /// (advertised in `abi_capabilities` as `"nxhb.v1.host_update"`).
+    HostUpdate = 20,
 }
 
 impl HostOpCode {
@@ -111,6 +114,7 @@ impl HostOpCode {
             17 => Some(Self::MeshSendDeviceFrame),
             18 => Some(Self::MeshRecvDeviceFrame),
             19 => Some(Self::MeshOverlayStatus),
+            20 => Some(Self::HostUpdate),
             _ => None,
         }
     }
@@ -125,6 +129,7 @@ pub fn advertised_abi_capabilities() -> Vec<&'static str> {
         "nxhb.v1.vault",
         "nxhb.v1.mesh_devices",
         "nxhb.v1.ios_packet_tunnel",
+        "nxhb.v1.host_update",
     ];
     #[cfg(feature = "net-vpn")]
     caps.push("nxhb.v1.mesh_overlay");
@@ -1694,6 +1699,137 @@ pub fn dispatch_host_binary_frame(handle_id: u64, req_frame: &[u8]) -> Vec<u8> {
                 let status_val = embedded_mesh_overlay_status_json(&session);
                 let body = serde_json::to_vec(&status_val).unwrap_or_default();
                 encode_host_frame(opcode, HostAbiStatus::Ok, hdr.req_id, HOST_FLAG_JSON, &body)
+            }
+        }
+        HostOpCode::HostUpdate => {
+            let req_val: Value = if payload.is_empty() {
+                json!({})
+            } else {
+                match serde_json::from_slice(payload) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        return encode_host_frame(
+                            opcode,
+                            HostAbiStatus::InvalidPayload,
+                            hdr.req_id,
+                            HOST_FLAG_JSON,
+                            br#"{"error":"invalid JSON payload for HostUpdate"}"#,
+                        );
+                    }
+                }
+            };
+            let action = req_val
+                .get("action")
+                .and_then(|v| v.as_str())
+                .unwrap_or("check")
+                .trim()
+                .to_lowercase();
+            let check_only = match action.as_str() {
+                "check" => true,
+                "download" | "install" => false,
+                _ => {
+                    return encode_host_frame(
+                        opcode,
+                        HostAbiStatus::InvalidPayload,
+                        hdr.req_id,
+                        HOST_FLAG_JSON,
+                        br#"{"error":"HostUpdate action must be 'check' or 'download'"}"#,
+                    );
+                }
+            };
+            let channel = req_val
+                .get("channel")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(crate::update::DEFAULT_RELEASE_CHANNEL)
+                .to_string();
+            let base_url = req_val
+                .get("base_url")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(crate::update::DEFAULT_RELEASE_BASE_URL)
+                .to_string();
+            let default_target = if cfg!(target_os = "android") {
+                if cfg!(target_arch = "x86_64") {
+                    "android-x86_64"
+                } else {
+                    "android-arm64"
+                }
+            } else {
+                crate::update::current_host_target()
+            };
+            let target = req_val
+                .get("target")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(default_target)
+                .to_string();
+            let force = req_val
+                .get("force")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let installed_artifact_path = req_val
+                .get("installed_artifact_path")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(std::path::PathBuf::from);
+            let current_version = req_val
+                .get("current_version")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.to_string());
+            let dest_dir = req_val
+                .get("dest_dir")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(std::path::PathBuf::from);
+
+            let opts = crate::update::VerifiedArtifactUpdateOptions {
+                channel,
+                base_url,
+                target,
+                check_only,
+                force,
+                installed_artifact_path,
+                current_version,
+                dest_dir,
+            };
+            match session.run_mesh_future(async move {
+                let trust = crate::update::trust::ReleaseTrustStore::pinned();
+                crate::update::check_or_download_verified_artifact(opts, &trust).await
+            }) {
+                Ok(Ok(report)) => {
+                    let body = serde_json::to_vec(&report).unwrap_or_default();
+                    encode_host_frame(opcode, HostAbiStatus::Ok, hdr.req_id, HOST_FLAG_JSON, &body)
+                }
+                Ok(Err(e)) => {
+                    let body = serde_json::to_vec(&json!({
+                        "ok": false,
+                        "error": e.to_string()
+                    }))
+                    .unwrap_or_default();
+                    encode_host_frame(
+                        opcode,
+                        HostAbiStatus::InternalError,
+                        hdr.req_id,
+                        HOST_FLAG_JSON,
+                        &body,
+                    )
+                }
+                Err(e) => {
+                    let body = serde_json::to_vec(&json!({
+                        "ok": false,
+                        "error": e
+                    }))
+                    .unwrap_or_default();
+                    encode_host_frame(
+                        opcode,
+                        HostAbiStatus::InternalError,
+                        hdr.req_id,
+                        HOST_FLAG_JSON,
+                        &body,
+                    )
+                }
             }
         }
     }

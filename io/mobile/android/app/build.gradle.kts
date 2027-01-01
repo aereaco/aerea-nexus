@@ -3,6 +3,37 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val resolvedVersionCode: Int = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()
+    ?: run {
+        try {
+            val proc = ProcessBuilder("git", "rev-list", "--count", "HEAD")
+                .directory(rootProject.projectDir)
+                .redirectErrorStream(true)
+                .start()
+            val count = proc.inputStream.bufferedReader().readText().trim().toIntOrNull() ?: 1
+            100 + count
+        } catch (_: Exception) {
+            100
+        }
+    }
+
+val resolvedVersionName: String = System.getenv("ANDROID_VERSION_NAME")?.takeIf { it.isNotBlank() }
+    ?: run {
+        try {
+            val proc = ProcessBuilder("git", "rev-parse", "--short=8", "HEAD")
+                .directory(rootProject.projectDir)
+                .redirectErrorStream(true)
+                .start()
+            val sha = proc.inputStream.bufferedReader().readText().trim()
+            if (sha.isNotBlank()) "0.1.0-beta.$sha" else "0.1.0-beta"
+        } catch (_: Exception) {
+            "0.1.0-beta"
+        }
+    }
+
+val releaseKeystorePath: String? = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+val hasReleaseSigning: Boolean = releaseKeystorePath != null && file(releaseKeystorePath).isFile
+
 android {
     namespace = "io.aerea.nexus.host"
     compileSdk = 35
@@ -11,16 +42,31 @@ android {
         applicationId = "io.aerea.nexus.host"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "aerea-android"
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                    ?: (System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "")
+            }
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

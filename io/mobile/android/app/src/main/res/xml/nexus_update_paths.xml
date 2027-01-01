@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Strictly scoped to Rust-verified downloaded update APKs in cacheDir/updates/ -->
+    <cache-path
+        name="nexus_updates"
+        path="updates/" />
+</paths>

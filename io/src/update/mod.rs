@@ -754,6 +754,248 @@ pub async fn rollback_self_update(
     }))
 }
 
+/// Options for checking or downloading a cryptographically verified platform artifact (e.g. Android
+/// APK via `NXHB` v1 `HostOpCode::HostUpdate`). Keeps 100% of TLS, Ed25519 manifest signature,
+/// anti-rollback, BLAKE3, and SHA-256 verification inside the authoritative Rust runtime.
+#[derive(Debug, Clone)]
+pub struct VerifiedArtifactUpdateOptions {
+    pub channel: String,
+    pub base_url: String,
+    pub target: String,
+    pub check_only: bool,
+    pub force: bool,
+    /// Optional path to the currently installed package/APK (e.g. Android `applicationInfo.sourceDir`)
+    /// so exact BLAKE3 digest comparison accurately determines `up_to_date` vs `update_available`.
+    pub installed_artifact_path: Option<PathBuf>,
+    /// Optional current version label reported by the host OS (e.g. `0.1.0-beta.6ff8ad3b`).
+    pub current_version: Option<String>,
+    /// Destination directory for verified downloaded artifacts (required when `check_only == false`).
+    pub dest_dir: Option<PathBuf>,
+}
+
+/// Structured result returned by `check_or_download_verified_artifact()`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerifiedArtifactUpdateReport {
+    pub ok: bool,
+    pub action: String,
+    pub update_available: bool,
+    pub channel: String,
+    pub target: String,
+    pub current_version: Option<String>,
+    pub version: String,
+    pub git_sha: String,
+    pub published_at_ms: u64,
+    pub filename: String,
+    pub size_bytes: u64,
+    pub blake3: String,
+    pub sha256: String,
+    pub signer_key_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_path: Option<String>,
+}
+
+/// Verify the signed release manifest against `trust_store` (pinned `aerea-release-2026-v1`), check
+/// whether `opts.target` has an update, and (when `!opts.check_only`) stream the artifact directly
+/// to `opts.dest_dir` with fail-closed `size_bytes` + BLAKE3 + SHA-256 verification and `fsync`.
+pub async fn check_or_download_verified_artifact(
+    opts: VerifiedArtifactUpdateOptions,
+    trust_store: &ReleaseTrustStore,
+) -> Result<VerifiedArtifactUpdateReport> {
+    if opts.channel.trim().is_empty() {
+        anyhow::bail!("Update channel must not be empty");
+    }
+    if opts.target.trim().is_empty() {
+        anyhow::bail!("Update target must not be empty");
+    }
+
+    let channel_base = format!(
+        "{}/{}",
+        opts.base_url.trim_end_matches('/'),
+        opts.channel.trim_matches('/')
+    );
+    let manifest_url = format!("{}/manifest.json", channel_base);
+    let sig_url = format!("{}/manifest.json.sig", channel_base);
+
+    let raw_manifest = http_fetch_bytes(&manifest_url, MAX_MANIFEST_BYTES)
+        .await
+        .with_context(|| format!("Failed downloading release manifest from '{}'", manifest_url))?;
+    let raw_sig = http_fetch_bytes(&sig_url, MAX_MANIFEST_BYTES)
+        .await
+        .with_context(|| format!("Failed downloading release signature from '{}'", sig_url))?;
+
+    let (manifest, sig) =
+        verify_and_parse_manifest(trust_store, &opts.channel, &raw_manifest, &raw_sig)?;
+
+    let artifact = manifest.targets.get(&opts.target).ok_or_else(|| {
+        anyhow!(
+            "Release manifest for channel '{}' does not publish target '{}' (available: {})",
+            manifest.channel,
+            opts.target,
+            manifest
+                .targets
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })?;
+    if artifact.size_bytes == 0 || artifact.size_bytes > MAX_ARTIFACT_BYTES {
+        anyhow::bail!(
+            "Release artifact '{}' size {} is out of safe bounds",
+            artifact.filename,
+            artifact.size_bytes
+        );
+    }
+
+    let current_blake3 = opts
+        .installed_artifact_path
+        .as_deref()
+        .filter(|p| p.is_file())
+        .and_then(|p| hash_file_streaming(p).ok().map(|(_, b3, _)| b3));
+    let matches_blake3 = current_blake3
+        .as_deref()
+        .is_some_and(|h| h.eq_ignore_ascii_case(&artifact.blake3));
+    let matches_version = opts
+        .current_version
+        .as_deref()
+        .is_some_and(|v| v.trim() == manifest.version.trim());
+    let already_current = matches_blake3 || (current_blake3.is_none() && matches_version);
+
+    if opts.check_only || (already_current && !opts.force) {
+        return Ok(VerifiedArtifactUpdateReport {
+            ok: true,
+            action: if already_current {
+                "up_to_date".to_string()
+            } else {
+                "update_available".to_string()
+            },
+            update_available: !already_current,
+            channel: manifest.channel,
+            target: opts.target,
+            current_version: opts.current_version,
+            version: manifest.version,
+            git_sha: manifest.git_sha,
+            published_at_ms: manifest.published_at_ms,
+            filename: artifact.filename.clone(),
+            size_bytes: artifact.size_bytes,
+            blake3: artifact.blake3.clone(),
+            sha256: artifact.sha256.clone(),
+            signer_key_id: sig.key_id,
+            saved_path: None,
+        });
+    }
+
+    let dest_dir = opts
+        .dest_dir
+        .as_deref()
+        .ok_or_else(|| anyhow!("dest_dir is required when downloading a verified update artifact"))?;
+    std::fs::create_dir_all(dest_dir)?;
+    cleanup_stale_staging_files(dest_dir);
+
+    let ext = Path::new(&artifact.filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or("bin");
+    let short_sha: String = manifest
+        .git_sha
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .take(8)
+        .collect();
+    let short_tag = if short_sha.is_empty() {
+        "latest".to_string()
+    } else {
+        short_sha
+    };
+    let final_path = dest_dir.join(format!("nexus-update-{}.{}", short_tag, ext));
+    let staging_path = dest_dir.join(format!(
+        ".nexus-update-{}-{}.tmp",
+        std::process::id(),
+        now_ms()
+    ));
+
+    // If an already-downloaded file at `final_path` matches exact size + BLAKE3 + SHA-256, reuse it!
+    let cached_valid = if final_path.is_file() {
+        hash_file_streaming(&final_path).ok().is_some_and(|(sz, b3, sha)| {
+            sz == artifact.size_bytes
+                && b3.eq_ignore_ascii_case(&artifact.blake3)
+                && sha.eq_ignore_ascii_case(&artifact.sha256)
+        })
+    } else {
+        false
+    };
+
+    if !cached_valid {
+        let artifact_url = match &artifact.url {
+            Some(u) if u.starts_with("https://") || u.starts_with("http://") => u.clone(),
+            Some(rel) => format!("{}/{}", channel_base, rel.trim_start_matches('/')),
+            None => format!("{}/{}", channel_base, artifact.filename),
+        };
+        let download_res =
+            http_stream_to_file_verified(&artifact_url, &staging_path, artifact.size_bytes).await;
+        let (actual_size, actual_b3, actual_sha) = match download_res {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = std::fs::remove_file(&staging_path);
+                return Err(e);
+            }
+        };
+        if actual_size != artifact.size_bytes
+            || !actual_b3.eq_ignore_ascii_case(&artifact.blake3)
+            || !actual_sha.eq_ignore_ascii_case(&artifact.sha256)
+        {
+            let _ = std::fs::remove_file(&staging_path);
+            anyhow::bail!(
+                "Downloaded artifact integrity mismatch (expected size={}, blake3={}, sha256={}; got size={}, blake3={}, sha256={})",
+                artifact.size_bytes,
+                artifact.blake3,
+                artifact.sha256,
+                actual_size,
+                actual_b3,
+                actual_sha
+            );
+        }
+        if final_path.exists() {
+            let _ = std::fs::remove_file(&final_path);
+        }
+        std::fs::rename(&staging_path, &final_path)?;
+        sync_parent_dir(&final_path);
+
+        // Clean up older verified update artifacts in `dest_dir` so cache never grows unbounded
+        if let Ok(entries) = std::fs::read_dir(dest_dir) {
+            for ent in entries.flatten() {
+                let p = ent.path();
+                if p != final_path {
+                    if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                        if name.starts_with("nexus-update-") {
+                            let _ = std::fs::remove_file(&p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(VerifiedArtifactUpdateReport {
+        ok: true,
+        action: "downloaded".to_string(),
+        update_available: true,
+        channel: manifest.channel,
+        target: opts.target,
+        current_version: opts.current_version,
+        version: manifest.version,
+        git_sha: manifest.git_sha,
+        published_at_ms: manifest.published_at_ms,
+        filename: artifact.filename.clone(),
+        size_bytes: artifact.size_bytes,
+        blake3: artifact.blake3.clone(),
+        sha256: artifact.sha256.clone(),
+        signer_key_id: sig.key_id,
+        saved_path: Some(final_path.display().to_string()),
+    })
+}
+
 // =============================================================================
 // Zero-dependency HTTPS/HTTP Streaming Client (TLS 1.3/1.2 + Mozilla WebPKI Roots)
 // =============================================================================
@@ -1451,6 +1693,101 @@ mod tests {
         let rep_clean = run_self_update(&opts, &trust).await.unwrap();
         assert_eq!(rep_clean.action, "updated");
         assert!(!stale.exists(), "Stale staging file must be cleaned up on update");
+
+        // 11. Android / HostOpCode::HostUpdate verified artifact check + streaming download + cache reuse
+        let apk_dir = tmp.join("android_artifacts");
+        let apk_signed = tmp.join("android_signed");
+        std::fs::create_dir_all(&apk_dir).unwrap();
+        let apk_bytes = b"PK\x03\x04FAKE-SIGNED-ANDROID-APK-V2";
+        std::fs::write(apk_dir.join("nexus-android-arm64.apk"), apk_bytes).unwrap();
+        build_and_sign_release_manifest(
+            "beta",
+            "0.1.0-beta.cafebabe",
+            "cafebabecafebabecafebabecafebabecafebabe",
+            &apk_dir,
+            &apk_signed,
+            "test-key-v1",
+            SignatureAlgorithm::Ed25519,
+            &sk,
+            Some(now_ms().saturating_add(1000)),
+            vec!["core".into(), "net-vpn".into()],
+        )
+        .unwrap();
+        let mut apk_cdn_files = BTreeMap::new();
+        apk_cdn_files.insert(
+            "/beta/manifest.json".to_string(),
+            std::fs::read(apk_signed.join("manifest.json")).unwrap(),
+        );
+        apk_cdn_files.insert(
+            "/beta/manifest.json.sig".to_string(),
+            std::fs::read(apk_signed.join("manifest.json.sig")).unwrap(),
+        );
+        apk_cdn_files.insert(
+            "/beta/nexus-android-arm64.apk".to_string(),
+            apk_bytes.to_vec(),
+        );
+        let apk_base_url = spawn_mock_cdn(apk_cdn_files).await;
+        let installed_apk = tmp.join("installed-v1.apk");
+        std::fs::write(&installed_apk, b"PK\x03\x04OLD-APK-V1").unwrap();
+        let updates_cache = tmp.join("android-cache-updates");
+
+        let chk = check_or_download_verified_artifact(
+            VerifiedArtifactUpdateOptions {
+                channel: "beta".into(),
+                base_url: apk_base_url.clone(),
+                target: "android-arm64".into(),
+                check_only: true,
+                force: false,
+                installed_artifact_path: Some(installed_apk.clone()),
+                current_version: Some("0.1.0-beta.old".into()),
+                dest_dir: None,
+            },
+            &trust,
+        )
+        .await
+        .unwrap();
+        assert!(chk.update_available);
+        assert_eq!(chk.action, "update_available");
+        assert_eq!(chk.filename, "nexus-android-arm64.apk");
+
+        let dl = check_or_download_verified_artifact(
+            VerifiedArtifactUpdateOptions {
+                channel: "beta".into(),
+                base_url: apk_base_url.clone(),
+                target: "android-arm64".into(),
+                check_only: false,
+                force: false,
+                installed_artifact_path: Some(installed_apk.clone()),
+                current_version: Some("0.1.0-beta.old".into()),
+                dest_dir: Some(updates_cache.clone()),
+            },
+            &trust,
+        )
+        .await
+        .unwrap();
+        assert_eq!(dl.action, "downloaded");
+        let saved_apk = PathBuf::from(dl.saved_path.expect("must return saved_path"));
+        assert!(saved_apk.is_file());
+        assert_eq!(std::fs::read(&saved_apk).unwrap(), apk_bytes);
+
+        // Once installed APK matches the downloaded bytes, check reports up_to_date
+        let chk2 = check_or_download_verified_artifact(
+            VerifiedArtifactUpdateOptions {
+                channel: "beta".into(),
+                base_url: apk_base_url,
+                target: "android-arm64".into(),
+                check_only: true,
+                force: false,
+                installed_artifact_path: Some(saved_apk),
+                current_version: Some("0.1.0-beta.cafebabe".into()),
+                dest_dir: None,
+            },
+            &trust,
+        )
+        .await
+        .unwrap();
+        assert!(!chk2.update_available);
+        assert_eq!(chk2.action, "up_to_date");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

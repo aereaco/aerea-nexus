@@ -6,8 +6,60 @@
 
 <div class="flex flex-col gap-4 max-w-3xl mx-auto w-full"
   data-signal="{
-    lastResult: 'Tap any native UI or OS capability below to exercise live NXHB v1 dispatch.',
+    lastResult: 'Tap any native UI, OS capability, or self-update action below to exercise live NXHB v1 dispatch.',
     clipText: 'Hello from Nexus-Shell on Android',
+    appVersion: '...',
+    appVersionCode: '',
+    updateBusy: false,
+    updateStatus: 'Ready — signed CDN verification via Rust (aerea-release-2026-v1)',
+    updateAvailable: false,
+    latestVersion: '',
+    initMeta: () => {
+      try {
+        if (window.NexusAndroidConsole && typeof window.NexusAndroidConsole.getVpnSummary === 'function') {
+          const s = JSON.parse(window.NexusAndroidConsole.getVpnSummary() || '{}');
+          if (s.app_version) appVersion = s.app_version;
+          if (s.app_version_code) appVersionCode = String(s.app_version_code);
+        }
+      } catch (_) {}
+    },
+    runUpdate: async (action) => {
+      if (updateBusy) return;
+      updateBusy = true;
+      updateStatus = action === 'install'
+        ? 'Downloading & verifying Ed25519 + BLAKE3 + SHA-256 APK in Rust...'
+        : 'Checking signed CDN release manifest (aerea-release-2026-v1)...';
+      try {
+        const res = await window.nexusNative.callJson(20, { action, channel: 'beta' });
+        const d = res?.data || res || {};
+        lastResult = JSON.stringify(d, null, 2);
+        if (d.version) latestVersion = d.version;
+        if (d.permission_requested) {
+          updateStatus = d.error || 'Enable Install Unknown Apps in Android Settings, then tap Install again.';
+          if (typeof notify === 'function') notify('Install Permission', updateStatus, 'warning', 'normal', 5000);
+        } else if (res?.status === 0 && d.ok !== false) {
+          updateAvailable = !!d.update_available;
+          if (d.action === 'installer_launched') {
+            updateStatus = 'Verified APK (' + d.version + ') — Android package installer opened!';
+            if (typeof notify === 'function') notify('Update Verified', 'Installing ' + d.version, 'success', 'normal', 4000);
+          } else if (d.action === 'up_to_date') {
+            updateStatus = 'Up to date (' + d.version + ' · BLAKE3 verified)';
+            if (typeof notify === 'function') notify('Up to Date', d.version + ' is current', 'success', 'normal', 3000);
+          } else {
+            updateStatus = 'Update available: ' + d.version + ' (' + Math.round((d.size_bytes || 0) / 1048576 * 10) / 10 + ' MB · signed by ' + (d.signer_key_id || 'aerea-release-2026-v1') + ')';
+            if (typeof notify === 'function') notify('Update Available', d.version + ' ready to install', 'info', 'normal', 4000);
+          }
+        } else {
+          updateStatus = 'Update error: ' + (d.error || 'unknown error');
+          if (typeof notify === 'function') notify('Update Failed', d.error || 'Check failed', 'error', 'normal', 4000);
+        }
+      } catch (e) {
+        updateStatus = 'Error: ' + (e?.message || e);
+        lastResult = updateStatus;
+      } finally {
+        updateBusy = false;
+      }
+    },
     runUi: async (capability, params) => {
       try {
         const res = await window.nexusNative.callJson(3, { capability, strategy: 'native', params: params || {} });
@@ -32,9 +84,30 @@
         lastResult = 'Error: ' + (e?.message || e);
       }
     }
-  }">
+  }"
+  data-effect="initMeta()">
 
-  <h1 class="text-lg font-bold">Native UI Delegation &amp; OS Capabilities</h1>
+  <h1 class="text-lg font-bold">Native UI, OS &amp; Self-Update</h1>
+
+  <!-- Signed CDN Self-Update (HostUpdate / Opcode 20) -->
+  <div class="card bg-base-200/80 border border-primary/25 shadow-md">
+    <div class="card-body p-4 sm:p-5 gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-semibold">App Self-Update (Signed CDN · Opcode 20)</h2>
+        <span class="badge badge-sm badge-primary badge-outline font-mono"
+          data-bind="appVersion + (appVersionCode ? ' (#' + appVersionCode + ')' : '')"></span>
+      </div>
+      <div class="text-xs opacity-80 leading-relaxed" data-bind="updateStatus"></div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <button type="button" class="btn btn-sm btn-primary btn-outline min-h-11"
+          data-bind-disabled="updateBusy"
+          data-on-click="runUpdate('check')">Check for Update</button>
+        <button type="button" class="btn btn-sm btn-primary min-h-11"
+          data-bind-disabled="updateBusy"
+          data-on-click="runUpdate('install')">Download &amp; Install Update</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Layer 1: Native UI Delegation (ui.present / Opcode 3) -->
   <div class="card bg-base-200/80 border border-base-content/10 shadow-md">

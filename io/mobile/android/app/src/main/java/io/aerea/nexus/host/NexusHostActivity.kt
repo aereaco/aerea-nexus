@@ -41,6 +41,7 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
@@ -51,6 +52,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewAssetLoader
@@ -58,6 +60,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Calendar
@@ -108,6 +111,7 @@ class NexusHostActivity : Activity() {
         private const val NXHB_HEADER_SIZE = 24
         private const val NXHB_ABI_VERSION: Short = 1
         private const val NXHB_OP_PRESENT_NATIVE_UI: Short = 3
+        private const val NXHB_OP_HOST_UPDATE: Short = 20
         private const val NXHB_FLAG_JSON = 1 shl 1
         private const val LOCAL_CONSOLE_ORIGIN = "https://appassets.androidplatform.net"
         private const val DEFAULT_TRUSTED_URL = "$LOCAL_CONSOLE_ORIGIN/index.html"
@@ -475,11 +479,20 @@ class NexusHostActivity : Activity() {
         @JavascriptInterface
         fun getVpnSummary(): String {
             if (!isLocalConsole()) return "{}"
+            val (verName, verCode) = installedAppVersionInfo()
+            val canInstall = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try { packageManager.canRequestPackageInstalls() } catch (_: Exception) { false }
+            } else {
+                true
+            }
             return JSONObject()
                 .put("active", NexusVpnService.isMeshActive)
                 .put("summary", NexusVpnService.lastStatusSummary)
                 .put("device_model", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
                 .put("android_sdk", Build.VERSION.SDK_INT)
+                .put("app_version", verName)
+                .put("app_version_code", verCode)
+                .put("can_install_updates", canInstall)
                 .toString()
         }
 
@@ -521,12 +534,187 @@ class NexusHostActivity : Activity() {
         }
     }
 
+    private fun installedAppVersionInfo(): Pair<String, Long> {
+        return try {
+            val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, 0)
+            }
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pi.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pi.versionCode.toLong()
+            }
+            Pair(pi.versionName ?: "0.1.0", code)
+        } catch (_: Exception) {
+            Pair("0.1.0", 1L)
+        }
+    }
+
+    private fun handleHostUpdateOnWorker(
+        reqBytes: ByteArray,
+        reqId: Int,
+        payloadLen: Int
+    ): ByteArray {
+        val reqObj = try {
+            if (payloadLen > 0 && NXHB_HEADER_SIZE + payloadLen <= reqBytes.size) {
+                JSONObject(String(reqBytes, NXHB_HEADER_SIZE, payloadLen, Charsets.UTF_8))
+            } else {
+                JSONObject()
+            }
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        val requestedAction = reqObj.optString("action", "check").trim().lowercase()
+        val isInstall = requestedAction == "install"
+
+        if (isInstall && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val allowed = try {
+                packageManager.canRequestPackageInstalls()
+            } catch (_: Exception) {
+                false
+            }
+            if (!allowed) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        try {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:$packageName")
+                            )
+                            startActivity(intent)
+                        } catch (e: Exception) {
+                            Log.w("NexusHost", "Failed opening unknown app sources settings: ${e.message}")
+                        }
+                    }
+                }
+                val errPayload = JSONObject()
+                    .put("ok", false)
+                    .put("permission_requested", true)
+                    .put(
+                        "error",
+                        "Enable 'Allow from this source' for Nexus-IO Host in Android Settings, then tap Download & Install again."
+                    )
+                    .toString()
+                    .toByteArray(Charsets.UTF_8)
+                return encodeNxhbJsonResponse(NXHB_OP_HOST_UPDATE, 6, reqId, errPayload)
+            }
+        }
+
+        val (verName, _) = installedAppVersionInfo()
+        val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull()?.lowercase() ?: "arm64-v8a"
+        val defaultTarget = if (primaryAbi.contains("x86_64")) "android-x86_64" else "android-arm64"
+        if (!reqObj.has("target") || reqObj.optString("target").isBlank()) {
+            reqObj.put("target", defaultTarget)
+        }
+        if (!reqObj.has("current_version") || reqObj.optString("current_version").isBlank()) {
+            reqObj.put("current_version", verName)
+        }
+        val sourceApk = applicationInfo?.sourceDir
+        if (!sourceApk.isNullOrBlank() && !reqObj.has("installed_artifact_path")) {
+            reqObj.put("installed_artifact_path", sourceApk)
+        }
+        if (isInstall || requestedAction == "download") {
+            reqObj.put("action", "download")
+            val updatesDir = File(cacheDir, "updates")
+            updatesDir.mkdirs()
+            reqObj.put("dest_dir", updatesDir.absolutePath)
+        }
+
+        // Rebuild NXHB v1 frame and delegate 100% of TLS, Ed25519 manifest signature, BLAKE3,
+        // and SHA-256 verification to the authoritative Rust runtime (`HostOpCode::HostUpdate`).
+        val rustReqPayload = reqObj.toString().toByteArray(Charsets.UTF_8)
+        val rustReqFrame = encodeNxhbJsonResponse(NXHB_OP_HOST_UPDATE, 0, reqId, rustReqPayload)
+        val rustResp = dispatchDirectOnWorker(rustReqFrame)
+
+        if (!isInstall || rustResp.size < NXHB_HEADER_SIZE) {
+            return rustResp
+        }
+
+        val rHdr = ByteBuffer.wrap(rustResp, 0, NXHB_HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN)
+        val status = rHdr.getInt(8)
+        val rLen = rHdr.getInt(16)
+        if (status != 0 || NXHB_HEADER_SIZE + rLen != rustResp.size) {
+            return rustResp
+        }
+        val rJson = try {
+            JSONObject(String(rustResp, NXHB_HEADER_SIZE, rLen, Charsets.UTF_8))
+        } catch (_: Exception) {
+            return rustResp
+        }
+        val savedPath = rJson.optString("saved_path", "")
+        if (savedPath.isBlank()) {
+            return rustResp
+        }
+        val apkFile = File(savedPath)
+        if (!apkFile.isFile) {
+            rJson.put("ok", false).put("error", "Verified APK file missing at $savedPath")
+            return encodeNxhbJsonResponse(
+                NXHB_OP_HOST_UPDATE,
+                10,
+                reqId,
+                rJson.toString().toByteArray(Charsets.UTF_8)
+            )
+        }
+
+        val launchErr = AtomicReference<String?>(null)
+        val latch = CountDownLatch(1)
+        runOnUiThread {
+            try {
+                if (!isFinishing && !isDestroyed) {
+                    val apkUri = FileProvider.getUriForFile(
+                        this,
+                        "$packageName.updateprovider",
+                        apkFile
+                    )
+                    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(apkUri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(installIntent)
+                }
+            } catch (e: Exception) {
+                launchErr.set(e.message ?: "Failed launching Android package installer")
+            } finally {
+                latch.countDown()
+            }
+        }
+        latch.await(3, TimeUnit.SECONDS)
+        val err = launchErr.get()
+        if (err != null) {
+            rJson.put("installer_launched", false).put("error", err)
+        } else {
+            rJson.put("installer_launched", true)
+            rJson.put("action", "installer_launched")
+        }
+        return encodeNxhbJsonResponse(
+            NXHB_OP_HOST_UPDATE,
+            if (err == null) 0 else 10,
+            reqId,
+            rJson.toString().toByteArray(Charsets.UTF_8)
+        )
+    }
+
     private fun handleIncomingNxhbOnWorker(reqBytes: ByteArray, replyProxy: JavaScriptReplyProxy) {
         if (hostHandle <= 0L || reqBytes.size < NXHB_HEADER_SIZE) return
         val hdr = ByteBuffer.wrap(reqBytes, 0, NXHB_HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN)
         val opcode = hdr.getShort(6)
         val reqId = hdr.getInt(12)
         val payloadLen = hdr.getInt(16)
+
+        if (opcode == NXHB_OP_HOST_UPDATE) {
+            val respBytes = handleHostUpdateOnWorker(reqBytes, reqId, payloadLen)
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    replyProxy.postMessage(respBytes)
+                }
+            }
+            return
+        }
 
         val respBytes = dispatchDirectOnWorker(reqBytes)
 
