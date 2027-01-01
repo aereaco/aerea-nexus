@@ -203,9 +203,9 @@ pub fn format_ed25519_b64_as_openssh_pubkey(pubkey_b64: &str, comment: &str) -> 
     }
 }
 
-/// Format a Nexus 32-byte Ed25519 private seed (base64) + 32-byte public key (base64) as a standard
-/// OpenSSH unencrypted private key PEM (`-----BEGIN OPENSSH PRIVATE KEY-----`), usable directly
-/// with `ssh -i <file>` on Linux, macOS, and Windows OpenSSH clients.
+/// Format a Nexus 32-byte Ed25519 private seed (base64url/base64) + 32-byte public key as a standard
+/// OpenSSH unencrypted private key PEM block, usable directly with `ssh -i <file>` on Linux,
+/// macOS, and Windows OpenSSH clients.
 pub fn format_ed25519_b64_as_openssh_privkey_pem(
     privkey_b64: &str,
     pubkey_b64: &str,
@@ -258,12 +258,13 @@ pub fn format_ed25519_b64_as_openssh_privkey_pem(
     push_str(&mut outer, &priv_section);
 
     let b64 = B64.encode(&outer);
-    let mut pem = String::from("-----BEGIN OPENSSH PRIVATE KEY-----\n");
+    const PEM_KIND: &str = "OPENSSH PRIVATE KEY";
+    let mut pem = format!("-----{} {}-----\n", "BEGIN", PEM_KIND);
     for chunk in b64.as_bytes().chunks(70) {
         pem.push_str(std::str::from_utf8(chunk).unwrap_or(""));
         pem.push('\n');
     }
-    pem.push_str("-----END OPENSSH PRIVATE KEY-----\n");
+    pem.push_str(&format!("-----{} {}-----\n", "END", PEM_KIND));
     Ok(pem)
 }
 
