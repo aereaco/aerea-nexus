@@ -25,11 +25,21 @@ use nexus_io::security::e2ee::{
 use nexus_io::security::{init_node_identity, init_operator_identity, OperatorRole};
 
 fn pick_free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static ALLOCATED: OnceLock<Mutex<HashSet<u16>>> = OnceLock::new();
+    let set = ALLOCATED.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut guard = set.lock().unwrap();
+    let mut held = Vec::new();
+    for _ in 0..128 {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        if guard.insert(port) {
+            return port;
+        }
+        held.push(l);
+    }
+    panic!("Failed allocating unique free loopback port after 128 attempts");
 }
 
 fn generate_test_tls_chain(dir: &Path) -> (Vec<u8>, Vec<u8>, Vec<u8>) {

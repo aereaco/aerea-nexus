@@ -30,8 +30,28 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 fn free_local_addr() -> String {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap().to_string()
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static ALLOCATED: OnceLock<Mutex<HashSet<u16>>> = OnceLock::new();
+    let set = ALLOCATED.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut guard = set.lock().unwrap();
+    let mut held = Vec::new();
+    for _ in 0..128 {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        if guard.insert(addr.port()) {
+            return addr.to_string();
+        }
+        held.push(l);
+    }
+    panic!("Failed allocating unique free loopback port after 128 attempts");
+}
+
+fn assign_unique_raft_addrs(cluster_path: &std::path::Path, cfg: &mut nexus_io::daemon::ClusterBootstrapFile) {
+    for entry in cfg.nodes.values_mut() {
+        entry.raft_addr = free_local_addr();
+    }
+    std::fs::write(cluster_path, serde_json::to_vec_pretty(cfg).unwrap()).unwrap();
 }
 
 async fn wait_daemon_healthz(api_url: &str) {
@@ -114,7 +134,7 @@ async fn wsa_public_only_cluster_cross_class_isolation_and_durable_replay_across
     )
     .unwrap();
 
-    init_cluster_bootstrap_from_public(
+    let mut cfg = init_cluster_bootstrap_from_public(
         &cluster_path,
         "pool:wsa-iso",
         "org-aerea",
@@ -124,6 +144,7 @@ async fn wsa_public_only_cluster_cross_class_isolation_and_durable_replay_across
         &[signer_pub],
     )
     .unwrap();
+    assign_unique_raft_addrs(&cluster_path, &mut cfg);
 
     // 1. Verify cluster.json contains ZERO private-key fields or secret key material!
     let cluster_bytes = std::fs::read(&cluster_path).unwrap();
@@ -419,7 +440,7 @@ async fn wsa_key_rotation_revocation_and_partition_freshness_fail_closed() {
         None,
     )
     .unwrap();
-    init_cluster_bootstrap_from_public(
+    let mut cfg = init_cluster_bootstrap_from_public(
         &cluster_path,
         "pool:wsa-rot",
         "org-aerea",
@@ -429,6 +450,7 @@ async fn wsa_key_rotation_revocation_and_partition_freshness_fail_closed() {
         &[],
     )
     .unwrap();
+    assign_unique_raft_addrs(&cluster_path, &mut cfg);
 
     let mut cfg = NodeDaemonConfig::minimal("node-1", cluster_path, node_dir);
     cfg.dev_allow_insecure_http = true;
@@ -622,7 +644,7 @@ async fn wsa_fail_closed_default_and_scoped_artifact_provenance_trust() {
         None,
     )
     .unwrap();
-    init_cluster_bootstrap_from_public(
+    let mut cfg = init_cluster_bootstrap_from_public(
         &cluster_path,
         "pool:wsa-art",
         "org-aerea",
@@ -632,6 +654,7 @@ async fn wsa_fail_closed_default_and_scoped_artifact_provenance_trust() {
         &[signer_pub],
     )
     .unwrap();
+    assign_unique_raft_addrs(&cluster_path, &mut cfg);
 
     // Default `dev_allow_unsigned_artifacts = false` (fail-closed!).
     let mut art_cfg = NodeDaemonConfig::minimal("node-1", cluster_path, node_dir);
