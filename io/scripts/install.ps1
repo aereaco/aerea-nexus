@@ -1,7 +1,10 @@
-<#
+﻿<#
 .SYNOPSIS
   One-command cryptographically verified installer & updater for Nexus-IO on Windows.
-  Handles fresh installs, in-place upgrades, service/daemon stop & automatic restart.
+  - Existing node (cluster.json or start-node.ps1 present): zero-prompt update, preserves cluster
+    membership/data/keys, upgrades launcher flags, and automatically restarts the node.
+  - Fresh install (interactive): prompts to Start a New Cluster, Join an Existing Cluster
+    (by hostname or IP), or install CLI-only.
   Always installs into C:\nexus\nexus.exe by default (never creates extra root folders).
 .EXAMPLE
   irm https://github.com/aereaco/aerea-nexus/releases/download/beta/install.ps1 | iex
@@ -32,6 +35,14 @@ $SigUrl      = "$ChannelBase/manifest.json.sig"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 $TmpDir = Join-Path $InstallDir ".update-bootstrap-$PID"
 New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
+
+function Normalize-ClusterUrl([string]$Addr) {
+    $a = $Addr.Trim().TrimEnd('/')
+    if (-not $a) { return "" }
+    if ($a -notmatch '^https?://') { $a = "https://$a" }
+    if ($a -notmatch ':\d+$') { $a = "${a}:8443" }
+    return $a
+}
 
 try {
     $ManifestPath = Join-Path $TmpDir "manifest.json"
@@ -87,9 +98,11 @@ try {
         throw "Staged binary failed version probe (exit $LASTEXITCODE)."
     }
 
-    $TargetExe   = Join-Path $InstallDir "nexus.exe"
-    $BackupExe   = Join-Path $InstallDir "nexus.old.exe"
-    $StartScript = Join-Path $InstallDir "start-node.ps1"
+    $TargetExe    = Join-Path $InstallDir "nexus.exe"
+    $BackupExe    = Join-Path $InstallDir "nexus.old.exe"
+    $StartScript  = Join-Path $InstallDir "start-node.ps1"
+    $ClusterFile  = Join-Path $InstallDir "cluster.json"
+    $IsExistingNode = (Test-Path $StartScript) -or (Test-Path $ClusterFile)
 
     # Stop any running NexusIO Windows Service or live nexus.exe cleanly before swapping binary
     $Svc = Get-Service -Name "NexusIO" -ErrorAction SilentlyContinue
@@ -145,46 +158,179 @@ try {
         $env:Path = "$env:Path;$InstallDir"
     }
 
-    # If this host already has a node launcher script, upgrade it cleanly for native remote ops & PQ SSH-2
-    if (Test-Path $StartScript) {
-        $ScriptRaw = (Get-Content -Path $StartScript -Raw).TrimEnd()
-        $UpdatedScript = $ScriptRaw -replace "localport=8443,7443,17443\b", "localport=8443,7443,17443,2222"
-        if ($UpdatedScript -notmatch "--allow-remote-exec") {
-            $UpdatedScript = "$UpdatedScript ```r`n  --allow-remote-exec ```r`n  --enable-ssh"
-        } elseif ($UpdatedScript -notmatch "--enable-ssh") {
-            $UpdatedScript = "$UpdatedScript ```r`n  --enable-ssh"
-        }
-        if ($UpdatedScript -ne $ScriptRaw) {
-            Set-Content -Path $StartScript -Value "$UpdatedScript`r`n" -Encoding UTF8
-            Write-Host "[nexus-install] Updated $StartScript with native remote control & PQ SSH-2 (--allow-remote-exec --enable-ssh)."
-        }
-    }
-
     Write-Host ""
     Write-Host "[nexus-install] Installed Nexus-IO $($Manifest.version) ($($Manifest.git_sha)) -> $TargetExe"
 
-    # Automatic restart so manual updates require ONLY this single command!
-    if ($env:NEXUS_NO_RESTART -ne "1") {
-        if ($RestartSvc) {
-            Write-Host "[nexus-install] Starting NexusIO service..."
-            Start-Service -Name "NexusIO"
-        } elseif (Test-Path $StartScript) {
-            Write-Host "[nexus-install] Starting updated Nexus-IO node via $StartScript..."
-            if ($IsAdmin) {
-                Start-Process powershell.exe -WindowStyle Minimized -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
-            } else {
-                Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
+    # =========================================================================
+    # MODE A: Existing Node Update — preserve ALL cluster config & auto-restart
+    # =========================================================================
+    if ($IsExistingNode) {
+        Write-Host "[nexus-install] Existing cluster configuration detected — preserving identity, data, and cluster membership."
+        if (Test-Path $StartScript) {
+            $ScriptRaw = (Get-Content -Path $StartScript -Raw).TrimEnd()
+            $UpdatedScript = $ScriptRaw -replace "localport=8443,7443,17443\b", "localport=8443,7443,17443,2222"
+            if ($UpdatedScript -notmatch "--allow-remote-exec") {
+                $UpdatedScript = "$UpdatedScript ```r`n  --allow-remote-exec ```r`n  --enable-ssh"
+            } elseif ($UpdatedScript -notmatch "--enable-ssh") {
+                $UpdatedScript = "$UpdatedScript ```r`n  --enable-ssh"
             }
-            $WaitStart = (Get-Date).AddSeconds(6)
-            while (-not (Get-Process -Name "nexus" -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $WaitStart)) {
-                Start-Sleep -Milliseconds 200
+            if ($UpdatedScript -ne $ScriptRaw) {
+                Set-Content -Path $StartScript -Value "$UpdatedScript`r`n" -Encoding UTF8
+                Write-Host "[nexus-install] Upgraded $StartScript with native remote control & PQ SSH-2 flags."
             }
-            if (Get-Process -Name "nexus" -ErrorAction SilentlyContinue) {
-                Write-Host "[nexus-install] Nexus-IO node is UP and running $($Manifest.version)."
-            }
-        } else {
-            Write-Host "[nexus-install] Run 'nexus help' to get started, or 'nexus self-update' for future updates."
         }
+
+        if ($env:NEXUS_NO_RESTART -ne "1") {
+            if ($RestartSvc) {
+                Write-Host "[nexus-install] Restarting NexusIO Windows service..."
+                Start-Service -Name "NexusIO"
+            } elseif (Test-Path $StartScript) {
+                Write-Host "[nexus-install] Restarting Nexus-IO node via $StartScript..."
+                if ($IsAdmin) {
+                    Start-Process powershell.exe -WindowStyle Minimized -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
+                } else {
+                    Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
+                }
+                $WaitStart = (Get-Date).AddSeconds(6)
+                while (-not (Get-Process -Name "nexus" -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $WaitStart)) {
+                    Start-Sleep -Milliseconds 200
+                }
+                if (Get-Process -Name "nexus" -ErrorAction SilentlyContinue) {
+                    Write-Host "[nexus-install] Nexus-IO node is UP and connected ($($Manifest.version))."
+                }
+            }
+        }
+        return
+    }
+
+    # =========================================================================
+    # MODE B: Fresh Install — interactive cluster bootstrap or join prompt
+    # =========================================================================
+    if ($env:NEXUS_NONINTERACTIVE -eq "1" -or [Console]::IsInputRedirected) {
+        Write-Host "[nexus-install] Non-interactive fresh install complete. Run 'nexus help' to initialize or join a cluster."
+        return
+    }
+
+    Write-Host ""
+    Write-Host "Nexus-IO Node Setup" -ForegroundColor Cyan
+    Write-Host "  [1] Start a new cluster on this machine"
+    Write-Host "  [2] Join an existing cluster (by hostname or IP)"
+    Write-Host "  [3] CLI only (skip node setup for now)"
+    $Choice = (Read-Host "Choose an option [1/2/3] (default: 3)").Trim()
+    if (-not $Choice) { $Choice = "3" }
+
+    $DefaultNodeId = ($env:COMPUTERNAME.ToLowerInvariant() -replace '[^a-z0-9\-]', '-')
+    $LocalIp = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown' } |
+        Select-Object -First 1 -ExpandProperty IPAddress)
+    if (-not $LocalIp) { $LocalIp = "127.0.0.1" }
+
+    if ($Choice -eq "1") {
+        $NodeId = (Read-Host "Node ID (default: $DefaultNodeId)").Trim()
+        if (-not $NodeId) { $NodeId = $DefaultNodeId }
+        $BindIp = (Read-Host "Bind IP or hostname (default: $LocalIp)").Trim()
+        if (-not $BindIp) { $BindIp = $LocalIp }
+        $Region = (Read-Host "Region label (default: local)").Trim()
+        if (-not $Region) { $Region = "local" }
+
+        $DataDir  = Join-Path $InstallDir "data-$NodeId"
+        $OpDir    = Join-Path $InstallDir "op-admin"
+        $NodePub  = Join-Path $InstallDir "$NodeId.pub.json"
+        $OpKey    = Join-Path $OpDir "op-admin.json"
+        $OpPub    = Join-Path $OpDir "op-admin.pub.json"
+        New-Item -ItemType Directory -Force -Path $DataDir,$OpDir | Out-Null
+
+        Write-Host "[nexus-install] Initializing node identity '$NodeId' and ClusterAdmin key..."
+        & $TargetExe node init --id $NodeId --data-dir $DataDir --mesh-addr "${BindIp}:7443" --api-addr "${BindIp}:8443" --pub-out $NodePub
+        & $TargetExe operator init --id op-admin --role cluster_admin --out $OpKey --pub-out $OpPub
+        & $TargetExe cluster init --group "pool:nexus" --org "org-nexus" --admin-key $OpKey --node-pub $NodePub --operator-pub $OpPub --out $ClusterFile
+
+        # Optional self-signed TLS generation if openssl is available, else dev-http launcher note
+        $TlsDir = Join-Path $InstallDir "tls"
+        $TlsArgs = "  --dev-allow-insecure-http"
+        if (Get-Command openssl -ErrorAction SilentlyContinue) {
+            New-Item -ItemType Directory -Force -Path $TlsDir | Out-Null
+            $CaKey  = Join-Path $TlsDir "ca.key"
+            $CaCrt  = Join-Path $TlsDir "ca.crt"
+            $SrvKey = Join-Path $TlsDir "tls.key"
+            $SrvCsr = Join-Path $TlsDir "tls.csr"
+            $SrvCrt = Join-Path $TlsDir "tls.crt"
+            $ExtCfg = Join-Path $TlsDir "san.ext"
+            & openssl req -x509 -newkey rsa:2048 -nodes -keyout $CaKey -out $CaCrt -days 3650 -subj "/CN=Nexus-Cluster-CA" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" 2>$null
+            & openssl req -newkey rsa:2048 -nodes -keyout $SrvKey -out $SrvCsr -subj "/CN=$NodeId" 2>$null
+            $SanLine = if ($BindIp -match '^\d+\.\d+\.\d+\.\d+$') { "IP:$BindIp,IP:127.0.0.1,DNS:localhost" } else { "DNS:$BindIp,IP:127.0.0.1,DNS:localhost" }
+            Set-Content -Path $ExtCfg -Value "basicConstraints=critical,CA:FALSE`nkeyUsage=critical,digitalSignature,keyEncipherment`nextendedKeyUsage=serverAuth`nsubjectAltName=$SanLine"
+            & openssl x509 -req -in $SrvCsr -CA $CaCrt -CAkey $CaKey -CAcreateserial -out $SrvCrt -days 825 -extfile $ExtCfg 2>$null
+            if ((Test-Path $SrvCrt) -and (Test-Path $SrvKey) -and (Test-Path $CaCrt)) {
+                $TlsArgs = "  --tls-cert '$SrvCrt' ``r`n  --tls-key '$SrvKey' ``r`n  --tls-ca '$CaCrt'"
+            }
+        }
+
+        $Launcher = @"
+# Nexus-IO Node Launcher ($NodeId)
+`$ErrorActionPreference = 'Stop'
+netsh advfirewall firewall delete rule name='Nexus-WG-51820' | Out-Null
+netsh advfirewall firewall add rule name='Nexus-WG-51820' dir=in action=allow protocol=UDP localport=51820 | Out-Null
+netsh advfirewall firewall delete rule name='Nexus-Mesh-TCP' | Out-Null
+netsh advfirewall firewall add rule name='Nexus-Mesh-TCP' dir=in action=allow protocol=TCP localport=8443,7443,17443,2222 | Out-Null
+Set-Location '$InstallDir'
+.\nexus.exe node start ``
+  --id $NodeId ``
+  --cluster '$ClusterFile' ``
+  --data-dir '$DataDir' ``
+  --region $Region ``
+  --wasm ``
+  --overlay-wg ``
+  --overlay-wg-port 51820 ``
+  --overlay-wg-if nexus0 ``
+$TlsArgs ``
+  --allow-remote-exec ``
+  --enable-ssh
+"@
+        Set-Content -Path $StartScript -Value $Launcher -Encoding UTF8
+        Write-Host "[nexus-install] Created new cluster config ($ClusterFile) and launcher ($StartScript)."
+        Write-Host "[nexus-install] Starting new cluster node '$NodeId'..."
+        if ($IsAdmin) {
+            Start-Process powershell.exe -WindowStyle Minimized -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
+        } else {
+            Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
+        }
+    }
+    elseif ($Choice -eq "2") {
+        $RawAddr = (Read-Host "Existing cluster address (hostname or IP, e.g. 100.64.57.4 or mesh.example.com:8443)").Trim()
+        if (-not $RawAddr) { throw "Cluster address is required to join an existing cluster." }
+        $ClusterUrl = Normalize-ClusterUrl $RawAddr
+        $NodeId = (Read-Host "Node ID for this machine (default: $DefaultNodeId)").Trim()
+        if (-not $NodeId) { $NodeId = $DefaultNodeId }
+        $BindIp = (Read-Host "Local mesh/API IP for this node (default: $LocalIp)").Trim()
+        if (-not $BindIp) { $BindIp = $LocalIp }
+
+        $DataDir = Join-Path $InstallDir "data-$NodeId"
+        $NodePub = Join-Path $InstallDir "$NodeId.pub.json"
+        New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+
+        Write-Host "[nexus-install] Generating node identity '$NodeId'..."
+        & $TargetExe node init --id $NodeId --data-dir $DataDir --mesh-addr "${BindIp}:7443" --api-addr "${BindIp}:8443" --pub-out $NodePub
+
+        $AdminKeyPath = (Read-Host "Path to ClusterAdmin key JSON to enroll now (leave blank to enroll from an admin node later)").Trim()
+        if ($AdminKeyPath -and (Test-Path $AdminKeyPath)) {
+            $CaPath = (Read-Host "Path to cluster CA cert PEM (leave blank if HTTP or system CA)").Trim()
+            $RaftId = (Read-Host "Unique Raft ID for this node (e.g. 4)").Trim()
+            if (-not $RaftId) { $RaftId = "4" }
+            $JoinArgs = @("node", "join", "--api", $ClusterUrl, "--operator-key", $AdminKeyPath, "--node-pub", $NodePub, "--raft-id", $RaftId)
+            if ($CaPath -and (Test-Path $CaPath)) { $JoinArgs += @("--tls-ca", $CaPath) }
+            Write-Host "[nexus-install] Enrolling '$NodeId' into cluster $ClusterUrl..."
+            & $TargetExe @JoinArgs
+        } else {
+            Write-Host ""
+            Write-Host "[nexus-install] Node public descriptor saved to: $NodePub" -ForegroundColor Green
+            Write-Host "[nexus-install] Approve this node from any ClusterAdmin machine:" -ForegroundColor Yellow
+            Write-Host "  nexus node join --api $ClusterUrl --operator-key <op-admin.json> --tls-ca <ca.crt> --node-pub $NodePub --raft-id <unique-id>"
+            Write-Host "[nexus-install] Then copy cluster.json and tls\ into $InstallDir and re-run this script to auto-start."
+        }
+    }
+    else {
+        Write-Host "[nexus-install] CLI installed. Run 'nexus help' to get started."
     }
 }
 finally {

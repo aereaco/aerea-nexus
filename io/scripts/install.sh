@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # One-command cryptographically verified installer & updater for Nexus-IO on Linux (x86_64/aarch64) & macOS.
-# Handles fresh installs, in-place upgrades (auto-detecting /opt/nexus), and systemd service restart.
+# - Existing node (cluster.json, start-node.sh, or nexus.service present): zero-prompt update,
+#   preserves all cluster config/keys/data, and automatically restarts systemd nexus.service.
+# - Fresh install (interactive): prompts to Start a New Cluster, Join an Existing Cluster
+#   (by hostname or IP), or install CLI-only.
 # Example:
 #   curl -fsSL https://github.com/aereaco/aerea-nexus/releases/download/beta/install.sh | bash
 set -euo pipefail
@@ -24,7 +27,7 @@ TARGET="${OS_KEY}-${ARCH_KEY}"
 
 if [[ -n "${NEXUS_INSTALL_DIR:-}" ]]; then
   INSTALL_DIR="$NEXUS_INSTALL_DIR"
-elif [[ -x "/opt/nexus/nexus" ]]; then
+elif [[ -x "/opt/nexus/nexus" ]] || [[ -f "/opt/nexus/cluster.json" ]]; then
   INSTALL_DIR="/opt/nexus"
 elif [[ -w "/usr/local/bin" ]]; then
   INSTALL_DIR="/usr/local/bin"
@@ -155,10 +158,78 @@ $SUDO mv -f "$STATE_TMP" "${INSTALL_DIR}/.nexus-update-state.json"
 echo ""
 echo "[nexus-install] Installed Nexus-IO ${VERSION} (${GIT_SHA}) -> ${TARGET_BIN}"
 
-if [[ "${NEXUS_NO_RESTART:-0}" != "1" ]] && command -v systemctl >/dev/null 2>&1; then
-  if systemctl list-unit-files nexus.service >/dev/null 2>&1 && systemctl is-enabled nexus.service >/dev/null 2>&1; then
-    echo "[nexus-install] Restarting systemd nexus.service..."
-    ${SUDO:-sudo} systemctl restart nexus.service
-    echo "[nexus-install] nexus.service is $(systemctl is-active nexus.service || true)."
+# Detect existing configured node (preserve cluster config & auto-restart — zero prompts!)
+IS_EXISTING=0
+if [[ -f "${INSTALL_DIR}/cluster.json" ]] || [[ -f "/opt/nexus/cluster.json" ]]; then
+  IS_EXISTING=1
+elif command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files nexus.service >/dev/null 2>&1 && systemctl is-enabled nexus.service >/dev/null 2>&1; then
+  IS_EXISTING=1
+fi
+
+if [[ "$IS_EXISTING" -eq 1 ]]; then
+  echo "[nexus-install] Existing cluster configuration detected — preserving identity, data, and cluster membership."
+  if [[ "${NEXUS_NO_RESTART:-0}" != "1" ]] && command -v systemctl >/dev/null 2>&1; then
+    if systemctl list-unit-files nexus.service >/dev/null 2>&1 && systemctl is-enabled nexus.service >/dev/null 2>&1; then
+      echo "[nexus-install] Restarting systemd nexus.service..."
+      ${SUDO:-sudo} systemctl restart nexus.service
+      echo "[nexus-install] nexus.service is $(systemctl is-active nexus.service || true)."
+    fi
   fi
+  exit 0
+fi
+
+# Fresh install interactive prompt (reads from /dev/tty so `curl ... | bash` works cleanly!)
+if [[ "${NEXUS_NONINTERACTIVE:-0}" == "1" ]] || [[ ! -r /dev/tty ]] || [[ ! -t 1 ]]; then
+  echo "[nexus-install] Fresh install complete. Run 'nexus help' to start or join a cluster."
+  exit 0
+fi
+
+normalize_url() {
+  local a="${1%/}"
+  [[ "$a" != http://* && "$a" != https://* ]] && a="https://${a}"
+  [[ "$a" != *:[0-9]* ]] && a="${a}:8443"
+  printf '%s' "$a"
+}
+
+echo ""
+echo "Nexus-IO Node Setup"
+echo "  [1] Start a new cluster on this machine"
+echo "  [2] Join an existing cluster (by hostname or IP)"
+echo "  [3] CLI only (skip node setup for now)"
+read -r -p "Choose an option [1/2/3] (default: 3): " CHOICE </dev/tty || CHOICE="3"
+CHOICE="${CHOICE:-3}"
+
+DEFAULT_NODE_ID="$(hostname | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9-')"
+NODE_BASE="${NEXUS_HOME:-${HOME}/.nexus}"
+
+if [[ "$CHOICE" == "1" ]]; then
+  read -r -p "Node ID (default: ${DEFAULT_NODE_ID}): " NODE_ID </dev/tty || NODE_ID="$DEFAULT_NODE_ID"
+  NODE_ID="${NODE_ID:-$DEFAULT_NODE_ID}"
+  read -r -p "Bind IP or hostname (default: 127.0.0.1): " BIND_IP </dev/tty || BIND_IP="127.0.0.1"
+  BIND_IP="${BIND_IP:-127.0.0.1}"
+  mkdir -p "${NODE_BASE}/data-${NODE_ID}" "${NODE_BASE}/op-admin"
+  "$TARGET_BIN" node init --id "$NODE_ID" --data-dir "${NODE_BASE}/data-${NODE_ID}" --mesh-addr "${BIND_IP}:7443" --api-addr "${BIND_IP}:8443" --pub-out "${NODE_BASE}/${NODE_ID}.pub.json"
+  "$TARGET_BIN" operator init --id op-admin --role cluster_admin --out "${NODE_BASE}/op-admin/op-admin.json" --pub-out "${NODE_BASE}/op-admin/op-admin.pub.json"
+  "$TARGET_BIN" cluster init --group "pool:nexus" --org "org-nexus" --admin-key "${NODE_BASE}/op-admin/op-admin.json" --node-pub "${NODE_BASE}/${NODE_ID}.pub.json" --operator-pub "${NODE_BASE}/op-admin/op-admin.pub.json" --out "${NODE_BASE}/cluster.json"
+  echo "[nexus-install] New cluster initialized in ${NODE_BASE}. Start with:"
+  echo "  ${TARGET_BIN} node start --id ${NODE_ID} --cluster ${NODE_BASE}/cluster.json --data-dir ${NODE_BASE}/data-${NODE_ID} --dev-allow-insecure-http --allow-remote-exec --enable-ssh"
+elif [[ "$CHOICE" == "2" ]]; then
+  read -r -p "Existing cluster address (hostname or IP, e.g. 100.64.57.4): " RAW_ADDR </dev/tty || RAW_ADDR=""
+  if [[ -z "$RAW_ADDR" ]]; then
+    echo "Cluster address is required to join." >&2
+    exit 1
+  fi
+  CLUSTER_URL="$(normalize_url "$RAW_ADDR")"
+  read -r -p "Node ID for this machine (default: ${DEFAULT_NODE_ID}): " NODE_ID </dev/tty || NODE_ID="$DEFAULT_NODE_ID"
+  NODE_ID="${NODE_ID:-$DEFAULT_NODE_ID}"
+  read -r -p "Local mesh/API IP for this node (default: 127.0.0.1): " BIND_IP </dev/tty || BIND_IP="127.0.0.1"
+  BIND_IP="${BIND_IP:-127.0.0.1}"
+  mkdir -p "${NODE_BASE}/data-${NODE_ID}"
+  "$TARGET_BIN" node init --id "$NODE_ID" --data-dir "${NODE_BASE}/data-${NODE_ID}" --mesh-addr "${BIND_IP}:7443" --api-addr "${BIND_IP}:8443" --pub-out "${NODE_BASE}/${NODE_ID}.pub.json"
+  echo ""
+  echo "[nexus-install] Node public descriptor saved to: ${NODE_BASE}/${NODE_ID}.pub.json"
+  echo "[nexus-install] Approve this node from any ClusterAdmin machine:"
+  echo "  nexus node join --api ${CLUSTER_URL} --operator-key <op-admin.json> --tls-ca <ca.crt> --node-pub ${NODE_BASE}/${NODE_ID}.pub.json --raft-id <unique-id>"
+else
+  echo "[nexus-install] CLI installed. Run 'nexus help' to get started."
 fi
