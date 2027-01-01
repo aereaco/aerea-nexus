@@ -487,6 +487,7 @@ pub async fn publish_local_overlay_metadata(st: &Arc<DaemonState>) -> Result<()>
         if let Some(leader_entry) = st.find_node_by_raft_id(leader_id) {
             let url = st.peer_api_url(&leader_entry.api_addr);
             let body = serde_json::to_vec(&meta)?;
+            let eff_tls = st.effective_tls_client();
             let (code, _, _) = client::daemon_api_bytes_signed_tls(
                 "POST",
                 &url,
@@ -496,7 +497,7 @@ pub async fn publish_local_overlay_metadata(st: &Arc<DaemonState>) -> Result<()>
                 &[],
                 &st.current_node_key_id(),
                 &st.current_privkey(),
-                st.tls_client.as_ref(),
+                eff_tls.as_ref(),
             )
             .await?;
             if code != 200 {
@@ -801,35 +802,38 @@ pub async fn api_mesh_overlay_rotate_psk(
         // Resolve peer overlay metadata from OpenRaft, or fetch live from peer if not published yet.
         let peer_meta = match replicated_map.get(&target.node_id).cloned() {
             Some(m) => m,
-            None => match client::daemon_api_bytes_signed_tls(
-                "GET",
-                &peer_url,
-                "/mesh/v1/overlay/metadata",
-                None,
-                &[],
-                &[],
-                &node_kid,
-                &node_sk,
-                st.tls_client.as_ref(),
-            )
-            .await
-            {
-                Ok((200, _, raw)) => match serde_json::from_slice::<OverlayPeerMetadata>(&raw) {
-                    Ok(m) => m,
-                    Err(e) => {
-                        errors.push(format!("{}: invalid metadata JSON: {}", target.node_id, e));
+            None => {
+                let eff_tls = st.effective_tls_client();
+                match client::daemon_api_bytes_signed_tls(
+                    "GET",
+                    &peer_url,
+                    "/mesh/v1/overlay/metadata",
+                    None,
+                    &[],
+                    &[],
+                    &node_kid,
+                    &node_sk,
+                    eff_tls.as_ref(),
+                )
+                .await
+                {
+                    Ok((200, _, raw)) => match serde_json::from_slice::<OverlayPeerMetadata>(&raw) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            errors.push(format!("{}: invalid metadata JSON: {}", target.node_id, e));
+                            continue;
+                        }
+                    },
+                    Ok((code, _, _)) => {
+                        errors.push(format!("{}: metadata HTTP {}", target.node_id, code));
                         continue;
                     }
-                },
-                Ok((code, _, _)) => {
-                    errors.push(format!("{}: metadata HTTP {}", target.node_id, code));
-                    continue;
+                    Err(e) => {
+                        errors.push(format!("{}: metadata fetch failed: {}", target.node_id, e));
+                        continue;
+                    }
                 }
-                Err(e) => {
-                    errors.push(format!("{}: metadata fetch failed: {}", target.node_id, e));
-                    continue;
-                }
-            },
+            }
         };
 
         let peer_kem_pk = match B64.decode(&peer_meta.pq_kem_pubkey_b64) {
@@ -879,6 +883,7 @@ pub async fn api_mesh_overlay_rotate_psk(
         });
         let wire_bytes = serde_json::to_vec(&wire_payload).unwrap_or_default();
 
+        let eff_tls = st.effective_tls_client();
         match client::daemon_api_bytes_signed_tls(
             "POST",
             &peer_url,
@@ -888,7 +893,7 @@ pub async fn api_mesh_overlay_rotate_psk(
             &[],
             &node_kid,
             &node_sk,
-            st.tls_client.as_ref(),
+            eff_tls.as_ref(),
         )
         .await
         {

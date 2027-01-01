@@ -14,6 +14,7 @@ pub mod mesh;
 pub mod observability;
 pub mod ops;
 pub mod registry;
+pub mod remote;
 pub mod runtime;
 pub mod security;
 #[cfg(feature = "ops-shell")]

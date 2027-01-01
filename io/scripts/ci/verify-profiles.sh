@@ -15,7 +15,10 @@ cargo check --no-default-features --features "full" --bins
 echo "=== [2/4] NexusDb Multi-Shard Namespace Sharding & Fenced Migration ==="
 cargo test --no-default-features --features "core" --test nexus_db_sharding -- --nocapture
 
-echo "=== [3/4] Distributed Hardware Fabric (3-Node TLS Leases, Host Supremacy, NXDF) ==="
+echo "=== [3/5] Distributed Hardware Fabric (3-Node TLS Leases, Host Supremacy, NXDF) ==="
 cargo test --no-default-features --features "core,hw-all" --test distributed_hardware_fabric -- --nocapture
 
-echo "=== [4/4] All Profile & Distributed Integration Checks Passed ==="
+echo "=== [4/5] Native Mesh Remote Control, WebSocket PTY & Pure-Rust PQ SSH-2 ==="
+cargo test --no-default-features --features "core,ops-ssh" --test native_remote_control_ssh -- --nocapture
+
+echo "=== [5/5] All Profile & Distributed Integration Checks Passed ==="

@@ -494,3 +494,328 @@ fn decode_chunked(mut data: &[u8]) -> Result<Vec<u8>> {
     }
     Ok(out)
 }
+
+// =============================================================================
+// Minimal RFC 6455 Binary WebSocket Client over TCP / PQ-TLS 1.3 (`DaemonTlsClientConfig`)
+// =============================================================================
+
+/// Unpinned duplex transport stream for `DaemonWsClient` (plain TCP or TLS 1.3).
+pub enum DaemonWsTransport {
+    Plain(TcpStream),
+    Tls(Box<tokio_rustls::client::TlsStream<TcpStream>>),
+}
+
+impl AsyncRead for DaemonWsTransport {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            DaemonWsTransport::Plain(s) => std::pin::Pin::new(s).poll_read(cx, buf),
+            DaemonWsTransport::Tls(s) => std::pin::Pin::new(s.as_mut()).poll_read(cx, buf),
+        }
+    }
+}
+
+impl AsyncWrite for DaemonWsTransport {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        match self.get_mut() {
+            DaemonWsTransport::Plain(s) => std::pin::Pin::new(s).poll_write(cx, buf),
+            DaemonWsTransport::Tls(s) => std::pin::Pin::new(s.as_mut()).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            DaemonWsTransport::Plain(s) => std::pin::Pin::new(s).poll_flush(cx),
+            DaemonWsTransport::Tls(s) => std::pin::Pin::new(s.as_mut()).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            DaemonWsTransport::Plain(s) => std::pin::Pin::new(s).poll_shutdown(cx),
+            DaemonWsTransport::Tls(s) => std::pin::Pin::new(s.as_mut()).poll_shutdown(cx),
+        }
+    }
+}
+
+/// Authenticated RFC 6455 WebSocket client for `/api/v1/node/shell` (`NXSH` v1 binary framing).
+pub struct DaemonWsClient {
+    stream: DaemonWsTransport,
+    read_buf: Vec<u8>,
+}
+
+impl DaemonWsClient {
+    /// Connect and perform an operator-signed HTTP/1.1 -> WebSocket upgrade over TCP or TLS 1.3.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn connect_signed(
+        base_url: &str,
+        path_and_query: &str,
+        sig_alg: SignatureAlgorithm,
+        key_id: &str,
+        privkey_b64: &str,
+        tls: Option<&DaemonTlsClientConfig>,
+    ) -> Result<Self> {
+        let raw_url = base_url.trim().trim_end_matches('/');
+        let (use_tls, rest) = if let Some(r) = raw_url.strip_prefix("https://") {
+            (true, r)
+        } else if let Some(r) = raw_url.strip_prefix("wss://") {
+            (true, r)
+        } else if let Some(r) = raw_url.strip_prefix("http://") {
+            (false, r)
+        } else if let Some(r) = raw_url.strip_prefix("ws://") {
+            (false, r)
+        } else {
+            (tls.is_some(), raw_url)
+        };
+        let (authority, _) = match rest.split_once('/') {
+            Some((a, p)) => (a, p),
+            None => (rest, ""),
+        };
+        let default_port = if use_tls { 443 } else { 80 };
+        let (host, port): (&str, u16) = match authority.rsplit_once(':') {
+            Some((h, p)) => (h, p.parse().context("Invalid port in WS URL")?),
+            None => (authority, default_port),
+        };
+
+        let (canonical_path, canonical_query) = split_path_query(path_and_query);
+        let auth = sign_api_request_with_alg(
+            sig_alg,
+            key_id,
+            privkey_b64,
+            "GET",
+            canonical_path,
+            canonical_query,
+            &[],
+        )?;
+
+        let mut key_nonce = [0u8; 16];
+        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut key_nonce);
+        let ws_key = B64.encode(key_nonce);
+
+        let tcp = TcpStream::connect((host, port))
+            .await
+            .with_context(|| format!("Failed connecting WS to {}:{}", host, port))?;
+        let _ = tcp.set_nodelay(true);
+
+        let mut stream = if use_tls {
+            let tls_cfg = tls.ok_or_else(|| {
+                anyhow!("HTTPS/WSS URL '{}' requires --tls-ca / DaemonTlsClientConfig", base_url)
+            })?;
+            let mut root_store = rustls::RootCertStore::empty();
+            for der in decode_pem_blocks(&tls_cfg.ca_cert_pem)? {
+                root_store
+                    .add(rustls::pki_types::CertificateDer::from(der))
+                    .context("Failed adding CA cert to WS TLS RootCertStore")?;
+            }
+            let provider = Arc::new(build_rustls_provider_for_profile(
+                CryptoProfile::HybridPqStandard,
+            ));
+            let client_cfg = rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()?
+                .with_root_certificates(root_store)
+                .with_no_client_auth();
+            let connector = tokio_rustls::TlsConnector::from(Arc::new(client_cfg));
+            let sni_host = tls_cfg.server_name.as_deref().unwrap_or(host);
+            let server_name = rustls::pki_types::ServerName::try_from(sni_host.to_string())
+                .map_err(|_| anyhow!("Invalid TLS SNI host '{}'", sni_host))?;
+            let tls_stream = connector
+                .connect(server_name, tcp)
+                .await
+                .context("WS TLS handshake failed")?;
+            DaemonWsTransport::Tls(Box::new(tls_stream))
+        } else {
+            DaemonWsTransport::Plain(tcp)
+        };
+
+        let req = format!(
+            "GET {} HTTP/1.1\r\n\
+             Host: {}:{}\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: {}\r\n\
+             Sec-WebSocket-Version: 13\r\n\
+             {}: {}\r\n\
+             {}: {}\r\n\
+             {}: {}\r\n\
+             {}: {}\r\n\
+             {}: {}\r\n\r\n",
+            path_and_query,
+            host,
+            port,
+            ws_key,
+            HEADER_NEXUS_KEY_ID,
+            auth.key_id,
+            HEADER_NEXUS_TIMESTAMP,
+            auth.timestamp_ms,
+            HEADER_NEXUS_NONCE,
+            auth.nonce,
+            HEADER_NEXUS_SIGNATURE,
+            auth.signature,
+            HEADER_NEXUS_SIG_ALG,
+            auth.sig_alg.as_str()
+        );
+        stream.write_all(req.as_bytes()).await?;
+        stream.flush().await?;
+
+        let mut raw = Vec::with_capacity(1024);
+        let mut tmp = [0u8; 1024];
+        let sep = loop {
+            let n = stream.read(&mut tmp).await?;
+            if n == 0 {
+                anyhow::bail!("WebSocket handshake closed before HTTP response headers");
+            }
+            raw.extend_from_slice(&tmp[..n]);
+            if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos;
+            }
+            if raw.len() > 16 * 1024 {
+                anyhow::bail!("WebSocket upgrade headers exceeded 16 KiB");
+            }
+        };
+        let head = String::from_utf8_lossy(&raw[..sep]);
+        let status_code = head
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|c| c.parse::<u16>().ok())
+            .unwrap_or(0);
+        if status_code != 101 {
+            let body_hint = String::from_utf8_lossy(&raw[sep + 4..]);
+            anyhow::bail!(
+                "WebSocket upgrade rejected with HTTP {}: {}",
+                status_code,
+                body_hint.trim()
+            );
+        }
+        let leftover = raw[sep + 4..].to_vec();
+        Ok(Self {
+            stream,
+            read_buf: leftover,
+        })
+    }
+
+    /// Send a client-masked RFC 6455 binary frame (`opcode = 0x02`).
+    pub async fn send_binary(&mut self, payload: &[u8]) -> Result<()> {
+        self.send_frame(0x82, payload).await
+    }
+
+    /// Send a client-masked RFC 6455 close frame (`opcode = 0x08`).
+    pub async fn send_close(&mut self) -> Result<()> {
+        self.send_frame(0x88, &[]).await
+    }
+
+    async fn send_frame(&mut self, first_byte: u8, payload: &[u8]) -> Result<()> {
+        let mut mask = [0u8; 4];
+        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut mask);
+        let mut frame = Vec::with_capacity(14 + payload.len());
+        frame.push(first_byte);
+        let len = payload.len();
+        if len < 126 {
+            frame.push(0x80 | (len as u8));
+        } else if len <= u16::MAX as usize {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(len as u16).to_be_bytes());
+        } else {
+            frame.push(0x80 | 127);
+            frame.extend_from_slice(&(len as u64).to_be_bytes());
+        }
+        frame.extend_from_slice(&mask);
+        for (i, &b) in payload.iter().enumerate() {
+            frame.push(b ^ mask[i & 3]);
+        }
+        self.stream.write_all(&frame).await?;
+        self.stream.flush().await?;
+        Ok(())
+    }
+
+    /// Read the next WebSocket binary/text payload (`Ok(None)` on clean close/EOF).
+    pub async fn recv_binary(&mut self) -> Result<Option<Bytes>> {
+        loop {
+            while self.read_buf.len() < 2 {
+                if !self.fill_more().await? {
+                    return Ok(None);
+                }
+            }
+            let b0 = self.read_buf[0];
+            let b1 = self.read_buf[1];
+            let opcode = b0 & 0x0F;
+            let masked = (b1 & 0x80) != 0;
+            let mut offset = 2usize;
+            let mut payload_len = (b1 & 0x7F) as usize;
+            if payload_len == 126 {
+                while self.read_buf.len() < offset + 2 {
+                    if !self.fill_more().await? {
+                        return Ok(None);
+                    }
+                }
+                payload_len =
+                    u16::from_be_bytes([self.read_buf[offset], self.read_buf[offset + 1]]) as usize;
+                offset += 2;
+            } else if payload_len == 127 {
+                while self.read_buf.len() < offset + 8 {
+                    if !self.fill_more().await? {
+                        return Ok(None);
+                    }
+                }
+                let mut arr = [0u8; 8];
+                arr.copy_from_slice(&self.read_buf[offset..offset + 8]);
+                payload_len = u64::from_be_bytes(arr) as usize;
+                offset += 8;
+            }
+            let mask_len = if masked { 4 } else { 0 };
+            let total = offset + mask_len + payload_len;
+            while self.read_buf.len() < total {
+                if !self.fill_more().await? {
+                    return Ok(None);
+                }
+            }
+            let mut payload = self.read_buf[offset + mask_len..total].to_vec();
+            if masked {
+                let mask = [
+                    self.read_buf[offset],
+                    self.read_buf[offset + 1],
+                    self.read_buf[offset + 2],
+                    self.read_buf[offset + 3],
+                ];
+                for (i, b) in payload.iter_mut().enumerate() {
+                    *b ^= mask[i & 3];
+                }
+            }
+            self.read_buf.drain(..total);
+
+            match opcode {
+                0x01 | 0x02 => return Ok(Some(Bytes::from(payload))),
+                0x08 => return Ok(None), // Close
+                0x09 => {
+                    // Ping -> Pong
+                    let _ = self.send_frame(0x8A, &payload).await;
+                }
+                0x0A => {} // Pong
+                _ => {}
+            }
+        }
+    }
+
+    async fn fill_more(&mut self) -> Result<bool> {
+        let mut buf = [0u8; 8192];
+        let n = self.stream.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(false);
+        }
+        self.read_buf.extend_from_slice(&buf[..n]);
+        Ok(true)
+    }
+}

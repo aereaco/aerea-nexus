@@ -643,6 +643,19 @@ pub enum NexusRaftCommand {
         new_replica_node_ids: Vec<String>,
         timestamp_ms: u64,
     },
+    /// Native Mesh Operations: Replicate a trusted Cluster TLS CA certificate PEM across all nodes
+    /// so outbound peer/leader HTTPS clients hot-reload trust without manual `ca.crt` sync.
+    UpsertClusterCa {
+        cert_id: String,
+        pem: String,
+        sha256: String,
+        added_by: String,
+        timestamp_ms: u64,
+    },
+    /// Native Mesh Operations: Remove a replicated Cluster TLS CA certificate by `cert_id`.
+    RemoveClusterCa {
+        cert_id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -792,6 +805,11 @@ pub enum NexusRaftResponse {
         fencing_epoch: u64,
         committed_index: u64,
     },
+    ClusterCaUpdated {
+        cert_id: String,
+        present: bool,
+        committed_index: u64,
+    },
     Rejected {
         reason: String,
     },
@@ -934,6 +952,18 @@ pub struct DbShardDescriptor {
     pub committed_index: u64,
 }
 
+/// Replicated cluster TLS CA certificate entry stored in OpenRaft so every node automatically
+/// trusts updated cluster CA roots without manual `ca.crt` file copying.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClusterCaEntry {
+    pub cert_id: String,
+    pub pem: String,
+    pub sha256: String,
+    pub added_by: String,
+    pub added_at_ms: u64,
+    pub committed_index: u64,
+}
+
 /// Complete Nexus application state replicated by OpenRaft and stored atomically with `last_applied`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NexusAppliedState {
@@ -1024,6 +1054,9 @@ pub struct NexusAppliedState {
     /// NexusDb Multi-Shard Namespace Sharding: `namespace -> shard_id` lookup map.
     #[serde(default)]
     pub namespace_shards: BTreeMap<String, String>,
+    /// Native Mesh Operations: Replicated cluster TLS CA trust bundle (`cert_id -> ClusterCaEntry`).
+    #[serde(default)]
+    pub cluster_ca_certs: BTreeMap<String, ClusterCaEntry>,
 }
 
 impl NexusAppliedState {
@@ -2244,6 +2277,38 @@ impl NexusAppliedState {
                     shard_id: shard_id.clone(),
                     state: DbShardState::Active,
                     fencing_epoch: entry.fencing_epoch,
+                    committed_index: log_index,
+                }
+            }
+            NexusRaftCommand::UpsertClusterCa {
+                cert_id,
+                pem,
+                sha256,
+                added_by,
+                timestamp_ms,
+            } => {
+                self.cluster_ca_certs.insert(
+                    cert_id.clone(),
+                    ClusterCaEntry {
+                        cert_id: cert_id.clone(),
+                        pem: pem.clone(),
+                        sha256: sha256.clone(),
+                        added_by: added_by.clone(),
+                        added_at_ms: *timestamp_ms,
+                        committed_index: log_index,
+                    },
+                );
+                NexusRaftResponse::ClusterCaUpdated {
+                    cert_id: cert_id.clone(),
+                    present: true,
+                    committed_index: log_index,
+                }
+            }
+            NexusRaftCommand::RemoveClusterCa { cert_id } => {
+                let _ = self.cluster_ca_certs.remove(cert_id);
+                NexusRaftResponse::ClusterCaUpdated {
+                    cert_id: cert_id.clone(),
+                    present: false,
                     committed_index: log_index,
                 }
             }

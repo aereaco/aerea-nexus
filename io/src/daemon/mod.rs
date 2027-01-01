@@ -33,6 +33,7 @@ pub mod mesh_overlay;
 pub mod nexus_db_plane;
 pub mod nexus_db_shards;
 pub mod nexus_db_wire;
+pub mod remote_ops;
 pub mod vault_plane;
 
 pub use compute_econ::{ComputeJobRequest, PlacementQuery};
@@ -385,6 +386,17 @@ pub struct NodeDaemonConfig {
     /// Production Iroh/QUIC mutual-identity OpenRaft transport config (`storage-p2p`).
     #[cfg(feature = "storage-p2p")]
     pub iroh_transport: Option<DaemonIrohTransportConfig>,
+    /// Native Mesh Remote Control: Explicit opt-in enabling `ClusterAdmin` remote command execution,
+    /// interactive PTY/ConPTY shell, streaming file copy, and optional embedded SSH-2 server.
+    /// MUST default to `false` (fail closed)! Always disabled on Android/iOS mobile targets.
+    pub allow_remote_exec: bool,
+    /// Native Pure-Rust SSH-2 Server (`russh`, requires `allow_remote_exec = true` & `ops-ssh`):
+    /// binds strictly to the node's own `nexus0` overlay IP by default (port `ssh_port`).
+    pub enable_ssh: bool,
+    /// Optional explicit SSH-2 listen address override (`ip:port`). Requires `allow_remote_exec = true`.
+    pub ssh_bind: Option<String>,
+    /// Default SSH-2 port when `enable_ssh = true` and `ssh_bind = None` (default `2222`).
+    pub ssh_port: u16,
 }
 
 impl NodeDaemonConfig {
@@ -436,6 +448,10 @@ impl NodeDaemonConfig {
             shared_hardware: None,
             #[cfg(feature = "storage-p2p")]
             iroh_transport: None,
+            allow_remote_exec: false,
+            enable_ssh: false,
+            ssh_bind: None,
+            ssh_port: crate::remote::DEFAULT_SSH_PORT,
         }
     }
 }
@@ -739,6 +755,17 @@ pub struct DaemonState {
     /// Live hot-loadable signed WASM plugin registry (portable third-party extensions).
     #[cfg(feature = "runtime-wasm")]
     pub plugins: Arc<crate::execution::plugins::WasmPluginRegistry>,
+    /// Native Mesh Remote Control: whether `--allow-remote-exec` was explicitly enabled at startup.
+    pub allow_remote_exec: bool,
+    /// Active embedded SSH-2 server listen address (populated when `ops-ssh` listener is active).
+    pub ssh_listen_addr: RwLock<Option<String>>,
+    /// Active embedded SSH-2 Ed25519 host key SHA-256 fingerprint.
+    pub ssh_host_fingerprint: RwLock<Option<String>>,
+    /// Canonical executable path captured at startup (immune to Windows `.old.exe` / Unix `(deleted)` rename during `self-update`).
+    pub startup_exe_path: PathBuf,
+    /// Signals `run_node_daemon` to drain and perform a supervised graceful restart.
+    pub restart_notify: Arc<Notify>,
+    pub restart_requested: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl DaemonState {
@@ -753,6 +780,36 @@ impl DaemonState {
 
     pub fn trigger_overlay_reconcile(&self) {
         self.overlay_notify.notify_one();
+    }
+
+    /// Build the effective outbound TLS client configuration by merging the node's startup CA PEM
+    /// with any OpenRaft-replicated `cluster_ca_certs` (zero-copy `Arc` snapshot read).
+    /// Eliminates manual `ca.crt` synchronization across mesh nodes!
+    pub fn effective_tls_client(&self) -> Option<DaemonTlsClientConfig> {
+        let base = self.tls_client.as_ref()?;
+        let mut merged = base.ca_cert_pem.clone();
+        if let Ok(snap) = self.openraft.state_machine.read_applied_snapshot() {
+            for entry in snap.state.cluster_ca_certs.values() {
+                if !entry.pem.trim().is_empty() {
+                    if !merged.is_empty() && !merged.ends_with(b"\n") {
+                        merged.push(b'\n');
+                    }
+                    merged.extend_from_slice(entry.pem.as_bytes());
+                    merged.push(b'\n');
+                }
+            }
+        }
+        Some(DaemonTlsClientConfig {
+            ca_cert_pem: merged,
+            server_name: base.server_name.clone(),
+        })
+    }
+
+    /// Schedule a graceful daemon drain and supervised self-relaunch.
+    pub fn request_supervised_restart(&self) {
+        self.restart_requested
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.restart_notify.notify_waiters();
     }
 
     pub fn register_dynamic_node(&self, entry: BootstrapNodeEntry) {
@@ -1500,13 +1557,14 @@ pub(crate) async fn maybe_forward_mutation_to_leader(
                 .to_vec();
 
             let leader_url = st.peer_api_url(&leader_entry.api_addr);
+            let eff_tls = st.effective_tls_client();
             let (status_code, json_val) = client::daemon_api_raw_with_headers_tls(
                 &method,
                 &leader_url,
                 &path_and_query,
                 &body_bytes,
                 Some(&headers),
-                st.tls_client.as_ref(),
+                eff_tls.as_ref(),
             )
             .await
             .map_err(|e| {
@@ -1670,6 +1728,9 @@ async fn api_health(req: &mut Request, depot: &mut Depot, res: &mut Response) {
         "api_addr": st.api_addr,
         "authenticated_as": principal.key_id,
         "role": principal.role,
+        "remote_exec_enabled": st.allow_remote_exec,
+        "ssh_listen_addr": st.ssh_listen_addr.read().ok().and_then(|g| g.clone()),
+        "ssh_host_fingerprint": st.ssh_host_fingerprint.read().ok().and_then(|g| g.clone()),
         "backends": st.capabilities.execution_backends.iter().map(|d| d.backend).collect::<Vec<_>>()
     })));
 }
@@ -3751,10 +3812,15 @@ pub struct SpawnedDaemonHandle {
     overlay_task: tokio::task::JoinHandle<()>,
     pgwire_task: Option<tokio::task::JoinHandle<()>>,
     mysqlwire_task: Option<tokio::task::JoinHandle<()>>,
+    ssh_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl SpawnedDaemonHandle {
     pub async fn shutdown(self) {
+        if let Some(t) = self.ssh_task {
+            t.abort();
+            let _ = tokio::time::timeout(Duration::from_millis(250), t).await;
+        }
         if let Some(t) = self.pgwire_task {
             t.abort();
             let _ = tokio::time::timeout(Duration::from_millis(250), t).await;
@@ -3861,6 +3927,26 @@ pub fn build_daemon_router(state: Arc<DaemonState>) -> Router {
         .push(Router::with_path("/api/v1/health").get(api_health))
         .push(Router::with_path("/api/v1/node/capabilities").get(api_node_capabilities))
         .push(Router::with_path("/api/v1/node/reconciliation").get(api_node_reconciliation))
+        // Native Mesh Remote Control & Fleet Operations (ClusterAdmin + opt-in --allow-remote-exec)
+        .push(Router::with_path("/api/v1/node/self-update").post(remote_ops::api_node_self_update))
+        .push(Router::with_path("/api/v1/node/restart").post(remote_ops::api_node_restart))
+        .push(Router::with_path("/api/v1/node/exec").post(remote_ops::api_node_exec))
+        .push(Router::with_path("/api/v1/node/shell").get(remote_ops::api_node_shell_ws))
+        .push(
+            Router::with_path("/api/v1/node/fs")
+                .get(remote_ops::api_node_fs_get)
+                .put(remote_ops::api_node_fs_put),
+        )
+        .push(Router::with_path("/api/v1/node/audit").get(remote_ops::api_node_audit))
+        .push(
+            Router::with_path("/api/v1/cluster/ca")
+                .get(remote_ops::api_cluster_ca_list)
+                .post(remote_ops::api_cluster_ca_upsert),
+        )
+        .push(
+            Router::with_path("/api/v1/cluster/ca/{cert_id}")
+                .delete(remote_ops::api_cluster_ca_delete),
+        )
         .push(Router::with_path("/api/v1/mesh/status").get(api_mesh_status))
         // Workstream 4: Mesh PQ WireGuard Overlay & Internal DNS Service Discovery
         .push(Router::with_path("/api/v1/mesh/overlay").get(mesh_overlay::api_mesh_overlay_status))
@@ -5075,6 +5161,13 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
         plugins: Arc::new(crate::execution::plugins::WasmPluginRegistry::with_persistence(
             cfg.data_dir.join("plugins_manifest.json"),
         )),
+        allow_remote_exec: cfg.allow_remote_exec
+            && !cfg!(any(target_os = "android", target_os = "ios")),
+        ssh_listen_addr: RwLock::new(None),
+        ssh_host_fingerprint: RwLock::new(None),
+        startup_exe_path: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("nexus")),
+        restart_notify: Arc::new(Notify::new()),
+        restart_requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     });
 
     // Durably restore previously installed signed WASM plugins from `plugins_manifest.json` + CAS,
@@ -5305,6 +5398,34 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
     #[cfg(not(feature = "db-mysqlwire"))]
     let mysqlwire_task: Option<tokio::task::JoinHandle<()>> = None;
 
+    // Optional pure-Rust SSH-2 server frontend (`russh`, opt-in via `--allow-remote-exec` + `--enable-ssh`/`--ssh-bind`).
+    // Compiled out on Android/iOS mobile targets; defaults to binding strictly on the node's own mesh IP!
+    #[cfg(all(feature = "ops-ssh", not(any(target_os = "android", target_os = "ios"))))]
+    let ssh_task = if state.allow_remote_exec && (cfg.enable_ssh || cfg.ssh_bind.is_some()) {
+        let overlay_ip = state.overlay.read().ok().map(|o| o.mesh_ipv4.clone());
+        let bind_addr = cfg.ssh_bind.clone().unwrap_or_else(|| {
+            crate::remote::resolve_default_mesh_ssh_bind(
+                overlay_ip.as_deref(),
+                &state.api_addr,
+                cfg.ssh_port,
+            )
+        });
+        let ssh_handle = crate::remote::ssh::spawn_ssh_server(state.clone(), &bind_addr)
+            .await
+            .with_context(|| format!("Failed starting Nexus-IO SSH-2 server on '{}'", bind_addr))?;
+        if let Ok(mut g) = state.ssh_listen_addr.write() {
+            *g = Some(ssh_handle.listen_addr.to_string());
+        }
+        if let Ok(mut g) = state.ssh_host_fingerprint.write() {
+            *g = Some(ssh_handle.host_key_fingerprint);
+        }
+        Some(ssh_handle.task)
+    } else {
+        None
+    };
+    #[cfg(not(all(feature = "ops-ssh", not(any(target_os = "android", target_os = "ios")))))]
+    let ssh_task: Option<tokio::task::JoinHandle<()>> = None;
+
     let router = build_daemon_router(state.clone());
 
     let (server_handle, http_task) = if let (Some(cert_pem), Some(key_pem)) =
@@ -5349,6 +5470,7 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
         overlay_task,
         pgwire_task,
         mysqlwire_task,
+        ssh_task,
     })
 }
 
@@ -5412,11 +5534,19 @@ pub async fn ensure_leader_bootstrap_keys_committed(st: &Arc<DaemonState>) -> Re
     Ok(())
 }
 
-/// Start a full `NexusNodeDaemon` process and run until terminated.
+/// Start a full `NexusNodeDaemon` process and run until terminated (or gracefully restarted
+/// via `POST /api/v1/node/restart` / `POST /api/v1/node/self-update { restart_after: true }`).
 pub async fn run_node_daemon(cfg: NodeDaemonConfig) -> Result<()> {
-    let handle = spawn_node_daemon(cfg).await?;
+    let mut handle = spawn_node_daemon(cfg).await?;
+    let ssh_info = handle
+        .state
+        .ssh_listen_addr
+        .read()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or_else(|| "disabled".to_string());
     println!(
-        "Nexus-IO Daemon '{}' READY | raft_id={} | group={} | mesh={} | raft={} (iroh={}) | api={} | tls={} | require_signed_artifacts={} | backends={:?}",
+        "Nexus-IO Daemon '{}' READY | raft_id={} | group={} | mesh={} | raft={} (iroh={}) | api={} | tls={} | remote_exec={} | ssh={} | require_signed_artifacts={} | backends={:?}",
         handle.state.node_id,
         handle.state.raft_node_id,
         handle.state.group_id,
@@ -5425,6 +5555,8 @@ pub async fn run_node_daemon(cfg: NodeDaemonConfig) -> Result<()> {
         handle.state.openraft.using_iroh_transport,
         handle.api_url,
         handle.state.api_scheme == "https",
+        handle.state.allow_remote_exec,
+        ssh_info,
         !handle.state.dev_allow_unsigned_artifacts,
         handle
             .state
@@ -5434,18 +5566,54 @@ pub async fn run_node_daemon(cfg: NodeDaemonConfig) -> Result<()> {
             .map(|b| format!("{:?}({})", b.backend, b.runtime_name))
             .collect::<Vec<_>>()
     );
-    let _ = handle.http_task.await;
-    handle.overlay_task.abort();
-    handle.health_task.abort();
-    handle.reconciler_task.abort();
-    handle.bootstrap_task.abort();
-    handle.mesh_task.abort();
-    #[cfg(feature = "net-vpn")]
-    if let Ok(mut g) = handle.state.wg_tunnel.write() {
-        if let Some(t) = g.take() {
-            t.shutdown();
+    let restart_notify = handle.state.restart_notify.clone();
+    let restart_flag = handle.state.restart_requested.clone();
+    let startup_exe = handle.state.startup_exe_path.clone();
+
+    tokio::select! {
+        _ = &mut handle.http_task => {}
+        _ = restart_notify.notified() => {
+            // Brief flush window so the HTTP 200 restart/self-update response completes on the wire
+            tokio::time::sleep(Duration::from_millis(150)).await;
         }
     }
-    let _ = handle.state.openraft.raft.shutdown().await;
+
+    handle.shutdown().await;
+
+    if restart_flag.load(std::sync::atomic::Ordering::Acquire) {
+        perform_supervised_self_relaunch(&startup_exe)?;
+    }
+    Ok(())
+}
+
+/// Cleanly relaunch the daemon process after all sockets, `redb` locks, and Wintun/TUN handles
+/// have been released. Under Linux `systemd` (`INVOCATION_ID` set), returns cleanly so `systemd`
+/// (`Restart=always`) launches the updated binary with full unit capabilities (`CAP_NET_ADMIN`).
+fn perform_supervised_self_relaunch(startup_exe: &Path) -> Result<()> {
+    if std::env::var_os("INVOCATION_ID").is_some() {
+        println!("[nexus-daemon] systemd supervisor detected (INVOCATION_ID set); exiting cleanly for unit restart.");
+        return Ok(());
+    }
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let mut cmd = std::process::Command::new(startup_exe);
+    cmd.args(&args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    }
+    let child = cmd.spawn().with_context(|| {
+        format!(
+            "Failed spawning supervised relaunch of '{}'",
+            startup_exe.display()
+        )
+    })?;
+    println!(
+        "[nexus-daemon] Relaunched '{}' (pid={}) with {} args.",
+        startup_exe.display(),
+        child.id(),
+        args.len()
+    );
     Ok(())
 }

@@ -331,7 +331,7 @@ jobs:
         shell: bash
         run: |
           cargo build --release --no-default-features \
-            --features core,exec-wasm,exec-gpu,net-vpn,storage-s3,serve-all,ops-mcp,ops-lsp,hw-all \
+            --features core,exec-wasm,exec-gpu,net-vpn,storage-s3,serve-all,ops-mcp,ops-lsp,ops-remote,ops-ssh,hw-all \
             --bin nexus
           mkdir -p ../release-staging
           cp "target/release/${{ matrix.bin_name }}" "../release-staging/${{ matrix.artifact }}"
@@ -396,7 +396,7 @@ jobs:
             --git-sha "${GITHUB_SHA}" \
             --dir release-dist \
             --out-dir release-dist \
-            --features "core,exec-wasm,exec-gpu,net-vpn,storage-s3,serve-all,ops-mcp,ops-lsp,hw-all"
+            --features "core,exec-wasm,exec-gpu,net-vpn,storage-s3,serve-all,ops-mcp,ops-lsp,ops-remote,ops-ssh,hw-all"
 
           # Verify manifest against pinned key before publishing
           ./release-dist/nexus-linux-x86_64 release verify-manifest \

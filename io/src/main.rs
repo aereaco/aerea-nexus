@@ -9,11 +9,19 @@ fn print_cli_help() {
     println!("  node start          Start a Nexus-IO fabric node daemon (mesh RPC + signed /api/v1)");
     println!("  node join           Enroll & join a new node into an existing cluster (/api/v1/cluster/join)");
     println!("  node capabilities   Query a daemon's live signed capabilities via /api/v1");
+    println!("  node update         Remotely trigger verified CDN self-update (+ optional --restart)");
+    println!("  node restart        Gracefully drain & supervised-restart a mesh node");
+    println!("  node exec           Execute a bounded command on a mesh node (--allow-remote-exec)");
+    println!("  node shell          Open an interactive PTY/ConPTY terminal over WebSocket (NXSH v1)");
+    println!("  node cp             Copy files to/from a mesh node (remote:<path>) over TLS 1.3");
+    println!("  node audit          Inspect immutable remote-control audit records from NexusDb");
     println!("  operator init       Generate per-operator secret keypair + public descriptor (--sig-alg)");
+    println!("  operator export-ssh-key Export an Ed25519 operator key in OpenSSH format (ssh -i)");
     println!("  signer init         Generate scoped artifact-signer secret keypair + public descriptor");
     println!("  cluster init        Generate public-only signed cluster.json from public descriptors");
     println!("  cluster members     List active OpenRaft cluster members (/api/v1/cluster/members)");
     println!("  cluster drain       Drain a node and evacuate active deployments via /api/v1/cluster/drain");
+    println!("  cluster ca          List, add, or remove OpenRaft-replicated cluster TLS CA certs");
     println!("  status              Alias for `mesh status` (live quorum, nodes, and active cells)");
     println!("  mesh status         Query live mesh quorum, nodes, and active cells via /api/v1");
     println!("  join                Alias for `node join`");
@@ -230,6 +238,295 @@ fn run_node_join_cli(args: &[String]) -> Result<(), Box<dyn std::error::Error>> 
         std::process::exit(1);
     }
     Ok(())
+}
+
+fn percent_encode_query_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'/' | b':') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+fn run_node_cp_cli(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let api = parse_flag_value(args, "", "--api")
+        .unwrap_or_else(|| "http://127.0.0.1:8101".to_string());
+    let op = load_cli_operator_key(args)?;
+    let target_node = parse_flag_value(args, "", "--node");
+    let mkdir = args.iter().any(|a| a == "--mkdir");
+
+    // Extract positional <src> <dst> ignoring known --flag <val> pairs
+    let value_flags = [
+        "--api",
+        "--operator-key",
+        "-k",
+        "--tls-ca",
+        "--tls-server-name",
+        "--node",
+    ];
+    let mut pos = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if value_flags.contains(&args[i].as_str()) {
+            i += 2;
+        } else if args[i].starts_with('-') {
+            i += 1;
+        } else {
+            pos.push(args[i].clone());
+            i += 1;
+        }
+    }
+    if pos.len() != 2 {
+        eprintln!("Usage: nexus node cp --api <url> --operator-key <admin.json> [--node <id>] [--mkdir] <local|remote:path> <remote:path|local>");
+        std::process::exit(2);
+    }
+    let (src, dst) = (&pos[0], &pos[1]);
+    let mut node_q = String::new();
+    if let Some(ref n) = target_node {
+        node_q = format!("&node={}", percent_encode_query_component(n));
+    }
+
+    if let Some(remote_dst) = dst.strip_prefix("remote:") {
+        let data = std::fs::read(src)?;
+        let mkdir_q = if mkdir { "&mkdir=true" } else { "" };
+        let path = format!(
+            "/api/v1/node/fs?path={}{}{}",
+            percent_encode_query_component(remote_dst),
+            mkdir_q,
+            node_q
+        );
+        let (status, _, body) = cli_api_bytes_signed(
+            "PUT",
+            &api,
+            &path,
+            Some("application/octet-stream"),
+            &data,
+            &[],
+            &op,
+            args,
+        )?;
+        println!("{}", String::from_utf8_lossy(&body));
+        if status != 200 {
+            std::process::exit(1);
+        }
+    } else if let Some(remote_src) = src.strip_prefix("remote:") {
+        let path = format!(
+            "/api/v1/node/fs?path={}{}",
+            percent_encode_query_component(remote_src),
+            node_q
+        );
+        let (status, hdrs, body) =
+            cli_api_bytes_signed("GET", &api, &path, None, &[], &[], &op, args)?;
+        if status != 200 {
+            eprintln!("{}", String::from_utf8_lossy(&body));
+            std::process::exit(1);
+        }
+        std::fs::write(dst, &body)?;
+        let b3 = hdrs
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("x-nexus-blake3"))
+            .map(|(_, v)| v.as_str())
+            .unwrap_or("-");
+        println!(
+            "Downloaded {} -> {} ({} bytes, blake3={})",
+            remote_src,
+            dst,
+            body.len(),
+            b3
+        );
+    } else {
+        eprintln!("One of <src> or <dst> must use the 'remote:<path>' prefix");
+        std::process::exit(2);
+    }
+    Ok(())
+}
+
+fn run_node_shell_cli(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(not(all(feature = "ops-remote", not(any(target_os = "android", target_os = "ios")))))]
+    {
+        let _ = args;
+        return Err(
+            "Interactive `nexus node shell` requires the `ops-remote` feature (not compiled into this binary)"
+                .into(),
+        );
+    }
+
+    #[cfg(all(feature = "ops-remote", not(any(target_os = "android", target_os = "ios"))))]
+    {
+        use nexus_io::remote::{
+            NXSH_FRAME_DATA, NXSH_FRAME_ERROR, NXSH_FRAME_EXIT, NXSH_FRAME_RESIZE,
+        };
+        use std::io::{Read, Write};
+
+        let mut api = parse_flag_value(args, "", "--api")
+            .unwrap_or_else(|| "http://127.0.0.1:8101".to_string());
+        let op = load_cli_operator_key(args)?;
+        let tls = load_cli_tls_config(args)?;
+
+        // If `--node <id>` is provided, resolve that peer's live `api_addr` from `/api/v1/cluster/members`
+        if let Some(target_node) = parse_flag_value(args, "", "--node") {
+            let (st_code, members) =
+                cli_api_json_signed("GET", &api, "/api/v1/cluster/members", None, &op, args)?;
+            if st_code == 200 {
+                let scheme = if api.starts_with("https://") || api.starts_with("wss://") {
+                    "https"
+                } else {
+                    "http"
+                };
+                if let Some(arr) = members.get("members").and_then(|v| v.as_array()) {
+                    if let Some(found) = arr.iter().find(|m| {
+                        m.get("node_id")
+                            .and_then(|s| s.as_str())
+                            .is_some_and(|id| id == target_node)
+                    }) {
+                        if let Some(addr) = found.get("api_addr").and_then(|s| s.as_str()) {
+                            api = format!("{}://{}", scheme, addr);
+                        }
+                    }
+                }
+            }
+        }
+
+        let (cols, rows) = crossterm::terminal::size().unwrap_or((100, 30));
+        let mut qs = vec![format!("cols={}", cols), format!("rows={}", rows)];
+        if let Some(prog) = parse_flag_value(args, "", "--program") {
+            qs.push(format!("program={}", percent_encode_query_component(&prog)));
+        }
+        if let Some(cwd) = parse_flag_value(args, "", "--cwd") {
+            qs.push(format!("cwd={}", percent_encode_query_component(&cwd)));
+        }
+        let ws_path = format!("/api/v1/node/shell?{}", qs.join("&"));
+
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+        let exit_code: i32 = rt.block_on(async move {
+            let mut ws = nexus_io::daemon::client::DaemonWsClient::connect_signed(
+                &api,
+                &ws_path,
+                op.sig_alg,
+                &op.key_id,
+                &op.ed25519_privkey,
+                tls.as_ref(),
+            )
+            .await?;
+
+            struct RawModeGuard;
+            impl Drop for RawModeGuard {
+                fn drop(&mut self) {
+                    let _ = crossterm::terminal::disable_raw_mode();
+                }
+            }
+            let _ = crossterm::terminal::enable_raw_mode();
+            let _guard = RawModeGuard;
+
+            let (in_tx, mut in_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
+            std::thread::Builder::new()
+                .name("nexus-shell-stdin".to_string())
+                .spawn(move || {
+                    let mut stdin = std::io::stdin();
+                    let mut buf = [0u8; 4096];
+                    loop {
+                        match stdin.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                let mut frame = Vec::with_capacity(1 + n);
+                                frame.push(NXSH_FRAME_DATA);
+                                frame.extend_from_slice(&buf[..n]);
+                                if in_tx.blocking_send(frame).is_err() {
+                                    break;
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                })?;
+
+            // Event-driven resize tracking (SIGWINCH on Unix; checked on stdin activity on Windows — zero polling timers!)
+            let mut last_size = (cols, rows);
+            #[cfg(unix)]
+            let mut sigwinch = tokio::signal::unix::signal(
+                tokio::signal::unix::SignalKind::window_change(),
+            )?;
+
+            let mut stdout = std::io::stdout();
+            let mut remote_code = 0i32;
+            loop {
+                #[cfg(unix)]
+                let winch_fut = sigwinch.recv();
+                #[cfg(not(unix))]
+                let winch_fut = std::future::pending::<Option<()>>();
+
+                tokio::select! {
+                    maybe_frame = ws.recv_binary() => {
+                        match maybe_frame? {
+                            Some(data) if !data.is_empty() => match data[0] {
+                                NXSH_FRAME_DATA => {
+                                    let _ = stdout.write_all(&data[1..]);
+                                    let _ = stdout.flush();
+                                }
+                                NXSH_FRAME_EXIT if data.len() >= 5 => {
+                                    remote_code = i32::from_be_bytes([data[1], data[2], data[3], data[4]]);
+                                    break;
+                                }
+                                NXSH_FRAME_ERROR => {
+                                    let msg = String::from_utf8_lossy(&data[1..]);
+                                    eprintln!("\r\n[nexus-shell error] {}", msg);
+                                    remote_code = 1;
+                                    break;
+                                }
+                                _ => {}
+                            },
+                            Some(_) => {}
+                            None => break,
+                        }
+                    }
+                    maybe_in = in_rx.recv() => {
+                        match maybe_in {
+                            Some(frame) => {
+                                if let Ok(sz) = crossterm::terminal::size() {
+                                    if sz != last_size {
+                                        last_size = sz;
+                                        let mut rf = Vec::with_capacity(5);
+                                        rf.push(NXSH_FRAME_RESIZE);
+                                        rf.extend_from_slice(&sz.0.to_be_bytes());
+                                        rf.extend_from_slice(&sz.1.to_be_bytes());
+                                        let _ = ws.send_binary(&rf).await;
+                                    }
+                                }
+                                if ws.send_binary(&frame).await.is_err() {
+                                    break;
+                                }
+                            }
+                            None => {
+                                let _ = ws.send_close().await;
+                                break;
+                            }
+                        }
+                    }
+                    Some(()) = winch_fut => {
+                        if let Ok(sz) = crossterm::terminal::size() {
+                            if sz != last_size {
+                                last_size = sz;
+                                let mut rf = Vec::with_capacity(5);
+                                rf.push(NXSH_FRAME_RESIZE);
+                                rf.extend_from_slice(&sz.0.to_be_bytes());
+                                rf.extend_from_slice(&sz.1.to_be_bytes());
+                                let _ = ws.send_binary(&rf).await;
+                            }
+                        }
+                    }
+                }
+            }
+            Ok::<i32, anyhow::Error>(remote_code)
+        })?;
+        if exit_code != 0 {
+            std::process::exit(exit_code);
+        }
+        Ok(())
+    }
 }
 
 fn scaffold_manifest_toml(preset: &str) -> &'static str {
@@ -498,8 +795,41 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         "operator" => {
-            if args.get(2).map(|s| s.as_str()) != Some("init") {
-                eprintln!("Usage: nexus operator init --id <key-id> --role <read_only|deployer|cluster_admin> --out <op.key.json> [--pub-out <op.pub.json>] [--org <org>] [--sig-alg <ed25519|ml-dsa-65|ml-dsa-87|composite-ml-dsa-65-ed25519>]");
+            let sub = args.get(2).map(|s| s.as_str()).unwrap_or("");
+            if sub == "export-ssh-key" {
+                let op = load_cli_operator_key(&args[3..])?;
+                let out_priv = parse_flag_value(&args[3..], "-o", "--out")
+                    .or_else(|| parse_flag_value(&args[3..], "", "--out-priv"));
+                let out_pub = parse_flag_value(&args[3..], "", "--out-pub");
+                let pub_line = nexus_io::remote::format_ed25519_b64_as_openssh_pubkey(
+                    &op.ed25519_pubkey,
+                    &op.key_id,
+                )?;
+                let priv_pem = nexus_io::remote::format_ed25519_b64_as_openssh_privkey_pem(
+                    &op.ed25519_privkey,
+                    &op.ed25519_pubkey,
+                    &op.key_id,
+                )?;
+                if let Some(ref p) = out_priv {
+                    std::fs::write(p, priv_pem.as_bytes())?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600));
+                    }
+                    let pub_path = out_pub.unwrap_or_else(|| format!("{}.pub", p));
+                    std::fs::write(&pub_path, format!("{}\n", pub_line))?;
+                    println!(
+                        "Exported OpenSSH keypair for '{}' -> priv={} pub={}",
+                        op.key_id, p, pub_path
+                    );
+                } else {
+                    println!("{}", pub_line);
+                }
+                return Ok(());
+            }
+            if sub != "init" {
+                eprintln!("Usage: nexus operator <init|export-ssh-key> [OPTIONS]");
                 std::process::exit(2);
             }
             let key_id = parse_flag_value(&args[3..], "", "--id").unwrap_or_else(|| {
@@ -587,6 +917,63 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         }
         "cluster" => {
             let sub = args.get(2).map(|s| s.as_str()).unwrap_or("");
+            if sub == "ca" {
+                let action = args.get(3).map(|s| s.as_str()).unwrap_or("list");
+                let api = parse_flag_value(&args[4..], "", "--api")
+                    .or_else(|| parse_flag_value(&args[3..], "", "--api"))
+                    .unwrap_or_else(|| "http://127.0.0.1:8101".to_string());
+                let op = load_cli_operator_key(&args[3..])?;
+                let (status, json) = match action {
+                    "list" | "ls" => cli_api_json_signed(
+                        "GET",
+                        &api,
+                        "/api/v1/cluster/ca",
+                        None,
+                        &op,
+                        &args[3..],
+                    )?,
+                    "add" | "upsert" => {
+                        let pem_path = parse_flag_value(&args[4..], "", "--pem").unwrap_or_else(|| {
+                            eprintln!("Usage: nexus cluster ca add --pem <ca.crt> [--cert-id <id>] --api <url> --operator-key <admin.json>");
+                            std::process::exit(2);
+                        });
+                        let pem = std::fs::read_to_string(&pem_path)?;
+                        let cert_id = parse_flag_value(&args[4..], "", "--cert-id");
+                        let body = serde_json::json!({ "cert_id": cert_id, "pem": pem });
+                        cli_api_json_signed(
+                            "POST",
+                            &api,
+                            "/api/v1/cluster/ca",
+                            Some(&body),
+                            &op,
+                            &args[3..],
+                        )?
+                    }
+                    "remove" | "rm" | "delete" => {
+                        let cert_id = parse_flag_value(&args[4..], "", "--cert-id").unwrap_or_else(|| {
+                            eprintln!("Usage: nexus cluster ca remove --cert-id <id> --api <url> --operator-key <admin.json>");
+                            std::process::exit(2);
+                        });
+                        cli_api_json_signed(
+                            "DELETE",
+                            &api,
+                            &format!("/api/v1/cluster/ca/{}", cert_id),
+                            None,
+                            &op,
+                            &args[3..],
+                        )?
+                    }
+                    _ => {
+                        eprintln!("Usage: nexus cluster ca <list|add|remove> [OPTIONS]");
+                        std::process::exit(2);
+                    }
+                };
+                println!("{}", serde_json::to_string_pretty(&json)?);
+                if status != 200 {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
             if sub == "drain" {
                 let api = parse_flag_value(&args[3..], "", "--api")
                     .unwrap_or_else(|| "http://127.0.0.1:8101".to_string());
@@ -869,6 +1256,14 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                         parse_flag_value(&args[3..], "", "--overlay-relay-peer");
                     cfg.stun_server = parse_flag_value(&args[3..], "", "--stun-server");
                     cfg.stun_endpoint = parse_flag_value(&args[3..], "", "--stun-endpoint");
+                    cfg.allow_remote_exec = args[3..].iter().any(|a| a == "--allow-remote-exec");
+                    cfg.enable_ssh = args[3..].iter().any(|a| a == "--enable-ssh");
+                    cfg.ssh_bind = parse_flag_value(&args[3..], "", "--ssh-bind");
+                    if let Some(p) = parse_flag_value(&args[3..], "", "--ssh-port")
+                        .and_then(|v| v.parse::<u16>().ok())
+                    {
+                        cfg.ssh_port = p;
+                    }
                     // Database MVCC retention precedence: CLI `--mvcc-max-versions` > `NEXUS_MVCC_MAX_VERSIONS`
                     // > optional `<data_dir>/nexus.toml` `[database]` > default (`64`).
                     if let Some(raw_mvcc) = parse_flag_value(&args[3..], "", "--mvcc-max-versions")
@@ -956,8 +1351,135 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                     }
                     return Ok(());
                 }
+                "update" => {
+                    let api = parse_flag_value(&args[3..], "", "--api")
+                        .unwrap_or_else(|| "http://127.0.0.1:8101".to_string());
+                    let op = load_cli_operator_key(&args[3..])?;
+                    let target_node = parse_flag_value(&args[3..], "", "--node");
+                    let path = match target_node {
+                        Some(ref n) => format!("/api/v1/node/self-update?node={}", n),
+                        None => "/api/v1/node/self-update".to_string(),
+                    };
+                    let body = serde_json::json!({
+                        "channel": parse_flag_value(&args[3..], "", "--channel"),
+                        "base_url": parse_flag_value(&args[3..], "", "--base-url"),
+                        "check_only": args[3..].iter().any(|a| a == "--check"),
+                        "force": args[3..].iter().any(|a| a == "--force"),
+                        "allow_downgrade": args[3..].iter().any(|a| a == "--allow-downgrade"),
+                        "restart_after": args[3..].iter().any(|a| a == "--restart"),
+                    });
+                    let (status, json) =
+                        cli_api_json_signed("POST", &api, &path, Some(&body), &op, &args[3..])?;
+                    println!("{}", serde_json::to_string_pretty(&json)?);
+                    if status != 200 {
+                        std::process::exit(1);
+                    }
+                    return Ok(());
+                }
+                "restart" => {
+                    let api = parse_flag_value(&args[3..], "", "--api")
+                        .unwrap_or_else(|| "http://127.0.0.1:8101".to_string());
+                    let op = load_cli_operator_key(&args[3..])?;
+                    let target_node = parse_flag_value(&args[3..], "", "--node");
+                    let path = match target_node {
+                        Some(ref n) => format!("/api/v1/node/restart?node={}", n),
+                        None => "/api/v1/node/restart".to_string(),
+                    };
+                    let (status, json) = cli_api_json_signed(
+                        "POST",
+                        &api,
+                        &path,
+                        Some(&serde_json::json!({})),
+                        &op,
+                        &args[3..],
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&json)?);
+                    if status != 200 {
+                        std::process::exit(1);
+                    }
+                    return Ok(());
+                }
+                "exec" => {
+                    let sep = args[3..].iter().position(|a| a == "--");
+                    let (flag_slice, cmd_slice) = match sep {
+                        Some(idx) => (&args[3..3 + idx], &args[3 + idx + 1..]),
+                        None => {
+                            eprintln!("Usage: nexus node exec --api <url> --operator-key <admin.json> [--node <id>] [--cwd <dir>] [--timeout-ms <ms>] -- <program> [args...]");
+                            std::process::exit(2);
+                        }
+                    };
+                    if cmd_slice.is_empty() {
+                        eprintln!("Missing command after '--'");
+                        std::process::exit(2);
+                    }
+                    let api = parse_flag_value(flag_slice, "", "--api")
+                        .unwrap_or_else(|| "http://127.0.0.1:8101".to_string());
+                    let op = load_cli_operator_key(flag_slice)?;
+                    let target_node = parse_flag_value(flag_slice, "", "--node");
+                    let path = match target_node {
+                        Some(ref n) => format!("/api/v1/node/exec?node={}", n),
+                        None => "/api/v1/node/exec".to_string(),
+                    };
+                    let body = serde_json::json!({
+                        "program": cmd_slice[0],
+                        "args": cmd_slice[1..].to_vec(),
+                        "cwd": parse_flag_value(flag_slice, "", "--cwd"),
+                        "timeout_ms": parse_flag_value(flag_slice, "", "--timeout-ms").and_then(|v| v.parse::<u64>().ok()),
+                    });
+                    let (status, json) =
+                        cli_api_json_signed("POST", &api, &path, Some(&body), &op, flag_slice)?;
+                    if status != 200 {
+                        eprintln!("{}", serde_json::to_string_pretty(&json)?);
+                        std::process::exit(1);
+                    }
+                    if flag_slice.iter().any(|a| a == "--json") {
+                        println!("{}", serde_json::to_string_pretty(&json)?);
+                    } else {
+                        if let Some(out) = json.get("stdout").and_then(|v| v.as_str()) {
+                            print!("{}", out);
+                        }
+                        if let Some(err) = json.get("stderr").and_then(|v| v.as_str()) {
+                            eprint!("{}", err);
+                        }
+                    }
+                    let code = json
+                        .get("exit_code")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0) as i32;
+                    if code != 0 {
+                        std::process::exit(code);
+                    }
+                    return Ok(());
+                }
+                "shell" => {
+                    run_node_shell_cli(&args[3..])?;
+                    return Ok(());
+                }
+                "cp" => {
+                    run_node_cp_cli(&args[3..])?;
+                    return Ok(());
+                }
+                "audit" => {
+                    let api = parse_flag_value(&args[3..], "", "--api")
+                        .unwrap_or_else(|| "http://127.0.0.1:8101".to_string());
+                    let op = load_cli_operator_key(&args[3..])?;
+                    let limit = parse_flag_value(&args[3..], "", "--limit")
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .unwrap_or(50);
+                    let path = match parse_flag_value(&args[3..], "", "--node") {
+                        Some(n) => format!("/api/v1/node/audit?node={}&limit={}", n, limit),
+                        None => format!("/api/v1/node/audit?limit={}", limit),
+                    };
+                    let (status, json) =
+                        cli_api_json_signed("GET", &api, &path, None, &op, &args[3..])?;
+                    println!("{}", serde_json::to_string_pretty(&json)?);
+                    if status != 200 {
+                        std::process::exit(1);
+                    }
+                    return Ok(());
+                }
                 _ => {
-                    eprintln!("Usage: nexus node <init|start|join|capabilities> [OPTIONS]");
+                    eprintln!("Usage: nexus node <init|start|join|capabilities|update|restart|exec|shell|cp|audit> [OPTIONS]");
                     std::process::exit(2);
                 }
             }
@@ -1208,6 +1730,42 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             let op = load_cli_operator_key(&args[3..])?;
             let (status, json) = match sub {
                 "list" => cli_api_json_signed("GET", &api, "/api/v1/keys", None, &op, &args[3..])?,
+                "enroll" => {
+                    let key_id = parse_flag_value(&args[3..], "", "--key-id").unwrap_or_else(|| {
+                        eprintln!("Usage: nexus keys enroll --key-id <id> (--ssh-pubkey <id_ed25519.pub> | --pubkey-b64 <b64>) [--role cluster_admin|deployer|read_only] --api <url> --operator-key <admin.json>");
+                        std::process::exit(2);
+                    });
+                    let pubkey_b64 = if let Some(ssh_path) =
+                        parse_flag_value(&args[3..], "", "--ssh-pubkey")
+                    {
+                        let raw = std::fs::read_to_string(&ssh_path)?;
+                        nexus_io::remote::parse_openssh_ed25519_pubkey_to_b64(&raw)?
+                    } else if let Some(b64) = parse_flag_value(&args[3..], "", "--pubkey-b64") {
+                        b64
+                    } else {
+                        eprintln!("Missing --ssh-pubkey <id_ed25519.pub> or --pubkey-b64 <b64>");
+                        std::process::exit(2);
+                    };
+                    let role_raw = parse_flag_value(&args[3..], "", "--role")
+                        .unwrap_or_else(|| "cluster_admin".to_string());
+                    let role = nexus_io::security::OperatorRole::parse(&role_raw)?;
+                    let body = serde_json::json!({
+                        "key_id": key_id,
+                        "principal_id": key_id,
+                        "principal_kind": "operator",
+                        "pubkey_b64": pubkey_b64,
+                        "sig_alg": "ed25519",
+                        "operator_role": role,
+                    });
+                    cli_api_json_signed(
+                        "POST",
+                        &api,
+                        "/api/v1/keys/enroll",
+                        Some(&body),
+                        &op,
+                        &args[3..],
+                    )?
+                }
                 "revoke" => {
                     let key_id = parse_flag_value(&args[3..], "", "--key-id").unwrap_or_else(|| {
                         eprintln!("Missing required --key-id <id>");
