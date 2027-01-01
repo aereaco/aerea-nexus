@@ -425,17 +425,58 @@ fn sync_parent_dir(path: &Path) {
     }
 }
 
-fn cleanup_stale_staging_files(dir: &Path) {
+/// Result of startup/pre-update interrupted-update recovery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateRecoveryReport {
+    pub cleaned_staging_files: usize,
+    pub restored_from_backup: bool,
+}
+
+fn cleanup_stale_staging_files(dir: &Path) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+        return 0;
     };
+    let mut cleaned = 0usize;
     for entry in entries.flatten() {
         let name = entry.file_name();
         let s = name.to_string_lossy();
         if s.starts_with(".nexus-update-") && (s.ends_with(".tmp") || s.ends_with(".exe")) {
-            let _ = std::fs::remove_file(entry.path());
+            if std::fs::remove_file(entry.path()).is_ok() {
+                cleaned += 1;
+            }
         }
     }
+    cleaned
+}
+
+/// Recover cleanly from an interrupted or hard-killed update process:
+/// 1. Removes stale `.nexus-update-*` partial download / state staging files.
+/// 2. If the process crashed in the narrow window after moving `<exe> -> <exe>.old` and before
+///    committing `<staged> -> <exe>`, atomically restores `<exe>.old -> <exe>`.
+pub fn recover_interrupted_update(exe_path: &Path) -> Result<UpdateRecoveryReport> {
+    let exe_dir = exe_path.parent().unwrap_or_else(|| Path::new("."));
+    let cleaned_staging_files = if exe_dir.is_dir() {
+        cleanup_stale_staging_files(exe_dir)
+    } else {
+        0
+    };
+    let backup_path = backup_path_for_exe(exe_path);
+    let mut restored_from_backup = false;
+    if !exe_path.exists() && backup_path.is_file() {
+        std::fs::rename(&backup_path, exe_path).with_context(|| {
+            format!(
+                "Failed restoring interrupted update backup '{}' -> '{}'",
+                backup_path.display(),
+                exe_path.display()
+            )
+        })?;
+        sync_parent_dir(exe_path);
+        restored_from_backup = true;
+    }
+    Ok(UpdateRecoveryReport {
+        cleaned_staging_files,
+        restored_from_backup,
+    })
 }
 
 /// Execute fail-closed self-update (or `--check` dry-run) using `trust_store`.
@@ -447,6 +488,8 @@ pub async fn run_self_update(
         Some(p) => p.clone(),
         None => std::env::current_exe().context("Failed resolving current executable path")?,
     };
+    // Always heal any prior interrupted swap or stale staging artifacts before evaluating state.
+    let _ = recover_interrupted_update(&exe_path)?;
     let target = opts
         .target_override
         .clone()
@@ -562,7 +605,7 @@ pub async fn run_self_update(
 
     let exe_dir = exe_path.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(exe_dir)?;
-    cleanup_stale_staging_files(exe_dir);
+    let _ = cleanup_stale_staging_files(exe_dir);
     let staging_ext = if cfg!(windows) { "exe" } else { "tmp" };
     let staging_path = exe_dir.join(format!(
         ".nexus-update-{}-{}.{}",
@@ -1845,6 +1888,369 @@ mod tests {
         .unwrap();
         assert!(!chk2.update_available);
         assert_eq!(chk2.action, "up_to_date");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Child-process entrypoint for `rc1_5_updater_real_process_crash_recovery_and_key_rotation_drills`.
+    /// When run normally under `cargo test`, exits immediately unless `NEXUS_RC1_5_CRASH_CHILD=1`.
+    #[tokio::test]
+    async fn rc1_5_crash_drill_child_entry() {
+        if std::env::var("NEXUS_RC1_5_CRASH_CHILD").as_deref() != Ok("1") {
+            return;
+        }
+        let base_url = std::env::var("NEXUS_RC1_5_BASE_URL").unwrap();
+        let exe_path = PathBuf::from(std::env::var("NEXUS_RC1_5_EXE_PATH").unwrap());
+        let pub_b64 = std::env::var("NEXUS_RC1_5_PUBKEY_B64").unwrap();
+        let trust = ReleaseTrustStore::from_keys(vec![trust::ReleaseTrustKey {
+            key_id: "drill-key-v1".to_string(),
+            algorithm: SignatureAlgorithm::Ed25519,
+            public_key_b64: pub_b64,
+            revoked: false,
+        }]);
+        let opts = SelfUpdateOptions {
+            channel: "beta".to_string(),
+            base_url,
+            target_override: None,
+            check_only: false,
+            force: true,
+            allow_downgrade: true,
+            exe_path_override: Some(exe_path),
+            skip_exec_probe: true,
+        };
+        let _ = run_self_update(&opts, &trust).await;
+    }
+
+    /// Spawn a mock HTTP server that sends manifest + sig cleanly, and stalls mid-body while
+    /// streaming the artifact so a real child updater process writes partial bytes to disk
+    /// and can be hard-killed (`child.kill()`) mid-download!
+    async fn spawn_stalling_mock_cdn(
+        manifest_bytes: Vec<u8>,
+        sig_bytes: Vec<u8>,
+        artifact_path: String,
+        artifact_total_len: usize,
+        partial_prefix: Vec<u8>,
+    ) -> (String, Arc<tokio::sync::Notify>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let sent_notify = Arc::new(tokio::sync::Notify::new());
+        let sent_clone = sent_notify.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let m = manifest_bytes.clone();
+                let s = sig_bytes.clone();
+                let ap = artifact_path.clone();
+                let pp = partial_prefix.clone();
+                let notify = sent_clone.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/");
+                    if path == "/beta/manifest.json" {
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            m.len()
+                        );
+                        let _ = stream.write_all(hdr.as_bytes()).await;
+                        let _ = stream.write_all(&m).await;
+                    } else if path == "/beta/manifest.json.sig" {
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            s.len()
+                        );
+                        let _ = stream.write_all(hdr.as_bytes()).await;
+                        let _ = stream.write_all(&s).await;
+                    } else if path == ap {
+                        // Send headers with full Content-Length, flush partial bytes to disk,
+                        // then hold socket open until parent kills the child process!
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            artifact_total_len
+                        );
+                        let _ = stream.write_all(hdr.as_bytes()).await;
+                        let _ = stream.write_all(&pp).await;
+                        let _ = stream.flush().await;
+                        notify.notify_waiters();
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                    } else {
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                            .await;
+                    }
+                });
+            }
+        });
+        (format!("http://{}", addr), sent_notify)
+    }
+
+    #[tokio::test]
+    async fn rc1_5_updater_real_process_crash_recovery_and_key_rotation_drills() {
+        let tmp = std::env::temp_dir().join(format!(
+            "nexus_updater_rc1_5_drill_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let artifacts_dir = tmp.join("artifacts");
+        let signed_v1_dir = tmp.join("signed_v1");
+        let signed_v2_dir = tmp.join("signed_v2");
+        let install_dir = tmp.join("install");
+        std::fs::create_dir_all(&artifacts_dir).unwrap();
+        std::fs::create_dir_all(&install_dir).unwrap();
+
+        let target_key = current_host_target();
+        let filename = KNOWN_RELEASE_TARGETS
+            .iter()
+            .find(|(k, _)| *k == target_key)
+            .map(|(_, f)| *f)
+            .unwrap_or("nexus-windows-x86_64.exe");
+        let new_bytes = b"NEW-SIGNED-BINARY-V2-RC1-5-PAYLOAD-0123456789ABCDEF".to_vec();
+        std::fs::write(artifacts_dir.join(filename), &new_bytes).unwrap();
+
+        let (sk_v1, pk_v1) = generate_signing_keypair(SignatureAlgorithm::Ed25519).unwrap();
+        let (sk_v2, pk_v2) = generate_signing_keypair(SignatureAlgorithm::Ed25519).unwrap();
+
+        build_and_sign_release_manifest(
+            "beta",
+            "0.1.0-beta.rc15v1",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            &artifacts_dir,
+            &signed_v1_dir,
+            "drill-key-v1",
+            SignatureAlgorithm::Ed25519,
+            &sk_v1,
+            Some(now_ms().saturating_add(1_000)),
+            vec!["core".into()],
+        )
+        .unwrap();
+
+        let exe_path = install_dir.join(if cfg!(windows) { "nexus.exe" } else { "nexus" });
+        std::fs::write(&exe_path, b"OLD-BINARY-V1").unwrap();
+
+        // ---------------------------------------------------------------------
+        // DRILL 1: Real OS child process killed mid-download -> startup recovery
+        // ---------------------------------------------------------------------
+        let (stalling_url, chunk_sent) = spawn_stalling_mock_cdn(
+            std::fs::read(signed_v1_dir.join("manifest.json")).unwrap(),
+            std::fs::read(signed_v1_dir.join("manifest.json.sig")).unwrap(),
+            format!("/beta/{}", filename),
+            new_bytes.len(),
+            new_bytes[..16].to_vec(),
+        )
+        .await;
+
+        let self_test_bin = std::env::current_exe().unwrap();
+        let mut child = std::process::Command::new(&self_test_bin)
+            .arg("update::tests::rc1_5_crash_drill_child_entry")
+            .arg("--exact")
+            .arg("--nocapture")
+            .env("NEXUS_RC1_5_CRASH_CHILD", "1")
+            .env("NEXUS_RC1_5_BASE_URL", &stalling_url)
+            .env("NEXUS_RC1_5_EXE_PATH", exe_path.as_os_str())
+            .env("NEXUS_RC1_5_PUBKEY_B64", &pk_v1)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("Failed spawning real updater child process");
+
+        let child_pid = child.id();
+        let expected_prefix = format!(".nexus-update-{}-", child_pid);
+        let _ = tokio::time::timeout(Duration::from_secs(10), chunk_sent.notified()).await;
+        let mut observed_partial: Option<PathBuf> = None;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            if let Ok(rd) = std::fs::read_dir(&install_dir) {
+                for entry in rd.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if name.starts_with(&expected_prefix)
+                        && std::fs::read(entry.path())
+                            .map(|b| !b.is_empty())
+                            .unwrap_or(false)
+                    {
+                        observed_partial = Some(entry.path());
+                        break;
+                    }
+                }
+            }
+            if observed_partial.is_some() {
+                break;
+            }
+            if let Ok(Some(st)) = child.try_wait() {
+                let out = child.wait_with_output().unwrap();
+                panic!(
+                    "Child updater exited prematurely ({:?}) stdout={} stderr={}",
+                    st,
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let partial_path = observed_partial
+            .expect("Real child updater process must create and write partial staging file before kill");
+
+        // Hard-kill the real OS child process mid-download!
+        child.kill().expect("Failed hard-killing updater child process");
+        let exit_status = child.wait().expect("Failed waiting on killed child process");
+        assert!(
+            !exit_status.success(),
+            "Killed child process must terminate abnormally"
+        );
+        assert!(
+            partial_path.exists(),
+            "Partial staging file from killed child must still exist on disk prior to recovery"
+        );
+        assert_eq!(
+            std::fs::read(&exe_path).unwrap(),
+            b"OLD-BINARY-V1",
+            "Live binary must remain intact after mid-download process crash"
+        );
+
+        // Startup recovery cleans up the crashed child's partial staging artifact!
+        let rec1 = recover_interrupted_update(&exe_path).unwrap();
+        assert!(
+            rec1.cleaned_staging_files >= 1,
+            "Startup recovery must clean up orphaned partial staging file"
+        );
+        assert!(!rec1.restored_from_backup);
+        assert!(!partial_path.exists());
+
+        // ---------------------------------------------------------------------
+        // DRILL 2: Interrupted mid-swap window (exe moved to .old, crash before commit)
+        // ---------------------------------------------------------------------
+        let backup_path = backup_path_for_exe(&exe_path);
+        std::fs::rename(&exe_path, &backup_path).unwrap();
+        let orphan_staged = install_dir.join(".nexus-update-424242-999.tmp");
+        let orphan_state = install_dir.join(".nexus-update-state-424242.tmp");
+        std::fs::write(&orphan_staged, b"uncommitted-new-bin").unwrap();
+        std::fs::write(&orphan_state, b"{\"partial\":true").unwrap();
+        assert!(!exe_path.exists());
+
+        let rec2 = recover_interrupted_update(&exe_path).unwrap();
+        assert!(
+            rec2.restored_from_backup,
+            "Interrupted mid-swap must restore live binary from backup automatically"
+        );
+        assert_eq!(rec2.cleaned_staging_files, 2);
+        assert!(exe_path.is_file());
+        assert_eq!(std::fs::read(&exe_path).unwrap(), b"OLD-BINARY-V1");
+
+        // ---------------------------------------------------------------------
+        // DRILL 3: Revoked valid signature vs rotated active signing key
+        // ---------------------------------------------------------------------
+        build_and_sign_release_manifest(
+            "beta",
+            "0.1.0-beta.rc15v2",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            &artifacts_dir,
+            &signed_v2_dir,
+            "aerea-release-2027-v2",
+            SignatureAlgorithm::Ed25519,
+            &sk_v2,
+            Some(now_ms().saturating_add(2_000)),
+            vec!["core".into()],
+        )
+        .unwrap();
+
+        let rotated_trust = ReleaseTrustStore::from_keys(vec![
+            trust::ReleaseTrustKey {
+                key_id: "drill-key-v1".to_string(),
+                algorithm: SignatureAlgorithm::Ed25519,
+                public_key_b64: pk_v1.clone(),
+                revoked: true, // Revoked old key!
+            },
+            trust::ReleaseTrustKey {
+                key_id: "aerea-release-2027-v2".to_string(),
+                algorithm: SignatureAlgorithm::Ed25519,
+                public_key_b64: pk_v2.clone(),
+                revoked: false, // Active rotated key!
+            },
+        ]);
+
+        // 3a. Valid cryptographic signature from REVOKED key `drill-key-v1` MUST fail closed!
+        let mut revoked_files = BTreeMap::new();
+        revoked_files.insert(
+            "/beta/manifest.json".to_string(),
+            std::fs::read(signed_v1_dir.join("manifest.json")).unwrap(),
+        );
+        revoked_files.insert(
+            "/beta/manifest.json.sig".to_string(),
+            std::fs::read(signed_v1_dir.join("manifest.json.sig")).unwrap(),
+        );
+        revoked_files.insert(format!("/beta/{}", filename), new_bytes.clone());
+        let revoked_cdn = spawn_mock_cdn(revoked_files).await;
+        let revoked_opts = SelfUpdateOptions {
+            channel: "beta".to_string(),
+            base_url: revoked_cdn,
+            target_override: None,
+            check_only: false,
+            force: true,
+            allow_downgrade: true,
+            exe_path_override: Some(exe_path.clone()),
+            skip_exec_probe: true,
+        };
+        let err_revoked = run_self_update(&revoked_opts, &rotated_trust)
+            .await
+            .unwrap_err();
+        assert!(
+            err_revoked.to_string().to_lowercase().contains("revoked"),
+            "Expected revoked-signer error, got: {}",
+            err_revoked
+        );
+        assert_eq!(std::fs::read(&exe_path).unwrap(), b"OLD-BINARY-V1");
+
+        // 3b. Spoofing active `key_id` with revoked key's signature MUST fail closed!
+        let mut spoofed_sig: ReleaseManifestSignature =
+            serde_json::from_slice(&std::fs::read(signed_v1_dir.join("manifest.json.sig")).unwrap())
+                .unwrap();
+        spoofed_sig.key_id = "aerea-release-2027-v2".to_string();
+        let mut spoof_files = BTreeMap::new();
+        spoof_files.insert(
+            "/beta/manifest.json".to_string(),
+            std::fs::read(signed_v1_dir.join("manifest.json")).unwrap(),
+        );
+        spoof_files.insert(
+            "/beta/manifest.json.sig".to_string(),
+            serde_json::to_vec_pretty(&spoofed_sig).unwrap(),
+        );
+        spoof_files.insert(format!("/beta/{}", filename), new_bytes.clone());
+        let spoof_cdn = spawn_mock_cdn(spoof_files).await;
+        let mut spoof_opts = revoked_opts.clone();
+        spoof_opts.base_url = spoof_cdn;
+        assert!(
+            run_self_update(&spoof_opts, &rotated_trust).await.is_err(),
+            "Spoofed key_id with wrong key signature must fail closed"
+        );
+        assert_eq!(std::fs::read(&exe_path).unwrap(), b"OLD-BINARY-V1");
+
+        // 3c. Valid signature from rotated active key `aerea-release-2027-v2` SUCCEEDS end-to-end!
+        let mut rotated_files = BTreeMap::new();
+        rotated_files.insert(
+            "/beta/manifest.json".to_string(),
+            std::fs::read(signed_v2_dir.join("manifest.json")).unwrap(),
+        );
+        rotated_files.insert(
+            "/beta/manifest.json.sig".to_string(),
+            std::fs::read(signed_v2_dir.join("manifest.json.sig")).unwrap(),
+        );
+        rotated_files.insert(format!("/beta/{}", filename), new_bytes.clone());
+        let rotated_cdn = spawn_mock_cdn(rotated_files).await;
+        let mut rotated_opts = revoked_opts;
+        rotated_opts.base_url = rotated_cdn;
+        let rep = run_self_update(&rotated_opts, &rotated_trust)
+            .await
+            .unwrap();
+        assert_eq!(rep.action, "updated");
+        assert_eq!(rep.signer_key_id, "aerea-release-2027-v2");
+        assert_eq!(std::fs::read(&exe_path).unwrap(), new_bytes);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

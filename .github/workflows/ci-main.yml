@@ -175,6 +175,21 @@ jobs:
               exit 1
             fi
             APK="app/build/outputs/apk/release/app-release.apk"
+            # Fail-closed verification that the Release APK is signed by the exact permanent Aerea release certificate
+            EXPECTED_ANDROID_SHA256="b40116a613a6b15d47540003f30ed56c3003afba78c0ba1525197a4ede0bfabe"
+            APKSIGNER="$(ls -1 "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+            if [[ -z "${APKSIGNER}" || ! -x "${APKSIGNER}" ]]; then
+              echo "::error::apksigner not found in Android SDK build-tools — cannot verify Release APK signing identity"
+              exit 1
+            fi
+            CERT_INFO="$("${APKSIGNER}" verify --print-certs "$APK")"
+            echo "$CERT_INFO"
+            ACTUAL_ANDROID_SHA256="$(echo "$CERT_INFO" | awk -F'SHA-256 digest:' '/Signer #1 certificate SHA-256 digest:/ {gsub(/[^0-9a-fA-F]/, "", $2); print tolower($2); exit}')"
+            if [[ "${ACTUAL_ANDROID_SHA256}" != "${EXPECTED_ANDROID_SHA256}" ]]; then
+              echo "::error::Android Release APK SHA-256 certificate mismatch! expected=${EXPECTED_ANDROID_SHA256} actual=${ACTUAL_ANDROID_SHA256:-<missing>}"
+              exit 1
+            fi
+            echo "Verified permanent Android Release APK signing identity SHA-256: ${ACTUAL_ANDROID_SHA256}"
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 is not configured; falling back to ephemeral debug APK (in-place Android self-update requires a persistent release keystore)."
             if ! gradle :app:assembleDebug --no-daemon 2>&1 | tee /tmp/android-gradle.log; then
