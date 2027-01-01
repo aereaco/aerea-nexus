@@ -729,10 +729,13 @@ impl NexusDb {
         self.configure_ctx(&mut ctx);
         #[cfg(feature = "vector")]
         {
-            // Never publish uncommitted overlay HNSW state into the shared cache before WAL commit.
-            ctx.hnsw_cache = None;
+            // Allow read-only access to committed HNSW cache while staging mutations into
+            // `ctx.local_hnsw_cache` (published ONLY after durable WAL commit succeeds).
+            ctx.hnsw_cache_read_only = true;
         }
         let outcomes = ctx.execute_all_detailed(&stmts)?;
+        #[cfg(feature = "vector")]
+        let staged_hnsw = std::mem::take(&mut ctx.local_hnsw_cache);
         drop(ctx);
 
         let ops = overlay.into_batch_ops();
@@ -767,9 +770,23 @@ impl NexusDb {
         let frame_bytes = frame.encode_binary();
         self.storage
             .commit_wal_frame(frame.term, frame.lsn, &frame_bytes, &frame.ops)?;
+        #[cfg(feature = "vector")]
         if touched_vec_graph {
-            self.clear_hnsw_cache();
+            if let Ok(mut guard) = self.hnsw_cache.write() {
+                for (pfx, entry) in staged_hnsw {
+                    match entry {
+                        Some(arc) => {
+                            guard.insert(pfx, arc);
+                        }
+                        None => {
+                            guard.retain(|k, _| !k.starts_with(&pfx));
+                        }
+                    }
+                }
+            }
         }
+        #[cfg(not(feature = "vector"))]
+        let _ = touched_vec_graph;
 
         for (seq, ev) in frame.live_events.iter().enumerate() {
             if let Ok(val) = crate::codec::decode_value(&ev.result_bytes) {
@@ -2503,14 +2520,18 @@ mod tests {
             assert_eq!(op, "VectorHnswIndexScan(docs.idx_emb)");
             assert_eq!(plan[0].to_json()["rows_scanned"], 2);
 
-            // 2. Verify persisted graph exists in redb PREFIX_VEC_GRAPH
-            let gkey = crate::storage::encode_key(
-                crate::storage::PREFIX_VEC_GRAPH,
-                &["app", "main", "docs", "idx_emb"],
-            );
+            // 2. Verify persisted NXHN v2 graph (`_meta` + per-node `n/*` + `id/*`) exists in redb PREFIX_VEC_GRAPH
+            let meta_key = crate::vector_hnsw::HnswIndex::meta_key("app", "main", "docs", "idx_emb");
             assert!(
-                db.storage.get(&gkey).unwrap().is_some(),
-                "PREFIX_VEC_GRAPH must be persisted on disk"
+                db.storage.get(&meta_key).unwrap().is_some(),
+                "PREFIX_VEC_GRAPH NXHN v2 _meta must be persisted on disk"
+            );
+            let idx_pfx = crate::vector_hnsw::HnswIndex::index_prefix("app", "main", "docs", "idx_emb");
+            let entries = db.storage.scan_prefix(&idx_pfx).unwrap();
+            assert!(
+                entries.len() >= 1 + 4 + 4,
+                "Expected _meta + 4 node keys + 4 id mapping keys, got {}",
+                entries.len()
             );
 
             // 3. Query returns north & ne as top-2
@@ -2817,6 +2838,592 @@ mod tests {
                 "Missing expected retained version must fail closed as incomplete/corrupt history, got: {}",
                 gap_err
             );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "vector")]
+    #[test]
+    fn rc1_2_multilayer_hnsw_nxhn_v2_scale_recall_write_amp_and_cold_load() {
+        use crate::parser::VectorMetric;
+        use crate::vector_hnsw::{HnswIndex, HnswLoadOutcome};
+
+        fn det_vec(seed: u64, dim: usize) -> Vec<f64> {
+            let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(1);
+            let mut v = Vec::with_capacity(dim);
+            let mut norm_sq = 0.0f64;
+            for _ in 0..dim {
+                x ^= x >> 12;
+                x ^= x << 25;
+                x ^= x >> 27;
+                let u = ((x.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 11) as f64)
+                    / ((1u64 << 53) as f64)
+                    * 2.0
+                    - 1.0;
+                norm_sq += u * u;
+                v.push(u);
+            }
+            let norm = norm_sq.sqrt().max(1e-9);
+            for val in &mut v {
+                *val /= norm;
+            }
+            v
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "nexus_db_hnsw_rc1_2_scale_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("hnsw_scale.db");
+        let n_vecs = 1000usize;
+        let dim = 32usize;
+        let all_vecs: Vec<(String, Vec<f64>)> = (0..n_vecs)
+            .map(|i| (format!("v{:04}", i), det_vec(i as u64 + 100, dim)))
+            .collect();
+
+        // 1. Measure incremental NXHN v2 persistence write amplification across ALL hierarchy levels
+        let mut early_key_puts = 0usize;
+        let mut early_bytes = 0usize;
+        let mut late_key_puts = 0usize;
+        let mut late_bytes = 0usize;
+        let t_insert = std::time::Instant::now();
+        {
+            let db = NexusDb::open_disk(&db_path).unwrap();
+            let mut idx = HnswIndex::new(VectorMetric::Cosine, 16, 64);
+            for (i, (rid, vec)) in all_vecs.iter().enumerate() {
+                let delta = idx.upsert(rid.clone(), vec.clone());
+                assert!(
+                    !delta.full_rewrite,
+                    "Pure inserts must never trigger full graph rewrite"
+                );
+                let (ops, stats) =
+                    idx.build_persist_ops("app", "main", "emb", "idx_v", &delta, None);
+                db.storage.apply_batch(ops).unwrap();
+                if (100..200).contains(&i) {
+                    early_key_puts += stats.key_puts;
+                    early_bytes += stats.bytes_written;
+                } else if (900..1000).contains(&i) {
+                    late_key_puts += stats.key_puts;
+                    late_bytes += stats.bytes_written;
+                }
+            }
+            let insert_secs = t_insert.elapsed().as_secs_f64().max(1e-6);
+            let hstats = idx.hierarchy_stats();
+            assert!(
+                hstats.max_level >= 1,
+                "1,000-vector HNSW must build genuine multi-layer hierarchy (got max_level={})",
+                hstats.max_level
+            );
+            assert!(
+                hstats.nodes_per_level.get(1).copied().unwrap_or(0) > 0,
+                "Upper hierarchy layer 1 must contain promoted nodes"
+            );
+            assert!(
+                hstats.max_degree_layer0 <= 32,
+                "Layer 0 degree must stay <= 2*M (32), got {}",
+                hstats.max_degree_layer0
+            );
+            assert!(
+                hstats.max_degree_upper <= 16,
+                "Upper layer degree must stay <= M (16), got {}",
+                hstats.max_degree_upper
+            );
+
+            let avg_early_puts = early_key_puts as f64 / 100.0;
+            let avg_early_bytes = early_bytes as f64 / 100.0;
+            let avg_late_puts = late_key_puts as f64 / 100.0;
+            let avg_late_bytes = late_bytes as f64 / 100.0;
+            // O(M * L) write amplification check: late inserts (at N=900..1000) must NOT scale linearly with N!
+            assert!(
+                avg_late_puts <= 45.0,
+                "Incremental key writes per insert must remain O(M*L) bounded, got avg {:.1}",
+                avg_late_puts
+            );
+            assert!(
+                avg_late_puts < avg_early_puts * 2.5,
+                "Write amplification must not grow linearly with N (early={:.1}, late={:.1})",
+                avg_early_puts,
+                avg_late_puts
+            );
+            assert!(
+                avg_late_bytes < avg_early_bytes * 2.5,
+                "Bytes written per insert must stay O(M*L) bounded (early={:.0}B, late={:.0}B)",
+                avg_early_bytes,
+                avg_late_bytes
+            );
+            eprintln!(
+                "[RC1-2 1k HNSW] throughput={:.1} vec/s max_level={} levels={:?} early_puts={:.1} ({:.0}B) late_puts={:.1} ({:.0}B)",
+                n_vecs as f64 / insert_secs,
+                hstats.max_level,
+                hstats.nodes_per_level,
+                avg_early_puts,
+                avg_early_bytes,
+                avg_late_puts,
+                avg_late_bytes
+            );
+        }
+
+        // 2. Cold-start load from disk + Recall@10 vs exact brute-force KNN + query latency
+        {
+            let db = NexusDb::open_disk(&db_path).unwrap();
+            let idx_pfx = HnswIndex::index_prefix("app", "main", "emb", "idx_v");
+            let t_load = std::time::Instant::now();
+            let entries = db.storage.scan_prefix(&idx_pfx).unwrap();
+            let loaded = match HnswIndex::load_from_entries(&idx_pfx, &entries).unwrap() {
+                HnswLoadOutcome::LoadedV2(idx) => idx,
+                other => panic!("Expected LoadedV2 on cold start, got {:?}", other),
+            };
+            let cold_load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
+            assert_eq!(loaded.live_len(), n_vecs);
+
+            let mut total_recall = 0.0f64;
+            let n_queries = 40usize;
+            let k = 10usize;
+            let t_q = std::time::Instant::now();
+            for q in 0..n_queries {
+                let qv = det_vec(90_000 + q as u64, dim);
+                let approx = loaded.search_knn(&qv, k, 64);
+                let approx_ids: std::collections::HashSet<&str> =
+                    approx.iter().map(|(id, _)| id.as_str()).collect();
+
+                let mut exact: Vec<(&str, f64)> = all_vecs
+                    .iter()
+                    .map(|(id, v)| (id.as_str(), 1.0 - crate::stdlib::cosine_similarity(&qv, v)))
+                    .collect();
+                exact.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+                let hits = exact
+                    .iter()
+                    .take(k)
+                    .filter(|(id, _)| approx_ids.contains(*id))
+                    .count();
+                total_recall += hits as f64 / k as f64;
+            }
+            let avg_recall = total_recall / n_queries as f64;
+            let avg_query_ms = (t_q.elapsed().as_secs_f64() * 1000.0) / n_queries as f64;
+            eprintln!(
+                "[RC1-2 1k HNSW] cold_load={:.2}ms recall@10={:.3} avg_query={:.3}ms",
+                cold_load_ms, avg_recall, avg_query_ms
+            );
+            assert!(
+                avg_recall >= 0.90,
+                "Multi-layer HNSW Recall@10 must be >= 0.90, got {:.3}",
+                avg_recall
+            );
+
+            // 3. Incremental deletion (single delete -> O(1) dirty node) + entry-point deletion + compaction (>25% dead)
+            let mut idx = loaded;
+            let ep_id = idx.entry_point().unwrap();
+            let ep_record_id = format!("v{:04}", ep_id);
+            let del_ep = idx.remove(&ep_record_id).unwrap();
+            assert!(!del_ep.full_rewrite, "Single delete must be incremental");
+            assert_eq!(del_ep.dirty_nodes.len(), 1);
+            let (ops, del_stats) =
+                idx.build_persist_ops("app", "main", "emb", "idx_v", &del_ep, None);
+            assert_eq!(del_stats.key_puts, 2, "Incremental delete writes only _meta + 1 tombstoned node");
+            assert_eq!(del_stats.key_deletes, 1, "Incremental delete removes only 1 id mapping");
+            db.storage.apply_batch(ops).unwrap();
+
+            // Search must still succeed with tombstoned entry point and never return the deleted record
+            let hits_after_ep_del = idx.search_knn(&all_vecs[ep_id as usize].1, 5, 32);
+            assert!(
+                !hits_after_ep_del.iter().any(|(id, _)| id == &ep_record_id),
+                "Deleted entry-point record must never be returned"
+            );
+
+            // Delete records until atomic compaction triggers (>=25% dead), then delete 5 more
+            // to verify post-compaction incremental deletes & mixed live/tombstone cold reload!
+            let mut compacted_at_dead_zero = false;
+            let mut post_compact_deletes = 0usize;
+            for i in 0..300usize {
+                let rid = format!("v{:04}", i);
+                if let Some(delta) = idx.remove(&rid) {
+                    let stale = if delta.full_rewrite {
+                        assert_eq!(idx.dead_len(), 0, "Compaction must eliminate all tombstones");
+                        compacted_at_dead_zero = true;
+                        Some(db.storage.scan_prefix_keys(&idx_pfx, usize::MAX).unwrap())
+                    } else {
+                        if compacted_at_dead_zero {
+                            post_compact_deletes += 1;
+                        }
+                        None
+                    };
+                    let (ops, _) = idx.build_persist_ops(
+                        "app",
+                        "main",
+                        "emb",
+                        "idx_v",
+                        &delta,
+                        stale.as_deref(),
+                    );
+                    db.storage.apply_batch(ops).unwrap();
+                    if post_compact_deletes >= 5 {
+                        break;
+                    }
+                }
+            }
+            assert!(
+                compacted_at_dead_zero,
+                "Deleting >=25% of nodes must trigger atomic compaction"
+            );
+            assert_eq!(idx.dead_len(), 5, "5 post-compaction incremental deletes expected");
+        }
+
+        // 4. Cold reload after compaction + 5 incremental tombstones must validate cleanly with 0 stale keys
+        {
+            let db = NexusDb::open_disk(&db_path).unwrap();
+            let idx_pfx = HnswIndex::index_prefix("app", "main", "emb", "idx_v");
+            let entries = db.storage.scan_prefix(&idx_pfx).unwrap();
+            let reloaded = match HnswIndex::load_from_entries(&idx_pfx, &entries).unwrap() {
+                HnswLoadOutcome::LoadedV2(idx) => idx,
+                other => panic!("Expected LoadedV2 after compaction restart, got {:?}", other),
+            };
+            assert_eq!(reloaded.dead_len(), 5);
+            assert_eq!(reloaded.live_len(), 745);
+        }
+
+        // 5. WAL-replicated SurrealQL path: verify WalFrame ops stay O(M*L) incremental!
+        {
+            let wal_db = NexusDb::open_mem();
+            wal_db
+                .execute_wal_scoped_multi(
+                    1,
+                    "app",
+                    "main",
+                    "DEFINE INDEX idx_e ON docs FIELDS e HNSW DIMENSION 8 DIST COSINE;",
+                    vec![],
+                )
+                .unwrap();
+            for i in 0..80usize {
+                let v = det_vec(500 + i as u64, 8);
+                let arr = v
+                    .iter()
+                    .map(|x| format!("{:.6}", x))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let (_, frame_opt) = wal_db
+                    .execute_wal_scoped_multi(
+                        1,
+                        "app",
+                        "main",
+                        &format!("CREATE docs:d{} SET e = [{}];", i, arr),
+                        vec![],
+                    )
+                    .unwrap();
+                let frame_bytes = frame_opt.unwrap();
+                let frame = crate::replication::WalFrame::decode_binary(&frame_bytes).unwrap();
+                if i >= 20 {
+                    let vec_graph_ops = frame
+                        .ops
+                        .iter()
+                        .filter(|op| {
+                            let k = match op {
+                                crate::storage::BatchOp::Put(k, _)
+                                | crate::storage::BatchOp::Delete(k) => k,
+                            };
+                            k.first().copied() == Some(crate::storage::PREFIX_VEC_GRAPH)
+                        })
+                        .count();
+                    assert!(
+                        vec_graph_ops <= 45,
+                        "WAL frame vec_graph ops must remain incremental (O(M*L)), got {} at i={}",
+                        vec_graph_ops,
+                        i
+                    );
+                }
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "vector")]
+    #[test]
+    fn rc1_2_hnsw_nxhn_v2_legacy_migration_and_fail_closed_corruption() {
+        use crate::vector_hnsw::HnswIndex;
+
+        let dir = std::env::temp_dir().join(format!(
+            "nexus_db_hnsw_rc1_2_corrupt_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("corrupt.db");
+
+        {
+            let db = NexusDb::open_disk(&db_path).unwrap();
+            db.query_scoped(
+                "app",
+                "main",
+                "DEFINE INDEX idx_v ON docs FIELDS v HNSW DIMENSION 3 DIST COSINE;
+                 CREATE docs:a SET label = 'a', v = [1.0, 0.0, 0.0];
+                 CREATE docs:b SET label = 'b', v = [0.0, 1.0, 0.0];",
+                vec![],
+            )
+            .unwrap();
+
+            // 1. Simulate a pre-RC1-2 legacy v1 monolithic JSON index on disk
+            let idx_pfx = HnswIndex::index_prefix("app", "main", "docs", "idx_v");
+            for (k, _) in db.storage.scan_prefix(&idx_pfx).unwrap() {
+                db.storage.delete(&k).unwrap();
+            }
+            let legacy_json = serde_json::json!({
+                "metric": "Cosine",
+                "m": 16,
+                "ef_construction": 64,
+                "nodes": [
+                    ["a", [1.0, 0.0, 0.0]],
+                    ["b", [0.0, 1.0, 0.0]]
+                ],
+                "neighbors": [[1], [0]],
+                "deleted": [false, false]
+            });
+            db.storage
+                .put(&idx_pfx, &serde_json::to_vec(&legacy_json).unwrap())
+                .unwrap();
+            db.clear_hnsw_cache();
+
+            // Query triggers clean atomic migration from legacy v1 -> NXHN v2!
+            let hits = db
+                .query_scoped(
+                    "app",
+                    "main",
+                    "SELECT label FROM docs WHERE v <|1,COSINE|> [0.99, 0.01, 0.0];",
+                    vec![],
+                )
+                .unwrap();
+            assert_eq!(hits[0].to_json()["label"], "a");
+            assert!(
+                db.storage.get(&idx_pfx).unwrap().is_none(),
+                "Legacy v1 monolithic key must be atomically deleted after NXHN v2 migration"
+            );
+            assert!(
+                db.storage
+                    .get(&HnswIndex::meta_key("app", "main", "docs", "idx_v"))
+                    .unwrap()
+                    .is_some(),
+                "NXHN v2 _meta must exist after migration"
+            );
+
+            // Snapshot clean v2 entries so we can test 5 distinct fail-closed corruption cases!
+            let clean_entries = db.storage.scan_prefix(&idx_pfx).unwrap();
+            let restore_clean = |db: &NexusDb| {
+                for (k, _) in db.storage.scan_prefix(&idx_pfx).unwrap() {
+                    db.storage.delete(&k).unwrap();
+                }
+                for (k, v) in &clean_entries {
+                    db.storage.put(k, v).unwrap();
+                }
+                db.clear_hnsw_cache();
+            };
+
+            // Corruption 1: _meta checksum bit-flip
+            let mk = HnswIndex::meta_key("app", "main", "docs", "idx_v");
+            let mut raw_m = db.storage.get(&mk).unwrap().unwrap();
+            raw_m[12] ^= 0xFF;
+            db.storage.put(&mk, &raw_m).unwrap();
+            db.clear_hnsw_cache();
+            let e1 = db
+                .query_scoped(
+                    "app",
+                    "main",
+                    "SELECT label FROM docs WHERE v <|1,COSINE|> [1.0, 0.0, 0.0];",
+                    vec![],
+                )
+                .unwrap_err();
+            assert!(e1.to_string().contains("HNSW NXHN v2 corruption"), "Got: {}", e1);
+
+            // Corruption 2: node NXND payload checksum bit-flip
+            restore_clean(&db);
+            let nk = HnswIndex::node_key("app", "main", "docs", "idx_v", 0);
+            let mut raw_n = db.storage.get(&nk).unwrap().unwrap();
+            raw_n[10] ^= 0xAA;
+            db.storage.put(&nk, &raw_n).unwrap();
+            db.clear_hnsw_cache();
+            let e2 = db
+                .query_scoped(
+                    "app",
+                    "main",
+                    "SELECT label FROM docs WHERE v <|1,COSINE|> [1.0, 0.0, 0.0];",
+                    vec![],
+                )
+                .unwrap_err();
+            assert!(e2.to_string().contains("HNSW NXHN v2 corruption"), "Got: {}", e2);
+
+            // Corruption 3: missing node key (incomplete write / partial upgrade)
+            restore_clean(&db);
+            db.storage.delete(&nk).unwrap();
+            db.clear_hnsw_cache();
+            let e3 = db
+                .query_scoped(
+                    "app",
+                    "main",
+                    "SELECT label FROM docs WHERE v <|1,COSINE|> [1.0, 0.0, 0.0];",
+                    vec![],
+                )
+                .unwrap_err();
+            assert!(e3.to_string().contains("HNSW NXHN v2 corruption"), "Got: {}", e3);
+
+            // Corruption 4: mixed legacy v1 + partial v2 keys
+            restore_clean(&db);
+            db.storage.put(&idx_pfx, b"{}").unwrap();
+            db.clear_hnsw_cache();
+            let e4 = db
+                .query_scoped(
+                    "app",
+                    "main",
+                    "SELECT label FROM docs WHERE v <|1,COSINE|> [1.0, 0.0, 0.0];",
+                    vec![],
+                )
+                .unwrap_err();
+            assert!(e4.to_string().contains("HNSW NXHN v2 corruption"), "Got: {}", e4);
+
+            // Corruption 5: corrupted NXID record mapping
+            restore_clean(&db);
+            let ik = HnswIndex::id_key("app", "main", "docs", "idx_v", "a");
+            let mut raw_i = db.storage.get(&ik).unwrap().unwrap();
+            raw_i[6] ^= 0x0F;
+            db.storage.put(&ik, &raw_i).unwrap();
+            db.clear_hnsw_cache();
+            let e5 = db
+                .query_scoped(
+                    "app",
+                    "main",
+                    "SELECT label FROM docs WHERE v <|1,COSINE|> [1.0, 0.0, 0.0];",
+                    vec![],
+                )
+                .unwrap_err();
+            assert!(e5.to_string().contains("HNSW NXHN v2 corruption"), "Got: {}", e5);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "vector")]
+    #[test]
+    #[ignore]
+    fn rc1_2_hnsw_benchmark_5000_vectors() {
+        use crate::parser::VectorMetric;
+        use crate::vector_hnsw::{HnswIndex, HnswLoadOutcome};
+
+        fn det_vec(seed: u64, dim: usize) -> Vec<f64> {
+            let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(1);
+            let mut v = Vec::with_capacity(dim);
+            let mut norm_sq = 0.0f64;
+            for _ in 0..dim {
+                x ^= x >> 12;
+                x ^= x << 25;
+                x ^= x >> 27;
+                let u = ((x.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 11) as f64)
+                    / ((1u64 << 53) as f64)
+                    * 2.0
+                    - 1.0;
+                norm_sq += u * u;
+                v.push(u);
+            }
+            let norm = norm_sq.sqrt().max(1e-9);
+            for val in &mut v {
+                *val /= norm;
+            }
+            v
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "nexus_db_hnsw_bench_5k_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("bench5k.db");
+        let n_vecs = 5_000usize;
+        let dim = 64usize;
+        let all_vecs: Vec<(String, Vec<f64>)> = (0..n_vecs)
+            .map(|i| (format!("b{:05}", i), det_vec(i as u64 + 7, dim)))
+            .collect();
+
+        let mut total_puts = 0usize;
+        let mut total_bytes = 0usize;
+        let mut last500_puts = 0usize;
+        let mut last500_bytes = 0usize;
+        let t0 = std::time::Instant::now();
+        {
+            let db = NexusDb::open_disk(&db_path).unwrap();
+            let mut idx = HnswIndex::new(VectorMetric::Cosine, 16, 64);
+            for (i, (rid, vec)) in all_vecs.iter().enumerate() {
+                let delta = idx.upsert(rid.clone(), vec.clone());
+                let (ops, stats) =
+                    idx.build_persist_ops("app", "main", "bench", "idx_b", &delta, None);
+                db.storage.apply_batch(ops).unwrap();
+                total_puts += stats.key_puts;
+                total_bytes += stats.bytes_written;
+                if i >= n_vecs - 500 {
+                    last500_puts += stats.key_puts;
+                    last500_bytes += stats.bytes_written;
+                }
+            }
+            let elapsed = t0.elapsed().as_secs_f64();
+            let hs = idx.hierarchy_stats();
+            println!(
+                "[BENCH 5k HNSW 64d] insert={:.1} vec/s ({:.2}s) max_level={} levels={:?} avg_puts={:.1} last500_puts={:.1} avg_bytes/ins={:.0}B last500_bytes/ins={:.0}B",
+                n_vecs as f64 / elapsed,
+                elapsed,
+                hs.max_level,
+                hs.nodes_per_level,
+                total_puts as f64 / n_vecs as f64,
+                last500_puts as f64 / 500.0,
+                total_bytes as f64 / n_vecs as f64,
+                last500_bytes as f64 / 500.0
+            );
+        }
+
+        {
+            let db = NexusDb::open_disk(&db_path).unwrap();
+            let idx_pfx = HnswIndex::index_prefix("app", "main", "bench", "idx_b");
+            let t_load = std::time::Instant::now();
+            let entries = db.storage.scan_prefix(&idx_pfx).unwrap();
+            let loaded = match HnswIndex::load_from_entries(&idx_pfx, &entries).unwrap() {
+                HnswLoadOutcome::LoadedV2(idx) => idx,
+                other => panic!("Expected LoadedV2, got {:?}", other),
+            };
+            let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
+
+            let n_q = 50usize;
+            let k = 10usize;
+            let mut recall_sum = 0.0f64;
+            let t_q = std::time::Instant::now();
+            for q in 0..n_q {
+                let qv = det_vec(555_000 + q as u64, dim);
+                let approx = loaded.search_knn(&qv, k, 96);
+                let approx_ids: std::collections::HashSet<&str> =
+                    approx.iter().map(|(id, _)| id.as_str()).collect();
+                let mut exact: Vec<(&str, f64)> = all_vecs
+                    .iter()
+                    .map(|(id, v)| (id.as_str(), 1.0 - crate::stdlib::cosine_similarity(&qv, v)))
+                    .collect();
+                exact.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+                let hits = exact
+                    .iter()
+                    .take(k)
+                    .filter(|(id, _)| approx_ids.contains(*id))
+                    .count();
+                recall_sum += hits as f64 / k as f64;
+            }
+            let q_ms = (t_q.elapsed().as_secs_f64() * 1000.0) / n_q as f64;
+            println!(
+                "[BENCH 5k HNSW 64d] cold_load={:.2}ms recall@10={:.3} avg_query={:.3}ms",
+                load_ms,
+                recall_sum / n_q as f64,
+                q_ms
+            );
+            assert!(recall_sum / n_q as f64 >= 0.85);
         }
 
         let _ = std::fs::remove_dir_all(&dir);

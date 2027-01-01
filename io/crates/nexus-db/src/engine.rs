@@ -289,6 +289,13 @@ pub struct ExecContext<'a> {
     pub ml: Option<&'a crate::ml::MlRegistry>,
     #[cfg(feature = "vector")]
     pub hnsw_cache: Option<&'a std::sync::RwLock<HashMap<Vec<u8>, std::sync::Arc<crate::vector_hnsw::HnswIndex>>>>,
+    /// When `true`, `hnsw_cache` is read-only (mutations stage into `local_hnsw_cache` and are
+    /// published to `hnsw_cache` only after durable WAL commit).
+    #[cfg(feature = "vector")]
+    pub hnsw_cache_read_only: bool,
+    /// Per-execution staged HNSW state (`Some(idx)` = updated, `None` = invalidated/dropped).
+    #[cfg(feature = "vector")]
+    pub local_hnsw_cache: HashMap<Vec<u8>, Option<std::sync::Arc<crate::vector_hnsw::HnswIndex>>>,
     /// Per-record MVCC version retention policy (`Some(n)` = keep last `n` versions; `Some(0)` = off; `None` = unlimited).
     pub mvcc_max_versions: Option<u64>,
     pub module_invoker: Option<&'a (dyn Fn(&str, &str, &[Value]) -> Result<Value> + Send + Sync)>,
@@ -318,6 +325,10 @@ impl<'a> ExecContext<'a> {
             ml: None,
             #[cfg(feature = "vector")]
             hnsw_cache: None,
+            #[cfg(feature = "vector")]
+            hnsw_cache_read_only: false,
+            #[cfg(feature = "vector")]
+            local_hnsw_cache: HashMap::new(),
             mvcc_max_versions: Some(DEFAULT_MVCC_MAX_VERSIONS),
             module_invoker: None,
             ns,
@@ -429,6 +440,35 @@ impl<'a> ExecContext<'a> {
             let _ = self.storage.delete(&key)?;
             Ok(())
         }
+    }
+
+    fn apply_batch_raw(&mut self, ops: Vec<BatchOp>) -> Result<()> {
+        if ops.is_empty() {
+            return Ok(());
+        }
+        if let Some(overlay) = self.tx_overlay.as_mut() {
+            for op in ops {
+                match op {
+                    BatchOp::Put(k, v) => {
+                        overlay.insert(k, Some(v));
+                    }
+                    BatchOp::Delete(k) => {
+                        overlay.insert(k, None);
+                    }
+                }
+            }
+            Ok(())
+        } else {
+            self.storage.apply_batch(ops)
+        }
+    }
+
+    fn has_overlay_for_prefix(&self, prefix: &[u8]) -> bool {
+        self.tx_overlay.as_ref().is_some_and(|ov| {
+            ov.range(prefix.to_vec()..)
+                .next()
+                .is_some_and(|(k, _)| k.starts_with(prefix))
+        })
     }
 
     fn load_persistent_params(&mut self) -> Result<()> {
@@ -1329,15 +1369,46 @@ impl<'a> ExecContext<'a> {
         Ok(())
     }
 
-    fn invalidate_hnsw_cache_key(&self, gkey: &[u8]) {
+    fn invalidate_hnsw_cache_prefix(&mut self, prefix: &[u8]) {
         #[cfg(feature = "vector")]
-        if let Some(cache) = self.hnsw_cache {
-            if let Ok(mut guard) = cache.write() {
-                guard.remove(gkey);
+        {
+            self.local_hnsw_cache.retain(|k, _| !k.starts_with(prefix));
+            self.local_hnsw_cache.insert(prefix.to_vec(), None);
+            if !self.hnsw_cache_read_only && self.tx_overlay.is_none() {
+                if let Some(cache) = self.hnsw_cache {
+                    if let Ok(mut guard) = cache.write() {
+                        guard.retain(|k, _| !k.starts_with(prefix));
+                    }
+                }
             }
         }
         #[cfg(not(feature = "vector"))]
-        let _ = gkey;
+        let _ = prefix;
+    }
+
+    #[cfg(feature = "vector")]
+    fn lookup_cached_hnsw(&self, idx_pfx: &[u8]) -> Option<std::sync::Arc<crate::vector_hnsw::HnswIndex>> {
+        if let Some(entry) = self.local_hnsw_cache.get(idx_pfx) {
+            return entry.clone();
+        }
+        // Check if a parent table prefix was locally invalidated
+        if self
+            .local_hnsw_cache
+            .iter()
+            .any(|(k, v)| v.is_none() && idx_pfx.starts_with(k))
+        {
+            return None;
+        }
+        if !self.has_overlay_for_prefix(idx_pfx) {
+            if let Some(cache) = self.hnsw_cache {
+                if let Ok(guard) = cache.read() {
+                    if let Some(hit) = guard.get(idx_pfx) {
+                        return Some(hit.clone());
+                    }
+                }
+            }
+        }
+        None
     }
 
     #[cfg(feature = "vector")]
@@ -1347,52 +1418,68 @@ impl<'a> ExecContext<'a> {
         index_name: &str,
         metric: VectorMetric,
     ) -> Result<std::sync::Arc<crate::vector_hnsw::HnswIndex>> {
-        let gkey = encode_key(PREFIX_VEC_GRAPH, &[&self.ns, &self.db, tb, index_name]);
-        let has_overlay_override = self
-            .tx_overlay
-            .as_ref()
-            .is_some_and(|ov| ov.contains_key(&gkey));
-        if !has_overlay_override {
-            if let Some(cache) = self.hnsw_cache {
-                if let Ok(guard) = cache.read() {
-                    if let Some(hit) = guard.get(&gkey) {
-                        return Ok(hit.clone());
+        use crate::vector_hnsw::{HnswIndex, HnswLoadOutcome};
+        let idx_pfx = HnswIndex::index_prefix(&self.ns, &self.db, tb, index_name);
+        if let Some(hit) = self.lookup_cached_hnsw(&idx_pfx) {
+            return Ok(hit);
+        }
+        let has_overlay = self.has_overlay_for_prefix(&idx_pfx);
+        let entries = self.scan_prefix_raw(&idx_pfx)?;
+        match HnswIndex::load_from_entries(&idx_pfx, &entries)? {
+            HnswLoadOutcome::LoadedV2(idx) => {
+                let arc = std::sync::Arc::new(idx);
+                if !has_overlay && !self.hnsw_cache_read_only {
+                    if let Some(cache) = self.hnsw_cache {
+                        if let Ok(mut guard) = cache.write() {
+                            guard.insert(idx_pfx, arc.clone());
+                        }
                     }
                 }
+                Ok(arc)
             }
-        }
-        if let Some(raw) = self.get_raw(&gkey)? {
-            let parsed = std::sync::Arc::new(crate::vector_hnsw::HnswIndex::from_bytes(&raw)?);
-            if !has_overlay_override {
-                if let Some(cache) = self.hnsw_cache {
-                    if let Ok(mut guard) = cache.write() {
-                        guard.insert(gkey, parsed.clone());
+            HnswLoadOutcome::LegacyV1NeedsMigration(idx) => {
+                if !has_overlay && !self.hnsw_cache_read_only {
+                    let stale_keys: Vec<Vec<u8>> = entries.into_iter().map(|(k, _)| k).collect();
+                    let (ops, _) =
+                        idx.build_full_rewrite_ops(&self.ns, &self.db, tb, index_name, &stale_keys);
+                    self.storage.apply_batch(ops)?;
+                }
+                let arc = std::sync::Arc::new(idx);
+                if !has_overlay && !self.hnsw_cache_read_only {
+                    if let Some(cache) = self.hnsw_cache {
+                        if let Ok(mut guard) = cache.write() {
+                            guard.insert(idx_pfx, arc.clone());
+                        }
                     }
                 }
+                Ok(arc)
             }
-            return Ok(parsed);
-        }
-        // Cold hydration for legacy DBs that have `PREFIX_VEC` entries without `PREFIX_VEC_GRAPH`:
-        let mut hnsw = crate::vector_hnsw::HnswIndex::new(metric, 16, 64);
-        let vpfx = encode_key(PREFIX_VEC, &[&self.ns, &self.db, tb, index_name]);
-        for (k_bytes, raw) in self.scan_prefix_raw(&vpfx)? {
-            let rec_id = extract_last_key_part(&k_bytes);
-            if let Ok(vec_val) = serde_json::from_slice::<Vec<f64>>(&raw) {
-                hnsw.upsert(rec_id, vec_val);
-            }
-        }
-        let arc = std::sync::Arc::new(hnsw);
-        if !has_overlay_override {
-            if let Ok(bytes) = arc.to_bytes() {
-                let _ = self.storage.put(&gkey, &bytes);
-            }
-            if let Some(cache) = self.hnsw_cache {
-                if let Ok(mut guard) = cache.write() {
-                    guard.insert(gkey, arc.clone());
+            HnswLoadOutcome::Empty => {
+                // Cold hydration for legacy DBs that have `PREFIX_VEC` entries without `PREFIX_VEC_GRAPH`:
+                let mut hnsw = HnswIndex::new(metric, 16, 64);
+                let vpfx = encode_key(PREFIX_VEC, &[&self.ns, &self.db, tb, index_name]);
+                for (k_bytes, raw) in self.scan_prefix_raw(&vpfx)? {
+                    let rec_id = extract_last_key_part(&k_bytes);
+                    if let Ok(vec_val) = serde_json::from_slice::<Vec<f64>>(&raw) {
+                        hnsw.upsert(rec_id, vec_val);
+                    }
                 }
+                if !hnsw.is_empty() && !has_overlay && !self.hnsw_cache_read_only {
+                    let (ops, _) =
+                        hnsw.build_full_rewrite_ops(&self.ns, &self.db, tb, index_name, &[]);
+                    self.storage.apply_batch(ops)?;
+                }
+                let arc = std::sync::Arc::new(hnsw);
+                if !has_overlay && !self.hnsw_cache_read_only {
+                    if let Some(cache) = self.hnsw_cache {
+                        if let Ok(mut guard) = cache.write() {
+                            guard.insert(idx_pfx, arc.clone());
+                        }
+                    }
+                }
+                Ok(arc)
             }
         }
-        Ok(arc)
     }
 
     #[cfg(feature = "vector")]
@@ -1404,34 +1491,71 @@ impl<'a> ExecContext<'a> {
         rec_id: &str,
         vec_val: Vec<f64>,
     ) -> Result<()> {
-        let gkey = encode_key(PREFIX_VEC_GRAPH, &[&self.ns, &self.db, tb, index_name]);
-        let mut hnsw = if let Some(raw) = self.get_raw(&gkey)? {
-            crate::vector_hnsw::HnswIndex::from_bytes(&raw)?
-        } else {
-            let mut fresh = crate::vector_hnsw::HnswIndex::new(metric, 16, 64);
-            let vpfx = encode_key(PREFIX_VEC, &[&self.ns, &self.db, tb, index_name]);
-            for (k_bytes, raw) in self.scan_prefix_raw(&vpfx)? {
-                let existing_id = extract_last_key_part(&k_bytes);
-                if existing_id != rec_id {
-                    if let Ok(v) = serde_json::from_slice::<Vec<f64>>(&raw) {
-                        fresh.upsert(existing_id, v);
+        use crate::vector_hnsw::{HnswIndex, HnswLoadOutcome};
+        let idx_pfx = HnswIndex::index_prefix(&self.ns, &self.db, tb, index_name);
+        let (mut hnsw, needs_full_migration, existing_keys) =
+            if let Some(cached) = self.lookup_cached_hnsw(&idx_pfx) {
+                ((*cached).clone(), false, Vec::new())
+            } else {
+                let entries = self.scan_prefix_raw(&idx_pfx)?;
+                match HnswIndex::load_from_entries(&idx_pfx, &entries)? {
+                    HnswLoadOutcome::LoadedV2(idx) => (idx, false, Vec::new()),
+                    HnswLoadOutcome::LegacyV1NeedsMigration(idx) => {
+                        let stale: Vec<Vec<u8>> = entries.into_iter().map(|(k, _)| k).collect();
+                        (idx, true, stale)
+                    }
+                    HnswLoadOutcome::Empty => {
+                        let mut fresh = HnswIndex::new(metric, 16, 64);
+                        let vpfx = encode_key(PREFIX_VEC, &[&self.ns, &self.db, tb, index_name]);
+                        for (k_bytes, raw) in self.scan_prefix_raw(&vpfx)? {
+                            let existing_id = extract_last_key_part(&k_bytes);
+                            if existing_id != rec_id {
+                                if let Ok(v) = serde_json::from_slice::<Vec<f64>>(&raw) {
+                                    fresh.upsert(existing_id, v);
+                                }
+                            }
+                        }
+                        (fresh, true, Vec::new())
                     }
                 }
-            }
-            fresh
-        };
-        hnsw.upsert(rec_id.to_string(), vec_val);
-        let bytes = hnsw.to_bytes()?;
-        self.put_raw(gkey.clone(), bytes)?;
-        if self.tx_overlay.is_none() {
-            if let Some(cache) = self.hnsw_cache {
-                if let Ok(mut guard) = cache.write() {
-                    guard.insert(gkey, std::sync::Arc::new(hnsw));
-                }
+            };
+
+        let mut delta = hnsw.upsert(rec_id.to_string(), vec_val);
+        if needs_full_migration {
+            delta.full_rewrite = true;
+        }
+        let stale_keys = if delta.full_rewrite {
+            if !existing_keys.is_empty() {
+                existing_keys
+            } else {
+                self.scan_prefix_keys_raw(&idx_pfx)?
             }
         } else {
-            self.invalidate_hnsw_cache_key(&gkey);
+            Vec::new()
+        };
+        let (ops, _stats) = hnsw.build_persist_ops(
+            &self.ns,
+            &self.db,
+            tb,
+            index_name,
+            &delta,
+            if delta.full_rewrite {
+                Some(&stale_keys)
+            } else {
+                None
+            },
+        );
+        self.apply_batch_raw(ops)?;
+
+        let arc = std::sync::Arc::new(hnsw);
+        if self.tx_overlay.is_none() && !self.hnsw_cache_read_only {
+            if let Some(cache) = self.hnsw_cache {
+                if let Ok(mut guard) = cache.write() {
+                    guard.insert(idx_pfx.clone(), arc.clone());
+                }
+            }
         }
+        self.local_hnsw_cache.insert(idx_pfx, Some(arc));
         Ok(())
     }
 
@@ -1443,24 +1567,60 @@ impl<'a> ExecContext<'a> {
         metric: VectorMetric,
         rec_id: &str,
     ) -> Result<()> {
-        let gkey = encode_key(PREFIX_VEC_GRAPH, &[&self.ns, &self.db, tb, index_name]);
-        let Some(raw) = self.get_raw(&gkey)? else {
-            let _ = metric;
-            return Ok(());
-        };
-        let mut hnsw = crate::vector_hnsw::HnswIndex::from_bytes(&raw)?;
-        if hnsw.remove(rec_id) {
-            let bytes = hnsw.to_bytes()?;
-            self.put_raw(gkey.clone(), bytes)?;
-            if self.tx_overlay.is_none() {
-                if let Some(cache) = self.hnsw_cache {
-                    if let Ok(mut guard) = cache.write() {
-                        guard.insert(gkey, std::sync::Arc::new(hnsw));
+        use crate::vector_hnsw::{HnswIndex, HnswLoadOutcome};
+        let _ = metric;
+        let idx_pfx = HnswIndex::index_prefix(&self.ns, &self.db, tb, index_name);
+        let (mut hnsw, needs_full_migration, existing_keys) =
+            if let Some(cached) = self.lookup_cached_hnsw(&idx_pfx) {
+                ((*cached).clone(), false, Vec::new())
+            } else {
+                let entries = self.scan_prefix_raw(&idx_pfx)?;
+                match HnswIndex::load_from_entries(&idx_pfx, &entries)? {
+                    HnswLoadOutcome::LoadedV2(idx) => (idx, false, Vec::new()),
+                    HnswLoadOutcome::LegacyV1NeedsMigration(idx) => {
+                        let stale: Vec<Vec<u8>> = entries.into_iter().map(|(k, _)| k).collect();
+                        (idx, true, stale)
                     }
+                    HnswLoadOutcome::Empty => return Ok(()),
+                }
+            };
+
+        if let Some(mut delta) = hnsw.remove(rec_id) {
+            if needs_full_migration {
+                delta.full_rewrite = true;
+            }
+            let stale_keys = if delta.full_rewrite {
+                if !existing_keys.is_empty() {
+                    existing_keys
+                } else {
+                    self.scan_prefix_keys_raw(&idx_pfx)?
                 }
             } else {
-                self.invalidate_hnsw_cache_key(&gkey);
+                Vec::new()
+            };
+            let (ops, _stats) = hnsw.build_persist_ops(
+                &self.ns,
+                &self.db,
+                tb,
+                index_name,
+                &delta,
+                if delta.full_rewrite {
+                    Some(&stale_keys)
+                } else {
+                    None
+                },
+            );
+            self.apply_batch_raw(ops)?;
+
+            let arc = std::sync::Arc::new(hnsw);
+            if self.tx_overlay.is_none() && !self.hnsw_cache_read_only {
+                if let Some(cache) = self.hnsw_cache {
+                    if let Ok(mut guard) = cache.write() {
+                        guard.insert(idx_pfx.clone(), arc.clone());
+                    }
+                }
             }
+            self.local_hnsw_cache.insert(idx_pfx, Some(arc));
         }
         Ok(())
     }
@@ -1913,10 +2073,10 @@ impl<'a> ExecContext<'a> {
                         }
                         let vpfx = encode_key(PREFIX_VEC_GRAPH, &[&self.ns, &self.db, name]);
                         for (k, _) in self.scan_prefix_raw(&vpfx)? {
-                            self.delete_raw(k.clone())?;
-                            #[cfg(feature = "vector")]
-                            self.invalidate_hnsw_cache_key(&k);
+                            self.delete_raw(k)?;
                         }
+                        #[cfg(feature = "vector")]
+                        self.invalidate_hnsw_cache_prefix(&vpfx);
                     }
                     "FIELD" => {
                         let tb = table.as_deref().unwrap_or("");
@@ -1930,11 +2090,11 @@ impl<'a> ExecContext<'a> {
                         for pfx_byte in [PREFIX_INDEX, PREFIX_FTS, PREFIX_VEC, PREFIX_VEC_GRAPH] {
                             let ipfx = encode_key(pfx_byte, &[&self.ns, &self.db, tb, name]);
                             for (ek, _) in self.scan_prefix_raw(&ipfx)? {
-                                self.delete_raw(ek.clone())?;
-                                #[cfg(feature = "vector")]
-                                if pfx_byte == PREFIX_VEC_GRAPH {
-                                    self.invalidate_hnsw_cache_key(&ek);
-                                }
+                                self.delete_raw(ek)?;
+                            }
+                            #[cfg(feature = "vector")]
+                            if pfx_byte == PREFIX_VEC_GRAPH {
+                                self.invalidate_hnsw_cache_prefix(&ipfx);
                             }
                         }
                     }
@@ -1993,11 +2153,11 @@ impl<'a> ExecContext<'a> {
                 for pfx_byte in [PREFIX_INDEX, PREFIX_FTS, PREFIX_VEC, PREFIX_VEC_GRAPH] {
                     let ipfx = encode_key(pfx_byte, &[&self.ns, &self.db, table, name]);
                     for (ek, _) in self.scan_prefix_raw(&ipfx)? {
-                        self.delete_raw(ek.clone())?;
-                        #[cfg(feature = "vector")]
-                        if pfx_byte == PREFIX_VEC_GRAPH {
-                            self.invalidate_hnsw_cache_key(&ek);
-                        }
+                        self.delete_raw(ek)?;
+                    }
+                    #[cfg(feature = "vector")]
+                    if pfx_byte == PREFIX_VEC_GRAPH {
+                        self.invalidate_hnsw_cache_prefix(&ipfx);
                     }
                 }
                 let rows = self.scan_target(table, None)?;
