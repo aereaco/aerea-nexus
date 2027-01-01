@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Cryptographically verified bootstrap installer/updater for Nexus-IO on Linux (x86_64/aarch64) & macOS.
+# One-command cryptographically verified installer & updater for Nexus-IO on Linux (x86_64/aarch64) & macOS.
+# Handles fresh installs, in-place upgrades (auto-detecting /opt/nexus), and systemd service restart.
 # Example:
 #   curl -fsSL https://github.com/aereaco/aerea-nexus/releases/download/beta/install.sh | bash
 set -euo pipefail
@@ -23,12 +24,19 @@ TARGET="${OS_KEY}-${ARCH_KEY}"
 
 if [[ -n "${NEXUS_INSTALL_DIR:-}" ]]; then
   INSTALL_DIR="$NEXUS_INSTALL_DIR"
+elif [[ -x "/opt/nexus/nexus" ]]; then
+  INSTALL_DIR="/opt/nexus"
 elif [[ -w "/usr/local/bin" ]]; then
   INSTALL_DIR="/usr/local/bin"
 else
   INSTALL_DIR="${HOME}/.local/bin"
 fi
-mkdir -p "$INSTALL_DIR"
+
+SUDO=""
+if [[ ! -w "$INSTALL_DIR" ]] && [[ ! -w "$(dirname "$INSTALL_DIR")" ]] && command -v sudo >/dev/null 2>&1; then
+  SUDO="sudo"
+fi
+$SUDO mkdir -p "$INSTALL_DIR"
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -41,7 +49,6 @@ echo "[nexus-install] Fetching signed release manifest (${CHANNEL} / ${TARGET}).
 curl -fsSL "${CHANNEL_BASE}/manifest.json" -o "$MANIFEST_PATH"
 curl -fsSL "${CHANNEL_BASE}/manifest.json.sig" -o "$SIG_PATH"
 
-# Parse target metadata via python3 or jq (zero unverified eval)
 parse_target() {
   if command -v python3 >/dev/null 2>&1; then
     python3 - "$MANIFEST_PATH" "$TARGET" "$CHANNEL" <<'PY'
@@ -91,7 +98,7 @@ else
   ARTIFACT_URL="${CHANNEL_BASE}/${FILENAME}"
 fi
 
-STAGING_BIN="${INSTALL_DIR}/.nexus.new.$$"
+STAGING_BIN="${TMP_DIR}/nexus.new"
 echo "[nexus-install] Downloading ${FILENAME} (${VERSION})..."
 curl -fsSL "$ARTIFACT_URL" -o "$STAGING_BIN"
 
@@ -126,11 +133,13 @@ fi
 TARGET_BIN="${INSTALL_DIR}/nexus"
 BACKUP_BIN="${INSTALL_DIR}/nexus.old"
 if [[ -f "$TARGET_BIN" ]]; then
-  cp -f "$TARGET_BIN" "$BACKUP_BIN"
+  $SUDO cp -f "$TARGET_BIN" "$BACKUP_BIN"
 fi
-mv -f "$STAGING_BIN" "$TARGET_BIN"
+$SUDO mv -f "$STAGING_BIN" "$TARGET_BIN"
+$SUDO chmod 0755 "$TARGET_BIN"
 
-cat > "${INSTALL_DIR}/.nexus-update-state.json" <<EOF
+STATE_TMP="${TMP_DIR}/state.json"
+cat > "$STATE_TMP" <<EOF
 {
   "channel": "${CHANNEL}",
   "version": "${VERSION}",
@@ -141,7 +150,15 @@ cat > "${INSTALL_DIR}/.nexus-update-state.json" <<EOF
   "updated_at_ms": $(date +%s)000
 }
 EOF
+$SUDO mv -f "$STATE_TMP" "${INSTALL_DIR}/.nexus-update-state.json"
 
 echo ""
 echo "[nexus-install] Installed Nexus-IO ${VERSION} (${GIT_SHA}) -> ${TARGET_BIN}"
-echo "[nexus-install] Future updates: ${TARGET_BIN} self-update"
+
+if [[ "${NEXUS_NO_RESTART:-0}" != "1" ]] && command -v systemctl >/dev/null 2>&1; then
+  if systemctl list-unit-files nexus.service >/dev/null 2>&1 && systemctl is-enabled nexus.service >/dev/null 2>&1; then
+    echo "[nexus-install] Restarting systemd nexus.service..."
+    ${SUDO:-sudo} systemctl restart nexus.service
+    echo "[nexus-install] nexus.service is $(systemctl is-active nexus.service || true)."
+  fi
+fi
