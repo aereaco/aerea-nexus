@@ -4411,6 +4411,11 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
         expected_enrolled_wg,
         cfg.overlay_pq_kem,
     )?;
+    let lan_probe_target = cfg
+        .stun_server
+        .clone()
+        .or_else(|| cfg.overlay_relay_peer.clone());
+    let mut auto_discover_lan_ep = false;
     let local_wg_endpoint = node_entry.overlay_wg_endpoint.clone().or_else(|| {
         let host_raw = node_entry
             .mesh_addr
@@ -4418,13 +4423,25 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
             .map(|(h, _)| h.trim_matches(|c| c == '[' || c == ']'))
             .unwrap_or("127.0.0.1");
         // Never advertise an overlay IP (`100.64.0.0/10` or org ULA) as the UDP underlay endpoint!
+        // Instead, probe the OS routing table to discover the node's real physical LAN IPv4 so
+        // same-LAN peers connect directly without NAT hairpinning!
         if let Ok(ip) = host_raw.parse::<std::net::IpAddr>() {
             match ip {
                 std::net::IpAddr::V4(v4) if v4.octets()[0] == 100 && (v4.octets()[1] & 0xC0) == 64 => {
-                    return None;
+                    auto_discover_lan_ep = true;
+                    return mesh_overlay::discover_local_lan_underlay_endpoint(
+                        cfg.overlay_wg_port,
+                        lan_probe_target.as_deref(),
+                        org_ula_prefix,
+                    );
                 }
                 std::net::IpAddr::V6(v6) if v6.octets()[0..6] == org_ula_prefix => {
-                    return None;
+                    auto_discover_lan_ep = true;
+                    return mesh_overlay::discover_local_lan_underlay_endpoint(
+                        cfg.overlay_wg_port,
+                        lan_probe_target.as_deref(),
+                        org_ula_prefix,
+                    );
                 }
                 std::net::IpAddr::V6(v6) => return Some(format!("[{}]:{}", v6, cfg.overlay_wg_port)),
                 std::net::IpAddr::V4(v4) => return Some(format!("{}:{}", v4, cfg.overlay_wg_port)),
@@ -4572,17 +4589,24 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
                     if let Ok(v4) = v4_str.parse::<std::net::Ipv4Addr>() {
                         allowed_ips.push(std::net::IpAddr::V4(v4));
                     }
-                    let ep = cfg
-                        .overlay_static_peers
-                        .get(nid)
-                        .cloned()
-                        .or_else(|| bnode.overlay_wg_endpoint.clone())
-                        .and_then(|s| s.parse::<std::net::SocketAddr>().ok());
+                    let prior_meta = prior_applied_for_overlay
+                        .as_ref()
+                        .and_then(|s| s.overlay_peers.get(nid));
+                    let (ep, candidate_endpoints) = mesh_overlay::resolve_peer_candidate_endpoints(
+                        cfg.overlay_static_peers.get(nid).map(|s| s.as_str()),
+                        prior_meta
+                            .and_then(|m| m.public_endpoint.as_deref())
+                            .or(bnode.overlay_wg_endpoint.as_deref()),
+                        prior_meta.and_then(|m| m.local_endpoint.as_deref()),
+                        local_overlay.public_endpoint.as_deref(),
+                        local_overlay.local_endpoint.as_deref(),
+                    );
                     initial_specs.push(crate::storage::wg_dataplane::engine::WgPeerSpec {
                         node_id: nid.clone(),
                         pubkey,
                         allowed_ips,
                         endpoint: ep,
+                        candidate_endpoints,
                         preshared_key: local_overlay.psk_raw.get(nid).copied(),
                         psk_epoch: local_overlay.psk_epochs.get(nid).copied().unwrap_or(0),
                         kem_alg: local_overlay.psk_kem_algs.get(nid).copied(),
@@ -5087,9 +5111,18 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
         let overlay_notify = state.overlay_notify.clone();
         let is_fast_test = state.health_probe_interval_ms <= 2_000;
         let watchdog_ms: u64 = if is_fast_test { 1_000 } else { 15_000 };
+        #[cfg(feature = "net-vpn")]
+        let ov_lan_port = cfg.overlay_wg_port;
+        #[cfg(feature = "net-vpn")]
+        let ov_lan_probe = lan_probe_target.clone();
+        #[cfg(feature = "net-vpn")]
+        let ov_org_ula = org_ula_prefix;
         tokio::spawn(async move {
             let mut published_wg_pub: Option<String> = None;
+            #[cfg(feature = "net-vpn")]
             let mut published_reflexive_ep: Option<String> = None;
+            #[cfg(feature = "net-vpn")]
+            let mut published_local_ep: Option<String> = None;
             let mut last_leader_seen: Option<u64> = None;
             let mut last_applied_seen: u64 = 0;
             let mut last_membership_len: usize = 0;
@@ -5145,27 +5178,59 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
                     last_applied_seen = cur_applied;
                     let _ = nexus_db_plane::sync_follower_nexus_db_once(&st_ov).await;
                 }
-                // Stage 3: Propagate live shared-socket RFC 5389 STUN reflexive endpoint into
-                // LocalOverlayState so OpenRaft `overlay_peers` stays current across NAT changes!
+                // Stage 3: Propagate live shared-socket RFC 5389 STUN reflexive endpoint AND
+                // dynamically discovered physical LAN endpoint (handling DHCP/Wi-Fi roams) into
+                // LocalOverlayState so OpenRaft `overlay_peers` stays current for direct LAN peering!
                 #[cfg(feature = "net-vpn")]
-                if let Some(stun_ep) = st_ov
-                    .wg_tunnel
-                    .read()
-                    .ok()
-                    .and_then(|g| g.as_ref().and_then(|t| t.stun_reflexive_endpoint()))
                 {
-                    let ep_str = stun_ep.to_string();
-                    if published_reflexive_ep.as_deref() != Some(ep_str.as_str()) {
-                        if let Ok(mut ov) = st_ov.overlay.write() {
-                            ov.public_endpoint = Some(ep_str.clone());
-                            ov.nat_type = "stun_reflexive".to_string();
+                    let mut metadata_dirty = false;
+                    let mut next_reflexive: Option<String> = None;
+                    let mut next_local: Option<String> = None;
+
+                    if let Some(stun_ep) = st_ov
+                        .wg_tunnel
+                        .read()
+                        .ok()
+                        .and_then(|g| g.as_ref().and_then(|t| t.stun_reflexive_endpoint()))
+                    {
+                        let ep_str = stun_ep.to_string();
+                        if published_reflexive_ep.as_deref() != Some(ep_str.as_str()) {
+                            if let Ok(mut ov) = st_ov.overlay.write() {
+                                ov.public_endpoint = Some(ep_str.clone());
+                                ov.nat_type = "stun_reflexive".to_string();
+                            }
+                            next_reflexive = Some(ep_str);
+                            metadata_dirty = true;
                         }
-                        if has_leader
-                            && mesh_overlay::publish_local_overlay_metadata(&st_ov)
-                                .await
-                                .is_ok()
-                        {
-                            published_reflexive_ep = Some(ep_str);
+                    }
+
+                    if auto_discover_lan_ep {
+                        if let Some(lan_ep) = mesh_overlay::discover_local_lan_underlay_endpoint(
+                            ov_lan_port,
+                            ov_lan_probe.as_deref(),
+                            ov_org_ula,
+                        ) {
+                            if published_local_ep.as_deref() != Some(lan_ep.as_str()) {
+                                if let Ok(mut ov) = st_ov.overlay.write() {
+                                    ov.local_endpoint = Some(lan_ep.clone());
+                                }
+                                next_local = Some(lan_ep);
+                                metadata_dirty = true;
+                            }
+                        }
+                    }
+
+                    if metadata_dirty
+                        && has_leader
+                        && mesh_overlay::publish_local_overlay_metadata(&st_ov)
+                            .await
+                            .is_ok()
+                    {
+                        if let Some(ep) = next_reflexive {
+                            published_reflexive_ep = Some(ep);
+                        }
+                        if let Some(ep) = next_local {
+                            published_local_ep = Some(ep);
                         }
                     }
                 }

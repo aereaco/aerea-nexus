@@ -1472,6 +1472,153 @@ pub async fn api_mesh_dns_service_proxy(req: &mut Request, depot: &mut Depot, re
     .await;
 }
 
+/// Reject addresses that must NEVER be advertised as physical UDP underlay endpoints
+/// (loopback, unspecified, multicast, link-local, Nexus `100.64.0.0/10` overlay, or org ULA).
+pub fn is_disallowed_underlay_ip(ip: std::net::IpAddr, org_ula_prefix: [u8; 6]) -> bool {
+    if ip.is_unspecified() || ip.is_loopback() || ip.is_multicast() {
+        return true;
+    }
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let oct = v4.octets();
+            // Reject APIPA/link-local (169.254.0.0/16) and CGNAT/Nexus overlay (100.64.0.0/10)
+            (oct[0] == 169 && oct[1] == 254) || (oct[0] == 100 && (oct[1] & 0xC0) == 64)
+        }
+        std::net::IpAddr::V6(v6) => {
+            let seg0 = v6.segments()[0];
+            // Reject link-local (fe80::/10) and Nexus org ULA prefix
+            (seg0 & 0xffc0) == 0xfe80 || v6.octets()[0..6] == org_ula_prefix
+        }
+    }
+}
+
+/// Discover this host's active physical LAN/underlay IPv4 endpoint `<lan_ip>:<wg_port>` using a
+/// standard zero-privilege OS routing-table probe (`UdpSocket::connect` transmits zero packets).
+/// Works identically across Windows, Linux, macOS, Android, and iOS.
+pub fn discover_local_lan_underlay_endpoint(
+    wg_port: u16,
+    probe_target: Option<&str>,
+    org_ula_prefix: [u8; 6],
+) -> Option<String> {
+    let mut targets: Vec<std::net::SocketAddr> = Vec::new();
+    if let Some(t) = probe_target {
+        if let Ok(sa) = t.parse::<std::net::SocketAddr>() {
+            if sa.is_ipv4() && !is_disallowed_underlay_ip(sa.ip(), org_ula_prefix) {
+                targets.push(sa);
+            }
+        }
+    }
+    for fallback in ["1.1.1.1:80", "8.8.8.8:80"] {
+        if let Ok(sa) = fallback.parse::<std::net::SocketAddr>() {
+            if !targets.contains(&sa) {
+                targets.push(sa);
+            }
+        }
+    }
+    for target in targets {
+        if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+            if sock.connect(target).is_ok() {
+                if let Ok(local) = sock.local_addr() {
+                    if !is_disallowed_underlay_ip(local.ip(), org_ula_prefix) {
+                        return Some(std::net::SocketAddr::new(local.ip(), wg_port).to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn is_rfc1918_v4(ip: std::net::IpAddr) -> Option<[u8; 4]> {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            if o[0] == 10
+                || (o[0] == 172 && (16..=31).contains(&o[1]))
+                || (o[0] == 192 && o[1] == 168)
+            {
+                Some(o)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn likely_same_lan(
+    my_pub_ip: Option<std::net::IpAddr>,
+    my_lan_ip: Option<std::net::IpAddr>,
+    peer_pub_ip: Option<std::net::IpAddr>,
+    peer_lan_ip: Option<std::net::IpAddr>,
+) -> bool {
+    if let (Some(mp), Some(pp)) = (my_pub_ip, peer_pub_ip) {
+        if mp == pp {
+            return true;
+        }
+    }
+    if let (Some(ml), Some(pl)) = (my_lan_ip.and_then(is_rfc1918_v4), peer_lan_ip.and_then(is_rfc1918_v4)) {
+        // Same /24 for 192.168.x.x or same /16 for 10.x.x.x / 172.16-31.x.x
+        if ml[0] == 192 && pl[0] == 192 {
+            return ml[1] == pl[1] && ml[2] == pl[2];
+        }
+        return ml[0] == pl[0] && ml[1] == pl[1];
+    }
+    false
+}
+
+/// Build the ordered, deduplicated list of underlay candidate endpoints for a remote peer.
+/// Prioritizes `local_endpoint` ahead of `public_endpoint` when peers share the same public NAT
+/// IP or RFC1918 LAN subnet (eliminating NAT hairpinning drops!), while keeping ALL unique
+/// candidates so multi-candidate `PunchProbe` seamlessly covers both LAN and WAN roaming.
+pub fn resolve_peer_candidate_endpoints(
+    static_ep: Option<&str>,
+    peer_public_ep: Option<&str>,
+    peer_local_ep: Option<&str>,
+    my_public_ep: Option<&str>,
+    my_local_ep: Option<&str>,
+) -> (Option<std::net::SocketAddr>, Vec<std::net::SocketAddr>) {
+    let parsed_static = static_ep.and_then(|s| s.parse::<std::net::SocketAddr>().ok());
+    let parsed_pub = peer_public_ep.and_then(|s| s.parse::<std::net::SocketAddr>().ok());
+    let parsed_loc = peer_local_ep.and_then(|s| s.parse::<std::net::SocketAddr>().ok());
+    let my_pub_ip = my_public_ep
+        .and_then(|s| s.parse::<std::net::SocketAddr>().ok())
+        .map(|a| a.ip());
+    let my_lan_ip = my_local_ep
+        .and_then(|s| s.parse::<std::net::SocketAddr>().ok())
+        .map(|a| a.ip());
+
+    let same_lan = likely_same_lan(
+        my_pub_ip,
+        my_lan_ip,
+        parsed_pub.map(|a| a.ip()),
+        parsed_loc.map(|a| a.ip()),
+    );
+
+    let mut candidates = Vec::new();
+    let mut push_unique = |ep: Option<std::net::SocketAddr>| {
+        if let Some(addr) = ep {
+            if !candidates.contains(&addr) {
+                candidates.push(addr);
+            }
+        }
+    };
+
+    if same_lan {
+        // Prefer dynamically discovered LAN endpoint first when behind the same NAT/LAN,
+        // followed by explicit static override (in case of DHCP drift) and STUN public fallback.
+        push_unique(parsed_loc);
+        push_unique(parsed_static);
+        push_unique(parsed_pub);
+    } else {
+        push_unique(parsed_static);
+        push_unique(parsed_pub);
+        push_unique(parsed_loc);
+    }
+    let primary = candidates.first().copied();
+    (primary, candidates)
+}
+
 /// Reconcile OpenRaft `overlay_peers` (plus Stage 1 explicit static peer endpoints & PQ PSKs)
 /// into the live `boringtun` `LiveWgTunnel`, evicting any revoked peer immediately and promoting
 /// peer PQ posture from `HybridPqPskPending` -> `HybridPqPsk` ONLY after a live handshake completes!
@@ -1492,10 +1639,21 @@ pub fn reconcile_live_wg_peers(st: &Arc<DaemonState>) {
         .map(|(_, s)| (s.overlay_peers, s.revoked_keys))
         .unwrap_or_default();
 
-    let (static_eps, psk_raw_map, psk_epochs_map, psk_kem_map, psk_rot_map, psk_activate_map) = {
+    let (
+        static_eps,
+        my_public_ep,
+        my_local_ep,
+        psk_raw_map,
+        psk_epochs_map,
+        psk_kem_map,
+        psk_rot_map,
+        psk_activate_map,
+    ) = {
         let ov = st.overlay.read().unwrap();
         (
             ov.static_peer_endpoints.clone(),
+            ov.public_endpoint.clone(),
+            ov.local_endpoint.clone(),
             ov.psk_raw.clone(),
             ov.psk_epochs.clone(),
             ov.psk_kem_algs.clone(),
@@ -1550,13 +1708,15 @@ pub fn reconcile_live_wg_peers(st: &Arc<DaemonState>) {
             continue;
         }
 
-        // Endpoint resolution (Stage 1: explicit static peer endpoint > public_endpoint > local_endpoint)
-        let ep_str = static_eps
-            .get(nid)
-            .cloned()
-            .or_else(|| meta.public_endpoint.clone())
-            .or_else(|| meta.local_endpoint.clone());
-        let endpoint = ep_str.and_then(|s| s.parse::<std::net::SocketAddr>().ok());
+        // Multi-candidate underlay endpoint resolution (avoids NAT hairpinning when sharing
+        // the same public IP / LAN subnet, while still probing all LAN + WAN candidates!).
+        let (endpoint, candidate_endpoints) = resolve_peer_candidate_endpoints(
+            static_eps.get(nid).map(|s| s.as_str()),
+            meta.public_endpoint.as_deref(),
+            meta.local_endpoint.as_deref(),
+            my_public_ep.as_deref(),
+            my_local_ep.as_deref(),
+        );
 
         // Respect deferred in-band rekey activation deadline so we never tear down an active
         // session while the HTTP 200 `/mesh/v1/overlay/psk-offer` ACK is still in flight!
@@ -1576,6 +1736,7 @@ pub fn reconcile_live_wg_peers(st: &Arc<DaemonState>) {
             pubkey,
             allowed_ips,
             endpoint,
+            candidate_endpoints,
             preshared_key,
             psk_epoch,
             kem_alg,
@@ -1612,11 +1773,13 @@ pub fn reconcile_live_wg_peers(st: &Arc<DaemonState>) {
         if allowed_ips.is_empty() {
             continue;
         }
-        let ep_str = static_eps
-            .get(nid)
-            .cloned()
-            .or_else(|| bnode.overlay_wg_endpoint.clone());
-        let endpoint = ep_str.and_then(|s| s.parse::<std::net::SocketAddr>().ok());
+        let (endpoint, candidate_endpoints) = resolve_peer_candidate_endpoints(
+            static_eps.get(nid).map(|s| s.as_str()),
+            bnode.overlay_wg_endpoint.as_deref(),
+            None,
+            my_public_ep.as_deref(),
+            my_local_ep.as_deref(),
+        );
         // Respect deferred in-band rekey activation deadline so we never tear down an active
         // session while the HTTP 200 `/mesh/v1/overlay/psk-offer` ACK is still in flight!
         if psk_activate_map
@@ -1634,6 +1797,7 @@ pub fn reconcile_live_wg_peers(st: &Arc<DaemonState>) {
             pubkey,
             allowed_ips,
             endpoint,
+            candidate_endpoints,
             preshared_key,
             psk_epoch,
             kem_alg,

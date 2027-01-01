@@ -159,10 +159,29 @@ pub mod engine {
         pub pubkey: [u8; 32],
         pub allowed_ips: Vec<IpAddr>,
         pub endpoint: Option<SocketAddr>,
+        /// Ordered deduplicated underlay candidates (e.g. LAN `local_endpoint`, STUN reflexive
+        /// `public_endpoint`, static `--overlay-peer`) probed simultaneously via `PunchProbe`
+        /// so peers behind the same NAT automatically connect over direct LAN without hairpinning.
+        pub candidate_endpoints: Vec<SocketAddr>,
         pub preshared_key: Option<[u8; 32]>,
         pub psk_epoch: u64,
         pub kem_alg: Option<KemAlgorithm>,
         pub rotated_at_ms: u64,
+    }
+
+    impl WgPeerSpec {
+        pub fn normalized_candidates(&self) -> Vec<SocketAddr> {
+            let mut out = Vec::new();
+            if let Some(ep) = self.endpoint {
+                out.push(ep);
+            }
+            for &c in &self.candidate_endpoints {
+                if !out.contains(&c) {
+                    out.push(c);
+                }
+            }
+            out
+        }
     }
 
     pub enum OutboundAction<'a> {
@@ -190,6 +209,7 @@ pub mod engine {
         pubkey_b64: String,
         allowed_ips: Vec<IpAddr>,
         endpoint: Option<SocketAddr>,
+        candidate_endpoints: Vec<SocketAddr>,
         relay_endpoint: Option<SocketAddr>,
         using_relay: bool,
         direct_tx_since_rx: Option<Instant>,
@@ -462,14 +482,32 @@ pub mod engine {
                     }
                     if let Some(p) = self.peers_by_slot.get_mut(&existing_slot) {
                         // Standard WireGuard roaming rule: NEVER clobber a live, cryptographically
-                        // authenticated NAT/roaming endpoint (fresh RX within 180s) with a stale
-                        // directory or private-LAN metadata endpoint during periodic reconciliation!
-                        let has_fresh_auth_ep = p.endpoint.is_some()
-                            && p.last_rx_ms > 0
-                            && now_ms().saturating_sub(p.last_rx_ms) < 180_000;
-                        if spec.endpoint.is_some() && !has_fresh_auth_ep {
-                            if p.endpoint != spec.endpoint {
-                                p.endpoint = spec.endpoint;
+                        // authenticated DIRECT NAT/LAN endpoint (fresh direct RX within 180s) with
+                        // stale directory metadata. Critically, check `last_direct_rx_ms` and
+                        // `!p.using_relay` (NOT `last_rx_ms`) so relayed peers ALWAYS accept newly
+                        // discovered LAN/reflexive endpoints and immediately re-probe!
+                        let has_fresh_direct_ep = !p.using_relay
+                            && p.endpoint.is_some()
+                            && p.last_direct_rx_ms > 0
+                            && now_ms().saturating_sub(p.last_direct_rx_ms) < 180_000;
+                        let mut new_candidates = spec.normalized_candidates();
+                        if has_fresh_direct_ep {
+                            if let Some(live_ep) = p.endpoint {
+                                if !new_candidates.contains(&live_ep) {
+                                    new_candidates.insert(0, live_ep);
+                                }
+                            }
+                        }
+                        let added_new_candidate = new_candidates
+                            .iter()
+                            .any(|c| !p.candidate_endpoints.contains(c));
+                        p.candidate_endpoints = new_candidates;
+                        if !has_fresh_direct_ep {
+                            let next_ep = spec.endpoint.or_else(|| p.candidate_endpoints.first().copied());
+                            if next_ep.is_some() && p.endpoint != next_ep {
+                                p.endpoint = next_ep;
+                                p.reset_punch_backoff();
+                            } else if added_new_candidate {
                                 p.reset_punch_backoff();
                             }
                         }
@@ -481,21 +519,27 @@ pub mod engine {
                     return Ok(false);
                 }
                 // Pubkey or PSK changed -> explicitly tear down old slot & construct fresh Tunn with new index!
-                // Preserve a fresh authenticated NAT/roaming endpoint across PQ PSK rekey!
-                let (preserved_ep, preserved_fresh) = self
+                // Preserve a fresh authenticated DIRECT NAT/LAN endpoint across PQ PSK rekey!
+                let (preserved_ep, preserved_fresh, preserved_candidates) = self
                     .peers_by_slot
                     .get(&existing_slot)
                     .map(|p| {
-                        let fresh = p.endpoint.is_some()
-                            && p.last_rx_ms > 0
-                            && now_ms().saturating_sub(p.last_rx_ms) < 180_000;
-                        (p.endpoint, fresh)
+                        let fresh = !p.using_relay
+                            && p.endpoint.is_some()
+                            && p.last_direct_rx_ms > 0
+                            && now_ms().saturating_sub(p.last_direct_rx_ms) < 180_000;
+                        (p.endpoint, fresh, p.candidate_endpoints.clone())
                     })
-                    .unwrap_or((None, false));
+                    .unwrap_or((None, false, Vec::new()));
                 let _ = self.remove_peer(&spec.node_id);
                 let mut updated = spec;
                 if preserved_fresh || updated.endpoint.is_none() {
                     updated.endpoint = preserved_ep;
+                }
+                for c in preserved_candidates {
+                    if !updated.candidate_endpoints.contains(&c) {
+                        updated.candidate_endpoints.push(c);
+                    }
                 }
                 return self.insert_fresh_peer(updated).map(|_| true);
             }
@@ -521,7 +565,13 @@ pub mod engine {
                 }
             });
             let psk_installed_instant = spec.preshared_key.map(|_| Instant::now());
-            let relay_ep = if spec.endpoint == self.default_relay_endpoint {
+            let candidate_endpoints = spec.normalized_candidates();
+            let primary_endpoint = spec.endpoint.or_else(|| candidate_endpoints.first().copied());
+            let relay_ep = if primary_endpoint == self.default_relay_endpoint
+                || self
+                    .default_relay_endpoint
+                    .is_some_and(|r| candidate_endpoints.contains(&r))
+            {
                 None
             } else {
                 self.default_relay_endpoint
@@ -532,7 +582,8 @@ pub mod engine {
                 pubkey: spec.pubkey,
                 pubkey_b64: general_purpose::STANDARD.encode(spec.pubkey),
                 allowed_ips: spec.allowed_ips.clone(),
-                endpoint: spec.endpoint,
+                endpoint: primary_endpoint,
+                candidate_endpoints,
                 relay_endpoint: relay_ep,
                 using_relay: false,
                 direct_tx_since_rx: None,
@@ -730,15 +781,26 @@ pub mod engine {
                         if frame.target_pubkey == local_pub {
                             if let Some(&sid) = self.slot_by_pubkey.get(&frame.sender_pubkey) {
                                 if let Some(peer) = self.peers_by_slot.get_mut(&sid) {
+                                    let was_relayed = peer.using_relay;
+                                    let was_disconnected = !peer
+                                        .tunn
+                                        .stats()
+                                        .0
+                                        .is_some_and(|age| age < Duration::from_secs(180));
                                     peer.endpoint = Some(src);
+                                    if !peer.candidate_endpoints.contains(&src) {
+                                        peer.candidate_endpoints.insert(0, src);
+                                    }
                                     peer.last_direct_rx_ms = now_ms();
                                     peer.last_direct_rx_instant = Some(Instant::now());
                                     peer.direct_tx_since_rx = None;
                                     peer.reset_punch_backoff();
-                                    if peer.using_relay {
+                                    if was_relayed {
                                         peer.using_relay = false;
                                         self.direct_upgrades =
                                             self.direct_upgrades.saturating_add(1);
+                                    }
+                                    if was_relayed || was_disconnected {
                                         // Trigger an immediate direct WireGuard handshake/keepalive
                                         if let TunnResult::WriteToNetwork(pkt) =
                                             peer.tunn.format_handshake_initiation(scratch, false)
@@ -1138,15 +1200,28 @@ pub mod engine {
                     }
                 }
 
-                // 3. Coordinated UDP hole punching & automatic direct-path recovery probe with
-                //    jittered exponential backoff (2s -> 4s -> 8s -> 16s -> 30s -> 60s)
+                // 3. Coordinated multi-candidate UDP hole punching & automatic direct-path
+                //    recovery probe with jittered exponential backoff (2s -> 4s -> 8s -> 16s -> 30s -> 60s).
+                //    Probes ALL unique candidates (LAN local_endpoint + STUN public_endpoint + static)
+                //    so same-LAN peers behind the same NAT immediately bypass hairpin drops!
                 let connected = peer
                     .tunn
                     .stats()
                     .0
                     .is_some_and(|age| age < Duration::from_secs(180));
                 if (peer.using_relay || !connected) && now_inst >= peer.next_punch_probe_at {
+                    let mut targets: Vec<SocketAddr> = Vec::new();
                     if let Some(direct_ep) = peer.endpoint {
+                        if Some(direct_ep) != peer.relay_endpoint {
+                            targets.push(direct_ep);
+                        }
+                    }
+                    for &cand in &peer.candidate_endpoints {
+                        if Some(cand) != peer.relay_endpoint && !targets.contains(&cand) {
+                            targets.push(cand);
+                        }
+                    }
+                    if !targets.is_empty() {
                         let delay = jittered_punch_backoff(peer.punch_backoff_attempt);
                         peer.punch_backoff_attempt = peer.punch_backoff_attempt.saturating_add(1);
                         peer.next_punch_probe_at = now_inst + delay;
@@ -1157,8 +1232,12 @@ pub mod engine {
                             &[],
                             &mut nxrl_buf,
                         ) {
-                            self.hole_punch_attempts = self.hole_punch_attempts.saturating_add(1);
-                            out.push((direct_ep, nxrl_buf[..n].to_vec()));
+                            let probe = nxrl_buf[..n].to_vec();
+                            for direct_ep in targets {
+                                self.hole_punch_attempts =
+                                    self.hole_punch_attempts.saturating_add(1);
+                                out.push((direct_ep, probe.clone()));
+                            }
                         }
                     }
                 }
@@ -1225,8 +1304,10 @@ pub mod engine {
                     }
                 }
 
-                // Adaptive PunchProbe deadline for relayed or disconnected peers with an endpoint
-                if (peer.using_relay || !connected) && peer.endpoint.is_some() {
+                // Adaptive PunchProbe deadline for relayed or disconnected peers with any candidate endpoint
+                if (peer.using_relay || !connected)
+                    && (peer.endpoint.is_some() || !peer.candidate_endpoints.is_empty())
+                {
                     consider(peer.next_punch_probe_at);
                 }
 
@@ -2845,6 +2926,7 @@ mod tests {
                 psk_epoch: 0,
                 kem_alg: None,
                 rotated_at_ms: 0,
+                candidate_endpoints: Vec::new(),
             })
             .unwrap();
         eng_b
@@ -2857,6 +2939,7 @@ mod tests {
                 psk_epoch: 0,
                 kem_alg: None,
                 rotated_at_ms: 0,
+                candidate_endpoints: Vec::new(),
             })
             .unwrap();
 
@@ -2916,6 +2999,7 @@ mod tests {
                 psk_epoch: 1,
                 kem_alg: Some(KemAlgorithm::XWing768),
                 rotated_at_ms: 1000,
+                candidate_endpoints: Vec::new(),
             })
             .unwrap());
         assert!(matches!(
@@ -2932,6 +3016,7 @@ mod tests {
                 psk_epoch: 1,
                 kem_alg: Some(KemAlgorithm::XWing768),
                 rotated_at_ms: 1000,
+                candidate_endpoints: Vec::new(),
             })
             .unwrap());
         run_handshake(&mut eng_a, "node-a", addr_a, &mut eng_b, "node-b", addr_b);
@@ -2996,6 +3081,7 @@ mod tests {
                 psk_epoch: 0,
                 kem_alg: None,
                 rotated_at_ms: 0,
+                candidate_endpoints: Vec::new(),
             })
             .unwrap();
         eng_r
@@ -3008,6 +3094,7 @@ mod tests {
                 psk_epoch: 0,
                 kem_alg: None,
                 rotated_at_ms: 0,
+                candidate_endpoints: Vec::new(),
             })
             .unwrap();
 
@@ -3025,6 +3112,7 @@ mod tests {
                 psk_epoch: 0,
                 kem_alg: None,
                 rotated_at_ms: 0,
+                candidate_endpoints: Vec::new(),
             })
             .unwrap();
         eng_b
@@ -3037,6 +3125,7 @@ mod tests {
                 psk_epoch: 0,
                 kem_alg: None,
                 rotated_at_ms: 0,
+                candidate_endpoints: Vec::new(),
             })
             .unwrap();
 
@@ -3206,6 +3295,7 @@ mod tests {
             psk_epoch: 0,
             kem_alg: None,
             rotated_at_ms: 0,
+            candidate_endpoints: Vec::new(),
         }).unwrap();
         eng_b.upsert_peer(WgPeerSpec {
             node_id: "a".into(),
@@ -3216,6 +3306,7 @@ mod tests {
             psk_epoch: 0,
             kem_alg: None,
             rotated_at_ms: 0,
+            candidate_endpoints: Vec::new(),
         }).unwrap();
         eng_b.upsert_peer(WgPeerSpec {
             node_id: "c".into(),
@@ -3226,6 +3317,7 @@ mod tests {
             psk_epoch: 0,
             kem_alg: None,
             rotated_at_ms: 0,
+            candidate_endpoints: Vec::new(),
         }).unwrap();
         eng_c.upsert_peer(WgPeerSpec {
             node_id: "b".into(),
@@ -3236,6 +3328,7 @@ mod tests {
             psk_epoch: 0,
             kem_alg: None,
             rotated_at_ms: 0,
+            candidate_endpoints: Vec::new(),
         }).unwrap();
         for (nid, pk, ep) in [("a", pk_a, ep_a), ("b", pk_b, ep_b), ("c", pk_c, ep_c)] {
             eng_r.upsert_peer(WgPeerSpec {
@@ -3247,6 +3340,7 @@ mod tests {
                 psk_epoch: 0,
                 kem_alg: None,
                 rotated_at_ms: 0,
+                candidate_endpoints: Vec::new(),
             }).unwrap();
         }
 
@@ -3394,6 +3488,7 @@ mod tests {
                 psk_epoch: 0,
                 kem_alg: None,
                 rotated_at_ms: 0,
+                candidate_endpoints: Vec::new(),
             })
             .unwrap();
         assert_eq!(route_calls.load(Ordering::SeqCst), 1);
@@ -3461,6 +3556,7 @@ mod tests {
                 psk_epoch: 0,
                 kem_alg: None,
                 rotated_at_ms: 0,
+                candidate_endpoints: Vec::new(),
             })
             .unwrap();
         eng_b
@@ -3473,6 +3569,7 @@ mod tests {
                 psk_epoch: 0,
                 kem_alg: None,
                 rotated_at_ms: 0,
+                candidate_endpoints: Vec::new(),
             })
             .unwrap();
 
@@ -3506,6 +3603,7 @@ mod tests {
                 psk_epoch: 0,
                 kem_alg: None,
                 rotated_at_ms: 0,
+                candidate_endpoints: Vec::new(),
             })
             .unwrap();
         assert_eq!(eng_a.peer_punch_backoff_state("node-b").unwrap().0, 0);
@@ -3530,6 +3628,199 @@ mod tests {
         assert!(
             dl.saturating_duration_since(Instant::now()) >= Duration::from_secs(3),
             "Established idle peer should schedule calm >=3s protocol timer, not 250ms polling"
+        );
+    }
+
+    #[test]
+    fn same_nat_multi_candidate_lan_upgrade_beats_hairpin_and_relayed_rx() {
+        let sk_a = [0x61u8; 32];
+        let sk_b = [0x62u8; 32];
+        let pk_a = x25519_basepoint(sk_a);
+        let pk_b = x25519_basepoint(sk_b);
+        let ip4_a = Ipv4Addr::new(100, 115, 112, 212);
+        let ip4_b = Ipv4Addr::new(100, 100, 76, 232);
+
+        let ep_relay: SocketAddr = "132.145.209.50:51820".parse().unwrap();
+        let ep_b_hairpin: SocketAddr = "65.34.174.227:11007".parse().unwrap();
+        let ep_a_lan: SocketAddr = "10.0.0.56:51820".parse().unwrap();
+        let ep_b_lan: SocketAddr = "10.0.0.184:51820".parse().unwrap();
+
+        let mut eng_a = WgPacketEngine::new(sk_a, 100);
+        let mut eng_b = WgPacketEngine::new(sk_b, 100);
+        eng_a.set_default_relay_endpoint(Some(ep_relay));
+        eng_b.set_default_relay_endpoint(Some(ep_relay));
+
+        // Initially A only knows B's hairpinned public STUN endpoint and is forced onto relay
+        eng_a
+            .upsert_peer(WgPeerSpec {
+                node_id: "galaxy-a53-v2".into(),
+                pubkey: pk_b,
+                allowed_ips: vec![IpAddr::V4(ip4_b)],
+                endpoint: Some(ep_b_hairpin),
+                candidate_endpoints: vec![ep_b_hairpin],
+                preshared_key: None,
+                psk_epoch: 0,
+                kem_alg: None,
+                rotated_at_ms: 0,
+            })
+            .unwrap();
+        eng_b
+            .upsert_peer(WgPeerSpec {
+                node_id: "aerea-dev-win".into(),
+                pubkey: pk_a,
+                allowed_ips: vec![IpAddr::V4(ip4_a)],
+                endpoint: Some(ep_a_lan),
+                candidate_endpoints: vec![ep_a_lan],
+                preshared_key: None,
+                psk_epoch: 0,
+                kem_alg: None,
+                rotated_at_ms: 0,
+            })
+            .unwrap();
+
+        // Complete a real 2-way relayed Noise handshake through `ep_relay` so A is
+        // actively `connected` + `relayed` with a fresh `last_rx_ms` (exact production state!).
+        assert!(eng_b.set_peer_using_relay("aerea-dev-win", true));
+        let mut hs_buf = [0u8; WG_SCRATCH_BUF_LEN];
+        let mut resp_buf = [0u8; WG_SCRATCH_BUF_LEN];
+        let mut ack_buf = [0u8; WG_SCRATCH_BUF_LEN];
+        let mut fin_buf = [0u8; WG_SCRATCH_BUF_LEN];
+        let (_, init_relayed) = eng_b
+            .format_handshake_for_peer("aerea-dev-win", &mut hs_buf)
+            .expect("B must emit relayed handshake initiation");
+        let resp_relayed = match eng_a.decapsulate_inbound(ep_relay, init_relayed, &mut resp_buf) {
+            InboundAction::SendUdp { dst, packet } => {
+                assert_eq!(dst, ep_relay);
+                packet.to_vec()
+            }
+            _ => panic!("A must reply to relayed handshake initiation via relay"),
+        };
+        let keepalive_relayed =
+            match eng_b.decapsulate_inbound(ep_relay, &resp_relayed, &mut ack_buf) {
+                InboundAction::SendUdp { dst, packet } => {
+                    assert_eq!(dst, ep_relay);
+                    packet.to_vec()
+                }
+                _ => panic!("B must complete relayed handshake with keepalive via relay"),
+            };
+        let _ = eng_a.decapsulate_inbound(ep_relay, &keepalive_relayed, &mut fin_buf);
+
+        // Bump punch backoff to simulate a long-running relayed session
+        let mut out = Vec::new();
+        eng_a.tick_timers(&mut out);
+        assert!(eng_a.force_peer_punch_due("galaxy-a53-v2"));
+        out.clear();
+        eng_a.tick_timers(&mut out);
+        assert_eq!(eng_a.peer_punch_backoff_state("galaxy-a53-v2").unwrap().0, 2);
+
+        let st_before = eng_a.peer_statuses();
+        assert_eq!(st_before[0].path_mode, "relayed");
+        assert!(st_before[0].last_rx_ms > 0, "relayed RX must have updated last_rx_ms");
+
+        // Now OpenRaft delivers B's newly discovered LAN endpoint alongside the public endpoint.
+        // MUST NOT be blocked by relayed `last_rx_ms`, MUST reset punch backoff, and MUST probe LAN!
+        let (primary, candidates) = crate::daemon::mesh_overlay::resolve_peer_candidate_endpoints(
+            None,
+            Some("65.34.174.227:11007"),
+            Some("10.0.0.184:51820"),
+            Some("65.34.174.227:20325"),
+            Some("10.0.0.56:51820"),
+        );
+        assert_eq!(primary, Some(ep_b_lan), "same-NAT peers MUST prefer local LAN endpoint");
+        assert_eq!(candidates, vec![ep_b_lan, ep_b_hairpin]);
+
+        eng_a
+            .upsert_peer(WgPeerSpec {
+                node_id: "galaxy-a53-v2".into(),
+                pubkey: pk_b,
+                allowed_ips: vec![IpAddr::V4(ip4_b)],
+                endpoint: primary,
+                candidate_endpoints: candidates,
+                preshared_key: None,
+                psk_epoch: 0,
+                kem_alg: None,
+                rotated_at_ms: 0,
+            })
+            .unwrap();
+        assert_eq!(
+            eng_a.peer_punch_backoff_state("galaxy-a53-v2").unwrap().0,
+            0,
+            "new LAN candidate while relayed MUST reset punch backoff immediately"
+        );
+
+        // Next timer tick probes BOTH candidates; hairpin is dropped, LAN reaches B -> PunchProbeAck!
+        out.clear();
+        eng_a.tick_timers(&mut out);
+        let probed_eps: Vec<SocketAddr> = out.iter().map(|(dst, _)| *dst).collect();
+        assert!(probed_eps.contains(&ep_b_lan), "must probe LAN candidate");
+        assert!(probed_eps.contains(&ep_b_hairpin), "must also probe public candidate");
+
+        // Deliver ONLY the LAN PunchProbe to B (router drops hairpin probe!)
+        let (_, lan_probe) = out.iter().find(|(dst, _)| *dst == ep_b_lan).unwrap();
+        let mut ack_scratch = [0u8; WG_SCRATCH_BUF_LEN];
+        let ack_pkt = match eng_b.decapsulate_inbound(ep_a_lan, lan_probe, &mut ack_scratch) {
+            InboundAction::SendUdp { dst, packet } => {
+                assert_eq!(dst, ep_a_lan);
+                packet.to_vec()
+            }
+            _ => panic!("B must answer direct LAN PunchProbe with PunchProbeAck"),
+        };
+
+        // Deliver PunchProbeAck back to A -> A upgrades immediately to direct LAN!
+        let mut upg_scratch = [0u8; WG_SCRATCH_BUF_LEN];
+        let hs_after_ack = eng_a.decapsulate_inbound(ep_b_lan, &ack_pkt, &mut upg_scratch);
+        assert!(
+            matches!(hs_after_ack, InboundAction::SendUdp { dst, .. } if dst == ep_b_lan),
+            "A must immediately initiate direct WG handshake over LAN after PunchProbeAck"
+        );
+        let st_after = eng_a.peer_statuses();
+        assert_eq!(st_after[0].path_mode, "direct");
+        assert_eq!(st_after[0].endpoint.as_deref(), Some("10.0.0.184:51820"));
+        assert!(eng_a.direct_upgrades >= 1);
+
+        // Also verify underlay IP filter rejects overlay/link-local/loopback and allows LAN/public
+        let ula = [0xfd, 0xab, 0x1d, 0x8c, 0x34, 0x8b];
+        assert!(crate::daemon::mesh_overlay::is_disallowed_underlay_ip(
+            "100.115.112.212".parse().unwrap(),
+            ula
+        ));
+        assert!(crate::daemon::mesh_overlay::is_disallowed_underlay_ip(
+            "127.0.0.1".parse().unwrap(),
+            ula
+        ));
+        assert!(crate::daemon::mesh_overlay::is_disallowed_underlay_ip(
+            "169.254.10.2".parse().unwrap(),
+            ula
+        ));
+        assert!(crate::daemon::mesh_overlay::is_disallowed_underlay_ip(
+            "fdab:1d8c:348b:89be:d55d:e186:bfc8:25e3".parse().unwrap(),
+            ula
+        ));
+        assert!(!crate::daemon::mesh_overlay::is_disallowed_underlay_ip(
+            "10.0.0.56".parse().unwrap(),
+            ula
+        ));
+        assert!(!crate::daemon::mesh_overlay::is_disallowed_underlay_ip(
+            "132.145.209.50".parse().unwrap(),
+            ula
+        ));
+
+        // Verify different-NAT WAN peers still prefer public_endpoint first while keeping local fallback
+        let (wan_primary, wan_cands) =
+            crate::daemon::mesh_overlay::resolve_peer_candidate_endpoints(
+                None,
+                Some("198.51.100.20:51820"),
+                Some("192.168.1.42:51820"),
+                Some("65.34.174.227:20325"),
+                Some("10.0.0.56:51820"),
+            );
+        assert_eq!(wan_primary, Some("198.51.100.20:51820".parse().unwrap()));
+        assert_eq!(
+            wan_cands,
+            vec![
+                "198.51.100.20:51820".parse().unwrap(),
+                "192.168.1.42:51820".parse().unwrap()
+            ]
         );
     }
 }
