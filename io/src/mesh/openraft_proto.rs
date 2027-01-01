@@ -2780,10 +2780,16 @@ pub async fn check_quorum_freshness(
                 contact_age_ms: age_ms,
             })
         }
-        other => Err(format!(
-            "Node in Raft {:?} state without quorum authority — failing closed",
-            other
-        )),
+        other => match &m.running_state {
+            Err(fatal) => Err(format!(
+                "Node in Raft {:?} state (fatal={}) without quorum authority — failing closed",
+                other, fatal
+            )),
+            Ok(()) => Err(format!(
+                "Node in Raft {:?} state without quorum authority — failing closed",
+                other
+            )),
+        },
     }
 }
 
@@ -5787,6 +5793,95 @@ mod stage4_raft_wire_tests {
         }
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn diag_install_real_oci_snap199() {
+        let oci_db_path = std::path::Path::new(
+            r"C:\Users\verno\.gemini\antigravity\brain\499a0652-f5ca-4ab2-a0fd-7f3e24f1f976\scratch\oci_state.db",
+        );
+        if !oci_db_path.exists() {
+            return;
+        }
+        let oci_db = open_raft_redb(oci_db_path).expect("open oci_state.db");
+        let mut oci_log = RedbRaftLogStore::new(oci_db.clone());
+        let log_st = oci_log.get_log_state().await.expect("oci log_state");
+        println!("OCI LOG STATE: {:?}", log_st);
+        let mut oci_sm = RedbRaftStateMachine::new(oci_db.clone(), Arc::new(RwLock::new(BTreeMap::new())));
+        let (oci_la, oci_lm) = oci_sm.applied_state().await.expect("oci applied_state");
+        println!("OCI APPLIED: {:?}, membership_log_id={:?}", oci_la, oci_lm.log_id());
+        let oci_snap = oci_sm.get_current_snapshot().await.expect("oci get_current_snapshot");
+        if let Some(ref s) = oci_snap {
+            let raw = s.snapshot.get_ref();
+            println!("OCI SNAPSHOT: id={}, last_log_id={:?}, bytes={}", s.meta.snapshot_id, s.meta.last_log_id, raw.len());
+            let parsed = VerifiedSnapshotBlob::parse_and_verify(raw);
+            println!("OCI SNAPSHOT parse_and_verify: {:?}", parsed.as_ref().map(|v| v.last_applied));
+        } else {
+            println!("OCI SNAPSHOT: NONE!");
+        }
+        let entries = oci_log.try_get_log_entries(0..1000).await.expect("oci log entries");
+        println!(
+            "OCI RAFT_LOG count={}, first={:?}, last={:?}",
+            entries.len(),
+            entries.first().map(|e| e.log_id),
+            entries.last().map(|e| e.log_id),
+        );
+        // Check contiguity of OCI RAFT_LOG!
+        for w in entries.windows(2) {
+            if w[0].log_id.index + 1 != w[1].log_id.index {
+                println!("GAP IN OCI RAFT_LOG: {} -> {}", w[0].log_id.index, w[1].log_id.index);
+            }
+        }
+        // Now test installing OCI's EXACT snapshot onto a fresh OpenRaft Learner via real `raft.install_snapshot`!
+        let tmp = std::env::temp_dir().join(format!("diag_virgin_learner_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let db5 = open_raft_redb(&tmp.join("state.db")).unwrap();
+        crate::security::ensure_security_tables(&db5).unwrap();
+        let (sk5, pk5) = nexus_db::auth::ed25519_generate_keypair();
+        let mut pks = BTreeMap::new();
+        pks.insert(5, pk5);
+        let h5 = OpenRaftDaemonHandle::start_tcp_on_shared_db(5, "127.0.0.1:0", db5.clone(), sk5, pks, 200)
+            .await
+            .expect("start learner 5");
+        let vote = oci_log.read_vote().await.unwrap().unwrap();
+        println!("OCI VOTE: {:?}", vote);
+        if let Some(s) = oci_snap {
+            let req = InstallSnapshotRequest {
+                vote,
+                meta: s.meta.clone(),
+                offset: 0,
+                data: s.snapshot.into_inner(),
+                done: true,
+            };
+            let res = h5.raft.install_snapshot(req).await;
+            println!("LEARNER 5 install_snapshot RES: {:?}", res);
+            let m = h5.raft.metrics().borrow().clone();
+            println!("LEARNER 5 METRICS AFTER SNAP: state={:?}, running={:?}, la={:?}", m.state, m.running_state, m.last_applied);
+            // Now replay ALL OCI entries after snapshot via AppendEntries!
+            let snap_idx = s.meta.last_log_id.unwrap().index;
+            let after: Vec<_> = entries.into_iter().filter(|e| e.log_id.index > snap_idx).collect();
+            let mut prev = s.meta.last_log_id;
+            for chunk in after.chunks(16) {
+                let last_in_chunk = chunk.last().unwrap().log_id;
+                let ae = AppendEntriesRequest {
+                    vote,
+                    prev_log_id: prev,
+                    entries: chunk.to_vec(),
+                    leader_commit: oci_la,
+                };
+                let ae_res = h5.raft.append_entries(ae).await;
+                if !matches!(ae_res, Ok(AppendEntriesResponse::Success)) {
+                    println!("LEARNER 5 AE FAILED at prev={:?}: {:?}", prev, ae_res);
+                    break;
+                }
+                prev = Some(last_in_chunk);
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let m2 = h5.raft.metrics().borrow().clone();
+            println!("LEARNER 5 METRICS AFTER AE: state={:?}, running={:?}, la={:?}", m2.state, m2.running_state, m2.last_applied);
+        }
+        h5.shutdown().await;
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

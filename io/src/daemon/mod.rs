@@ -1657,6 +1657,8 @@ async fn api_health(req: &mut Request, depot: &mut Depot, res: &mut Response) {
         "node_id": st.node_id,
         "raft_node_id": st.raft_node_id,
         "raft_state": format!("{:?}", m.state),
+        "raft_running_ok": m.running_state.is_ok(),
+        "raft_fatal_error": m.running_state.as_ref().err().map(|e| e.to_string()),
         "raft_leader": m.current_leader,
         "raft_term": m.current_term,
         "last_applied": m.last_applied.map(|l| l.index).unwrap_or(0),

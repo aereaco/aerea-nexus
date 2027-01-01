@@ -1044,6 +1044,22 @@ class NexusHostActivity : Activity() {
             val cfgObj = JSONObject(cfgFile.readText(Charsets.UTF_8))
             val nodeId = cfgObj.optString("node_id", "mobile-node")
 
+            // When re-importing a profile for the SAME node_id (e.g. rotating TLS certs / ca.crt),
+            // preserve existing runtime state (`state.db`, `nexus.db`, `overlay_psks.json`, `cas`)
+            // unless explicitly supplied in the ZIP so a live OpenRaft Learner never reverts its log.
+            val oldCfgFile = File(targetDir, "mesh-config.json")
+            val sameNodeId = try {
+                oldCfgFile.isFile && JSONObject(oldCfgFile.readText(Charsets.UTF_8)).optString("node_id", "") == nodeId
+            } catch (_: Exception) {
+                false
+            }
+            val dataSubdirRel = run {
+                val rawDataDir = cfgObj.optString("data_dir", "").replace('\\', '/').trimEnd('/')
+                val marker = "/nexus-mesh/"
+                val idx = rawDataDir.indexOf(marker)
+                if (idx >= 0) rawDataDir.substring(idx + marker.length) else "data"
+            }
+
             if (backupDir.exists()) backupDir.deleteRecursively()
             if (targetDir.exists() && !targetDir.renameTo(backupDir)) {
                 throw IllegalStateException("Failed staging existing mesh directory")
@@ -1052,11 +1068,29 @@ class NexusHostActivity : Activity() {
                 if (backupDir.exists()) backupDir.renameTo(targetDir)
                 throw IllegalStateException("Failed activating imported mesh profile")
             }
+            if (sameNodeId && dataSubdirRel.isNotEmpty() && !dataSubdirRel.contains("..")) {
+                val oldDataDir = File(backupDir, dataSubdirRel)
+                val newDataDir = File(targetDir, dataSubdirRel)
+                if (oldDataDir.isDirectory) {
+                    newDataDir.mkdirs()
+                    for (name in listOf("state.db", "nexus.db", "overlay_psks.json", "cas")) {
+                        val src = File(oldDataDir, name)
+                        val dst = File(newDataDir, name)
+                        if (src.exists() && !dst.exists()) {
+                            src.renameTo(dst)
+                        }
+                    }
+                }
+            }
             if (backupDir.exists()) backupDir.deleteRecursively()
 
             pushProfileImportResult(
                 true,
-                "Imported mesh profile '$nodeId' ($entryCount entries). Tap Connect Mesh VPN to join!"
+                if (sameNodeId) {
+                    "Updated mesh profile '$nodeId' ($entryCount entries, preserved Raft/DB state). Tap Connect Mesh VPN to resume!"
+                } else {
+                    "Imported mesh profile '$nodeId' ($entryCount entries). Tap Connect Mesh VPN to join!"
+                }
             )
         } catch (e: Exception) {
             Log.e("NexusHost", "Mesh profile ZIP import failed: ${e.message}", e)
