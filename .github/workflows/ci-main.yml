@@ -184,7 +184,7 @@ jobs:
             fi
             CERT_INFO="$("${APKSIGNER}" verify --print-certs "$APK")"
             echo "$CERT_INFO"
-            ACTUAL_ANDROID_SHA256="$(echo "$CERT_INFO" | awk -F'SHA-256 digest:' '/Signer #1 certificate SHA-256 digest:/ {gsub(/[^0-9a-fA-F]/, "", $2); print tolower($2); exit}')"
+            ACTUAL_ANDROID_SHA256="$(echo "$CERT_INFO" | awk -F'SHA-256 digest:' '/certificate SHA-256 digest:/ {gsub(/[^0-9a-fA-F]/, "", $2); print tolower($2); exit}')"
             if [[ "${ACTUAL_ANDROID_SHA256}" != "${EXPECTED_ANDROID_SHA256}" ]]; then
               echo "::error::Android Release APK SHA-256 certificate mismatch! expected=${EXPECTED_ANDROID_SHA256} actual=${ACTUAL_ANDROID_SHA256:-<missing>}"
               exit 1

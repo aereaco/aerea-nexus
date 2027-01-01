@@ -2218,21 +2218,22 @@ mod tests {
             ])]
         );
 
-        // 4. Persisted HNSW Graph save/load in storage
+        // 4. Persisted HNSW Graph atomic NXHN v2 save/load in storage
         let mut hnsw = crate::vector_hnsw::HnswIndex::new(crate::parser::VectorMetric::Cosine, 8, 32);
-        hnsw.insert("v1".into(), vec![1.0, 0.0]);
-        hnsw.insert("v2".into(), vec![0.0, 1.0]);
-        hnsw.save_to_storage(db.storage.as_ref(), "wave", "main", "emb", "idx_v")
-            .unwrap();
-        let loaded = crate::vector_hnsw::HnswIndex::load_from_storage(
-            db.storage.as_ref(),
-            "wave",
-            "main",
-            "emb",
-            "idx_v",
-        )
-        .unwrap()
-        .unwrap();
+        let d1 = hnsw.upsert("v1".into(), vec![1.0, 0.0]);
+        let (ops1, _) = hnsw.build_persist_ops("wave", "main", "emb", "idx_v", &d1, None);
+        db.storage.apply_batch(ops1).unwrap();
+        let d2 = hnsw.upsert("v2".into(), vec![0.0, 1.0]);
+        let (ops2, _) = hnsw.build_persist_ops("wave", "main", "emb", "idx_v", &d2, None);
+        db.storage.apply_batch(ops2).unwrap();
+        let idx_pfx = crate::vector_hnsw::HnswIndex::index_prefix("wave", "main", "emb", "idx_v");
+        let persisted_entries = db.storage.scan_prefix(&idx_pfx).unwrap();
+        let loaded = match crate::vector_hnsw::HnswIndex::load_from_entries(&idx_pfx, &persisted_entries)
+            .unwrap()
+        {
+            crate::vector_hnsw::HnswLoadOutcome::LoadedV2(idx) => idx,
+            other => panic!("Expected LoadedV2 HNSW index, got {:?}", other),
+        };
         let knn = loaded.search_knn(&[0.95, 0.05], 1, 16);
         assert_eq!(knn[0].0, "v1");
 
