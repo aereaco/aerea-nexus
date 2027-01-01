@@ -74,7 +74,8 @@ export type TimerExecutor = (
   wait: number,
   el: HTMLElement,
   record: TimerRecord,
-  map: Map<string, TimerRecord>
+  map: Map<string, TimerRecord>,
+  event?: Event
 ) => void;
 
 /**
@@ -159,7 +160,7 @@ export function createTimerModifier(
         return (e: Event) => {
           const map = getTimerMap(el);
           const rec = map.get(name) || { timer: null };
-          executor(() => payload(e), wait, el, rec, map);
+          executor(() => payload(e), wait, el, rec, map, e);
         };
       }
 

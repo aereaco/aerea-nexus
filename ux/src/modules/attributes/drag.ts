@@ -16,7 +16,7 @@ const sortOldIndices = (arr: any[] | undefined, desc = false) =>
 const cloneDragItem = (item: any, isClone: boolean) =>
   isClone ? { ...item, id: `${item.id}-clone-${Date.now()}-${Math.random().toString(36).slice(2, 7)}` } : item;
 
-const DRAG_CSS = `:is([data-drag-item],[data-drag]:not([data-drag*="{"]):not([data-drag*="="]):not([data-drag-container])){user-select:none;-webkit-user-select:none;touch-action:none;&:not([data-drag-handle]){cursor:grab;&:active{cursor:grabbing}}}:is([data-drag-handle],.handle){cursor:grab;touch-action:none;&:active{cursor:grabbing}}[data-drag-nodrag]{cursor:default!important;touch-action:auto!important;pointer-events:auto!important}.draggable-drag,.drag-active{opacity:1!important;box-shadow:0 25px 50px -12px rgba(0,0,0,.35)!important;transform:scale(1.03)!important;cursor:grabbing!important;z-index:9999!important;pointer-events:none!important}.draggable-ghost,.drag-ghost{opacity:.4!important;pointer-events:none!important;border:2px dashed color-mix(in srgb,currentColor 25%,transparent)!important;background:color-mix(in srgb,currentColor 10%,transparent)!important}.draggable-chosen,.drag-chosen{cursor:grabbing!important;opacity:.85}.draggable-selected,[data-drag-item].selected{outline:2px solid var(--color-primary,#3b82f6)!important;outline-offset:2px!important}.draggable-swap-highlight{outline:2px dashed var(--color-warning,#f59e0b)!important;outline-offset:2px!important;transition:outline .15s!important}`;
+const DRAG_CSS = `:is([data-drag-item],[data-drag]:not([data-drag*="{"]):not([data-drag*="="]):not([data-drag-container])){user-select:none;-webkit-user-select:none;touch-action:none;&:not([data-drag-handle]){cursor:grab;&:active{cursor:grabbing}}}@media (pointer:coarse){:is([data-drag-item],[data-drag]:not([data-drag*="{"]):not([data-drag*="="]):not([data-drag-container])):not([data-drag-handle]){touch-action:manipulation}}:is([data-drag-handle],.handle){cursor:grab;touch-action:none;&:active{cursor:grabbing}}[data-drag-nodrag]{cursor:default!important;touch-action:auto!important;pointer-events:auto!important}.draggable-drag,.drag-active{opacity:1!important;box-shadow:0 25px 50px -12px rgba(0,0,0,.35)!important;transform:scale(1.03)!important;cursor:grabbing!important;z-index:9999!important;pointer-events:none!important}.draggable-ghost,.drag-ghost{opacity:.4!important;pointer-events:none!important;border:2px dashed color-mix(in srgb,currentColor 25%,transparent)!important;background:color-mix(in srgb,currentColor 10%,transparent)!important}.draggable-chosen,.drag-chosen{cursor:grabbing!important;opacity:.85}.draggable-selected,[data-drag-item].selected{outline:2px solid var(--color-primary,#3b82f6)!important;outline-offset:2px!important}.draggable-swap-highlight{outline:2px dashed var(--color-warning,#f59e0b)!important;outline-offset:2px!important;transition:outline .15s!important}`;
 
 const dragSheetRef: { sheet: CSSStyleSheet | null } = { sheet: null };
 
@@ -230,7 +230,7 @@ export class Draggable {
   }
 
   private _onPointerDown(e: PointerEvent) {
-    if (e.button !== 0) return; // Only left click
+    if (e.button !== 0 || e.isPrimary === false) return; // Primary pointer left-click / primary touch only
     if (Draggable.active) return;
 
     const target = e.target as HTMLElement;
@@ -253,6 +253,10 @@ export class Draggable {
 
     // Handle Selector
     const itemHasHandle = dragEl.querySelector('[data-drag-handle]');
+    const onExplicitHandle = Boolean(
+      (this.options.handle && target.closest(this.options.handle)) ||
+      (itemHasHandle && target.closest('[data-drag-handle]'))
+    );
     if (this.options.handle) {
       if (!target.closest(this.options.handle)) return;
     } else if (itemHasHandle) {
@@ -275,7 +279,11 @@ export class Draggable {
       return;
     }
 
-    e.preventDefault();
+    // On touch pointers WITHOUT an explicit drag handle, allow native tap/click and
+    // native touch scrolling (browser fires `pointercancel` if a scroll begins).
+    if (e.pointerType !== 'touch' || onExplicitHandle) {
+      e.preventDefault();
+    }
     e.stopPropagation();
 
     this.dragEl = dragEl;
@@ -283,9 +291,7 @@ export class Draggable {
     this.dragStarted = false;
 
     // Apply the chosen highlight immediately on press so touch/mouse/pen all get
-    // instant feedback before the drag threshold is crossed. This is engine-driven
-    // (not native :active, which preventDefault suppresses on touch). Removed in
-    // _onPointerUp for both the drag and plain-tap paths.
+    // instant feedback before the drag threshold is crossed. Removed in _onPointerUp.
     this.dragEl.classList.add(this.options.chosenClass!);
 
     document.addEventListener('pointermove', this._pointerMoveBound);
@@ -295,6 +301,7 @@ export class Draggable {
 
   private _onPointerMove(e: PointerEvent) {
     if (!this.tapEvt || !this.dragEl) return;
+    if (e.pointerId !== this.tapEvt.pointerId) return;
 
     // Cursor delta drives both the drag-start threshold and the ghost transform.
     // Everything here is in CSS pixels (clientX/Y and getBoundingClientRect share
@@ -303,7 +310,7 @@ export class Draggable {
     const dy = e.clientY - this.tapEvt.clientY;
 
     if (!this.dragStarted) {
-      const threshold = e.pointerType === 'touch' ? 8 : 3;
+      const threshold = e.pointerType === 'touch' ? 10 : 3;
       if (Math.sqrt(dx * dx + dy * dy) > threshold) {
         this._startDrag(e);
       }
@@ -571,7 +578,9 @@ export class Draggable {
   }
 
   private _onPointerUp(e: PointerEvent) {
+    if (this.tapEvt && e.pointerId !== this.tapEvt.pointerId) return;
     this._cleanupDragListeners();
+    const isCancelled = e.type === 'pointercancel';
     const swapTarget = this._swapHighlightTarget;
     this._clearSwapHighlight();
 
@@ -690,8 +699,8 @@ export class Draggable {
         if (this.options.multiDrag) {
           this.multiDragElements = [];
         }
-      } else {
-        // A simple tap/click occurred without dragging: toggle selection!
+      } else if (!isCancelled) {
+        // A simple tap/click occurred without dragging (not a cancelled touch scroll): toggle selection!
         if (this.options.multiDrag) {
           const stack = getDataStack(this.dragEl);
           const scope = stack.find(s => s && 'item' in s && s.item && typeof s.item === 'object') as any;

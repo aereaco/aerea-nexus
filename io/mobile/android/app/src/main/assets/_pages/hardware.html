@@ -1,0 +1,108 @@
+<head>
+  <title>Hardware &amp; Consent</title>
+  <meta name="route" content="/hardware">
+  <meta name="icon" content="material-symbols-light:memory-alt-outline">
+</head>
+
+<div class="flex flex-col gap-4 max-w-3xl mx-auto w-full"
+  data-signal="{
+    initialized: false,
+    loading: true,
+    platformCaps: null,
+    devices: [],
+    consents: [],
+    error: '',
+    refresh: async () => {
+      loading = true;
+      error = '';
+      try {
+        if (!window.nexusNative?.callJson) {
+          error = 'Waiting for native NXHB v1 bridge...';
+          return;
+        }
+        const [capResp, devResp, cCam, cAud, cSen, cBus] = await Promise.all([
+          window.nexusNative.callJson(2, {}),
+          window.nexusNative.callJson(6, {}),
+          window.nexusNative.callJson(7, { capability: 'hw.camera' }),
+          window.nexusNative.callJson(7, { capability: 'hw.audio' }),
+          window.nexusNative.callJson(7, { capability: 'hw.sensor' }),
+          window.nexusNative.callJson(7, { capability: 'hw.bus' })
+        ]);
+        platformCaps = capResp?.data?.data || capResp?.data || null;
+        devices = devResp?.data?.data?.devices || [];
+        consents = [cCam?.data, cAud?.data, cSen?.data, cBus?.data].filter(Boolean);
+      } catch (e) {
+        error = String(e?.message || e);
+      } finally {
+        loading = false;
+      }
+    }
+  }"
+  data-effect="if (!initialized) { initialized = true; refresh(); }"
+  data-on-nexus-native-ready_window="refresh()">
+
+  <div class="flex items-center justify-between">
+    <h1 class="text-lg font-bold">Hardware Fabric &amp; OS Consent</h1>
+    <button type="button" class="btn btn-ghost btn-sm border border-base-content/15 min-h-11"
+      data-on-click="refresh()">
+      <iconify-icon icon="material-symbols-light:refresh" class="text-lg"
+        data-class="{ 'animate-spin': loading }"></iconify-icon>
+      <span>Refresh</span>
+    </button>
+  </div>
+
+  <div data-show="error" class="alert alert-warning text-xs py-2" data-bind="error"></div>
+
+  <!-- Live OS Consent Matrix -->
+  <div class="card bg-base-200/80 border border-base-content/10 shadow-md">
+    <div class="card-body p-4 sm:p-5 gap-3">
+      <h2 class="text-sm font-semibold">Live OS Permission State (`CheckConsent` Opcode 7)</h2>
+      <div class="grid grid-cols-2 gap-2">
+        <template data-for="c in consents" data-key="c.capability">
+          <div class="bg-base-300/60 rounded-xl p-3 flex items-center justify-between gap-2">
+            <span class="font-mono text-xs" data-bind="c.capability"></span>
+            <span class="badge badge-xs font-mono"
+              data-class="{ 'badge-success': c.consent === 'Granted', 'badge-error': c.consent === 'Denied', 'badge-ghost': c.consent !== 'Granted' && c.consent !== 'Denied' }"
+              data-bind="c.consent"></span>
+          </div>
+        </template>
+      </div>
+    </div>
+  </div>
+
+  <!-- Platform Adapter Info -->
+  <div class="card bg-base-200/80 border border-base-content/10 shadow-md" data-show="platformCaps">
+    <div class="card-body p-4 sm:p-5 gap-2">
+      <h2 class="text-sm font-semibold">Authoritative Platform Adapter (`Opcode 2`)</h2>
+      <div class="grid grid-cols-2 gap-2 text-xs font-mono">
+        <div class="bg-base-300/60 rounded-lg p-2.5">
+          <div class="opacity-60">Adapter ID</div>
+          <div data-bind="platformCaps?.adapter_id || '—'"></div>
+        </div>
+        <div class="bg-base-300/60 rounded-lg p-2.5">
+          <div class="opacity-60">Lifecycle</div>
+          <div data-bind="platformCaps?.lifecycle_state || '—'"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Local Discovered Peripherals -->
+  <div class="card bg-base-200/80 border border-base-content/10 shadow-md">
+    <div class="card-body p-4 sm:p-5 gap-3">
+      <h2 class="text-sm font-semibold">Local Peripherals (`ListPeripherals` Opcode 6)</h2>
+      <div data-show="devices.length === 0" class="text-xs opacity-60 py-2">No peripherals reported.</div>
+      <div class="flex flex-col gap-2" data-show="devices.length > 0">
+        <template data-for="dev in devices" data-key="dev.id">
+          <div class="bg-base-300/60 rounded-xl p-3 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="font-semibold text-sm truncate" data-bind="dev.name || dev.id"></div>
+              <div class="text-xs font-mono opacity-60 truncate" data-bind="dev.id"></div>
+            </div>
+            <span class="badge badge-sm badge-outline font-mono shrink-0" data-bind="dev.class || 'device'"></span>
+          </div>
+        </template>
+      </div>
+    </div>
+  </div>
+</div>

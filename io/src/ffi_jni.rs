@@ -20,13 +20,15 @@ use once_cell::sync::OnceCell;
 use std::collections::BTreeMap;
 use std::ffi::{c_void, CString};
 use std::os::raw::c_char;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::ffi::{
     dispatch_host_binary_frame, nexus_host_abi_version, nexus_host_init,
     nexus_host_notify_lifecycle, nexus_host_register_adapter, nexus_host_shutdown,
-    prepare_embedded_overlay_identity, stop_embedded_mesh_node, update_embedded_mobile_resources,
-    HostAbiStatus, NexusPlatformAdapterVTable, NEXUS_HOST_ABI_VERSION,
+    nexus_host_unregister_adapter, prepare_embedded_overlay_identity, stop_embedded_mesh_node,
+    update_embedded_mobile_resources, HostAbiStatus, NexusPlatformAdapterVTable,
+    NEXUS_HOST_ABI_VERSION,
 };
 
 pub type JBoolean = u8;
@@ -273,10 +275,56 @@ struct JniAdapterState {
 unsafe impl Send for JniAdapterState {}
 unsafe impl Sync for JniAdapterState {}
 
-static JNI_ADAPTERS: OnceCell<Mutex<BTreeMap<u64, Box<JniAdapterState>>>> = OnceCell::new();
+impl Drop for JniAdapterState {
+    fn drop(&mut self) {
+        if self.global_adapter.is_null() {
+            return;
+        }
+        unsafe {
+            if let Some(env) = attach_env(self.vm) {
+                if let Some(del_ptr) = jni_slot(env, JNI_SLOT_DELETE_GLOBAL_REF) {
+                    let del: DeleteGlobalRefFn = std::mem::transmute(del_ptr);
+                    del(env, self.global_adapter);
+                }
+            }
+        }
+        self.global_adapter = std::ptr::null_mut();
+    }
+}
 
-fn jni_adapters_map() -> &'static Mutex<BTreeMap<u64, Box<JniAdapterState>>> {
-    JNI_ADAPTERS.get_or_init(|| Mutex::new(BTreeMap::new()))
+struct JniAdapterRegistry {
+    by_id: BTreeMap<u64, Arc<JniAdapterState>>,
+    handle_to_id: BTreeMap<u64, u64>,
+}
+
+static NEXT_JNI_ADAPTER_ID: AtomicU64 = AtomicU64::new(1);
+static JNI_ADAPTERS: OnceCell<Mutex<JniAdapterRegistry>> = OnceCell::new();
+/// Stages oversized `hostDispatchDirectBuffer` responses by host handle so Kotlin can retrieve
+/// the already-computed response without re-executing `dispatch_host_binary_frame` a second time.
+static PENDING_DIRECT_RESPONSES: OnceCell<Mutex<BTreeMap<u64, Vec<u8>>>> = OnceCell::new();
+
+fn jni_adapters_registry() -> &'static Mutex<JniAdapterRegistry> {
+    JNI_ADAPTERS.get_or_init(|| {
+        Mutex::new(JniAdapterRegistry {
+            by_id: BTreeMap::new(),
+            handle_to_id: BTreeMap::new(),
+        })
+    })
+}
+
+fn pending_direct_responses() -> &'static Mutex<BTreeMap<u64, Vec<u8>>> {
+    PENDING_DIRECT_RESPONSES.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+fn clone_jni_adapter_by_user_data(user_data: *mut c_void) -> Option<Arc<JniAdapterState>> {
+    let adapter_id = user_data as usize as u64;
+    if adapter_id == 0 {
+        return None;
+    }
+    jni_adapters_registry()
+        .lock()
+        .ok()
+        .and_then(|reg| reg.by_id.get(&adapter_id).cloned())
 }
 
 unsafe extern "C" fn jni_cb_invoke_native(
@@ -288,10 +336,15 @@ unsafe extern "C" fn jni_cb_invoke_native(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if user_data.is_null() || op_ptr.is_null() {
+    if op_ptr.is_null() {
         return -1;
     }
-    let st = &*(user_data as *const JniAdapterState);
+    // Clone `Arc<JniAdapterState>` under the registry lock and drop the lock before entering JNI:
+    // even if another thread replaces/unregisters the adapter concurrently, the `GlobalRef` stays
+    // alive until this callback finishes (zero UAF possible).
+    let Some(st) = clone_jni_adapter_by_user_data(user_data) else {
+        return -1;
+    };
     let Some(mid) = st.m_invoke else {
         return -2;
     };
@@ -338,10 +391,12 @@ unsafe extern "C" fn jni_cb_check_consent(
     cap_ptr: *const u8,
     cap_len: usize,
 ) -> u32 {
-    if user_data.is_null() || cap_ptr.is_null() {
+    if cap_ptr.is_null() {
         return 0;
     }
-    let st = &*(user_data as *const JniAdapterState);
+    let Some(st) = clone_jni_adapter_by_user_data(user_data) else {
+        return 0;
+    };
     let Some(mid) = st.m_check_consent else {
         return 0;
     };
@@ -375,10 +430,12 @@ unsafe extern "C" fn jni_cb_request_consent(
     reason_ptr: *const u8,
     reason_len: usize,
 ) -> u32 {
-    if user_data.is_null() || cap_ptr.is_null() {
+    if cap_ptr.is_null() {
         return 0;
     }
-    let st = &*(user_data as *const JniAdapterState);
+    let Some(st) = clone_jni_adapter_by_user_data(user_data) else {
+        return 0;
+    };
     let Some(mid) = st.m_request_consent else {
         return 0;
     };
@@ -516,14 +573,24 @@ pub unsafe extern "system" fn Java_io_aerea_nexus_host_NexusNativeAbi_hostRegist
     );
     delete_local_ref(env, clazz);
 
-    let mut boxed = Box::new(JniAdapterState {
+    let adapter_id = NEXT_JNI_ADAPTER_ID.fetch_add(1, Ordering::AcqRel);
+    let state = Arc::new(JniAdapterState {
         vm,
         global_adapter,
         m_invoke,
         m_check_consent: m_check,
         m_request_consent: m_req,
     });
-    let user_data_ptr = (&mut *boxed as *mut JniAdapterState) as *mut c_void;
+    // Publish into registry BEFORE registering vtable so immediate callbacks always resolve `adapter_id`.
+    let prev_adapter_arc = {
+        let Ok(mut reg) = jni_adapters_registry().lock() else {
+            drop(state);
+            return HostAbiStatus::InternalError as JInt;
+        };
+        reg.by_id.insert(adapter_id, state.clone());
+        let old_id = reg.handle_to_id.insert(handle as u64, adapter_id);
+        old_id.and_then(|oid| reg.by_id.remove(&oid))
+    };
 
     let adapter_name = b"android-jni-host";
     let vtable = NexusPlatformAdapterVTable {
@@ -531,26 +598,48 @@ pub unsafe extern "system" fn Java_io_aerea_nexus_host_NexusNativeAbi_hostRegist
         target_platform: 3, // TargetPlatform::Android
         adapter_name_ptr: adapter_name.as_ptr(),
         adapter_name_len: adapter_name.len(),
-        user_data: user_data_ptr,
+        user_data: adapter_id as usize as *mut c_void,
         invoke_native: Some(jni_cb_invoke_native),
         check_consent: Some(jni_cb_check_consent),
         request_consent: Some(jni_cb_request_consent),
         free_result: Some(jni_cb_free_result),
     };
     let rc = nexus_host_register_adapter(handle as u64, vtable);
-    if rc == HostAbiStatus::Ok as i32 {
-        if let Ok(mut map) = jni_adapters_map().lock() {
-            if let Some(old) = map.insert(handle as u64, boxed) {
-                if let Some(del_ptr) = jni_slot(env, JNI_SLOT_DELETE_GLOBAL_REF) {
-                    let del: DeleteGlobalRefFn = std::mem::transmute(del_ptr);
-                    del(env, old.global_adapter);
-                }
+    if rc != HostAbiStatus::Ok as i32 {
+        if let Ok(mut reg) = jni_adapters_registry().lock() {
+            if reg.handle_to_id.get(&(handle as u64)).copied() == Some(adapter_id) {
+                reg.handle_to_id.remove(&(handle as u64));
             }
+            reg.by_id.remove(&adapter_id);
         }
-    } else if let Some(del_ptr) = jni_slot(env, JNI_SLOT_DELETE_GLOBAL_REF) {
-        let del: DeleteGlobalRefFn = std::mem::transmute(del_ptr);
-        del(env, boxed.global_adapter);
     }
+    // Dropping `prev_adapter_arc` outside the lock safely invokes `DeleteGlobalRef` only once
+    // all in-flight callbacks referencing the prior adapter have returned.
+    drop(prev_adapter_arc);
+    rc
+}
+
+/// Detach a previously registered Kotlin/Java platform adapter (e.g., on `Activity.onDestroy()`)
+/// so the destroyed Activity/WebView `GlobalRef` is released while keeping the background
+/// `HostSession` and embedded mesh daemon alive.
+///
+/// `io.aerea.nexus.host.NexusNativeAbi.hostUnregisterAdapter(handle: Long) -> Int`
+#[no_mangle]
+pub unsafe extern "system" fn Java_io_aerea_nexus_host_NexusNativeAbi_hostUnregisterAdapter(
+    _env: JniEnvPtr,
+    _class: JClass,
+    handle: JLong,
+) -> JInt {
+    if handle <= 0 {
+        return HostAbiStatus::InvalidHandle as JInt;
+    }
+    let rc = nexus_host_unregister_adapter(handle as u64);
+    let removed = jni_adapters_registry().lock().ok().and_then(|mut reg| {
+        reg.handle_to_id
+            .remove(&(handle as u64))
+            .and_then(|aid| reg.by_id.remove(&aid))
+    });
+    drop(removed);
     rc
 }
 
@@ -623,16 +712,43 @@ pub unsafe extern "system" fn Java_io_aerea_nexus_host_NexusNativeAbi_hostDispat
     let req_slice = std::slice::from_raw_parts(req_addr, req_len as usize);
     let resp_bytes = dispatch_host_binary_frame(handle as u64, req_slice);
     if resp_bytes.len() > resp_cap as usize {
-        return -(resp_bytes.len().min(i32::MAX as usize) as JInt);
+        let required = resp_bytes.len().min(i32::MAX as usize) as JInt;
+        if let Ok(mut map) = pending_direct_responses().lock() {
+            map.insert(handle as u64, resp_bytes);
+        }
+        return -required;
     }
     std::ptr::copy_nonoverlapping(resp_bytes.as_ptr(), resp_addr, resp_bytes.len());
     resp_bytes.len() as JInt
 }
 
+/// Retrieve an oversized response staged by `hostDispatchDirectBuffer` when it returned
+/// `-required_len`, avoiding double-execution of mutating opcodes.
+///
+/// `io.aerea.nexus.host.NexusNativeAbi.hostTakePendingDirectResponse(handle: Long) -> ByteArray`
+#[no_mangle]
+pub unsafe extern "system" fn Java_io_aerea_nexus_host_NexusNativeAbi_hostTakePendingDirectResponse(
+    env: JniEnvPtr,
+    _class: JClass,
+    handle: JLong,
+) -> JByteArray {
+    if handle <= 0 {
+        return std::ptr::null_mut();
+    }
+    let staged = pending_direct_responses()
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(&(handle as u64)));
+    match staged {
+        Some(bytes) => copy_to_jbyte_array(env, &bytes),
+        None => std::ptr::null_mut(),
+    }
+}
+
 /// `io.aerea.nexus.host.NexusNativeAbi.hostShutdown(handle: Long) -> Int`
 #[no_mangle]
 pub unsafe extern "system" fn Java_io_aerea_nexus_host_NexusNativeAbi_hostShutdown(
-    env: JniEnvPtr,
+    _env: JniEnvPtr,
     _class: JClass,
     handle: JLong,
 ) -> JInt {
@@ -640,13 +756,14 @@ pub unsafe extern "system" fn Java_io_aerea_nexus_host_NexusNativeAbi_hostShutdo
         return HostAbiStatus::InvalidHandle as JInt;
     }
     let rc = nexus_host_shutdown(handle as u64);
-    if let Ok(mut map) = jni_adapters_map().lock() {
-        if let Some(old) = map.remove(&(handle as u64)) {
-            if let Some(del_ptr) = jni_slot(env, JNI_SLOT_DELETE_GLOBAL_REF) {
-                let del: DeleteGlobalRefFn = std::mem::transmute(del_ptr);
-                del(env, old.global_adapter);
-            }
-        }
+    let removed = jni_adapters_registry().lock().ok().and_then(|mut reg| {
+        reg.handle_to_id
+            .remove(&(handle as u64))
+            .and_then(|aid| reg.by_id.remove(&aid))
+    });
+    drop(removed);
+    if let Ok(mut pending) = pending_direct_responses().lock() {
+        pending.remove(&(handle as u64));
     }
     rc
 }

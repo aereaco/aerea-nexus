@@ -26,6 +26,8 @@ import { getContainerSignal, dispose as disposeContainer } from '../src/modules/
 import { parseMarkdown } from '../src/modules/attributes/markdown.ts';
 import { resolveScopeProvider, hasScopeProvider } from '../src/engine/scope.ts';
 import { ModuleCoordinator } from '../src/engine/modules.ts';
+import { trackPointerDrag } from '../src/engine/utils/pointer.ts';
+import { zoomModifier } from '../src/modules/modifiers/zoom.ts';
 import { createRuntimeStub } from './test_helpers.ts';
 
 Deno.test('UX-B1: attachObserver enforces strictly one observer across nested roots', () => {
@@ -319,4 +321,102 @@ Deno.test('UX-B2: parseMarkdown escapes raw HTML/XSS in prose while preserving G
   assertEquals(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), true);
   assertEquals(html.includes('nexus-alert-note'), true);
   assertEquals(html.includes('&lt;a&gt;'), true);
+});
+
+Deno.test('Touch: trackPointerDrag filters secondary pointers and unrelated pointerId events', () => {
+  const listeners = new Map<string, Set<EventListener>>();
+  const winListeners = new Map<string, Set<EventListener>>();
+  const origAdd = globalThis.addEventListener;
+  const origRemove = globalThis.removeEventListener;
+  globalThis.addEventListener = ((type: string, fn: EventListener) => {
+    if (!winListeners.has(type)) winListeners.set(type, new Set());
+    winListeners.get(type)!.add(fn);
+  }) as any;
+  globalThis.removeEventListener = ((type: string, fn: EventListener) => {
+    winListeners.get(type)?.delete(fn);
+  }) as any;
+
+  const mockEl: any = {
+    addEventListener: (t: string, fn: EventListener) => {
+      if (!listeners.has(t)) listeners.set(t, new Set());
+      listeners.get(t)!.add(fn);
+    },
+    removeEventListener: (t: string, fn: EventListener) => listeners.get(t)?.delete(fn),
+    setPointerCapture: () => {},
+    releasePointerCapture: () => {},
+  };
+
+  const moves: number[] = [];
+  let ends = 0;
+  const cleanup = trackPointerDrag(mockEl, {
+    capture: true,
+    onMove: (_e, d) => moves.push(d.dx),
+    onEnd: () => { ends++; },
+  });
+
+  try {
+    const emitEl = (t: string, ev: any) => listeners.get(t)?.forEach((fn) => fn(ev));
+    const emitWin = (t: string, ev: any) => winListeners.get(t)?.forEach((fn) => fn(ev));
+
+    // Secondary pointer down must be ignored
+    emitEl('pointerdown', { pointerId: 99, isPrimary: false, clientX: 50, clientY: 50 });
+    assertEquals(winListeners.get('pointermove')?.size || 0, 0);
+
+    // Primary pointer down begins tracking pointerId=1
+    emitEl('pointerdown', { pointerId: 1, isPrimary: true, clientX: 100, clientY: 100 });
+    // Unrelated pointerId=2 move & up must be ignored
+    emitWin('pointermove', { pointerId: 2, clientX: 300, clientY: 100 });
+    emitWin('pointerup', { pointerId: 2, clientX: 300, clientY: 100 });
+    assertEquals(moves.length, 0);
+    assertEquals(ends, 0);
+
+    // Primary pointerId=1 move & up must fire cleanly
+    emitWin('pointermove', { pointerId: 1, clientX: 125, clientY: 100 });
+    emitWin('pointerup', { pointerId: 1, clientX: 130, clientY: 100 });
+    assertEquals(moves, [25]);
+    assertEquals(ends, 1);
+  } finally {
+    cleanup();
+    globalThis.addEventListener = origAdd;
+    globalThis.removeEventListener = origRemove;
+  }
+});
+
+Deno.test('Touch: zoomModifier computes two-finger pinch ratio and midpoint cleanly', () => {
+  const rt = createRuntimeStub();
+  const mockEl: any = {};
+  let capturedZoomFn: ((e: any) => any) | null = null;
+  const wrapped = zoomModifier.interceptPipeline!(
+    (_el, _expr, extras) => {
+      capturedZoomFn = extras?.$zoom as any;
+      return null;
+    },
+    mockEl,
+    '',
+    rt
+  );
+  wrapped(mockEl, '', {});
+  assertEquals(typeof capturedZoomFn, 'function');
+
+  // First two-finger touch establishes baseline distance = 100 at midpoint (50, 100)
+  const r1 = capturedZoomFn!({
+    touches: [
+      { clientX: 0, clientY: 100 },
+      { clientX: 100, clientY: 100 },
+    ],
+  });
+  assertEquals(r1, { delta: 1, x: 50, y: 100 });
+
+  // Spreading fingers to distance = 150 yields ratio = 1.5 at midpoint (50, 100)
+  const r2 = capturedZoomFn!({
+    touches: [
+      { clientX: -25, clientY: 100 },
+      { clientX: 125, clientY: 100 },
+    ],
+  });
+  assertEquals(r2, { delta: 1.5, x: 50, y: 100 });
+
+  // Lifting to single finger resets baseline cleanly
+  const r3 = capturedZoomFn!({ touches: [{ clientX: 10, clientY: 10 }] });
+  assertEquals(r3, { delta: 1, x: 0, y: 0 });
 });

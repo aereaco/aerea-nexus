@@ -1,0 +1,157 @@
+<head>
+  <title>Mesh Node</title>
+  <meta name="route" content="/">
+  <meta name="icon" content="material-symbols-light:hub-outline">
+</head>
+
+<div class="flex flex-col gap-4 max-w-3xl mx-auto w-full"
+  data-signal="{
+    initialized: false,
+    loading: true,
+    error: '',
+    ping: null,
+    overlay: null,
+    vpn: { active: false, summary: 'stopped', device_model: '', android_sdk: 0 },
+    peers: [],
+    refresh: async () => {
+      loading = true;
+      error = '';
+      try {
+        if (window.nexusAndroidHost?.getVpnSummary) {
+          vpn = JSON.parse(window.nexusAndroidHost.getVpnSummary() || '{}');
+        }
+        if (window.nexusNative?.callJson) {
+          const [pResp, mResp] = await Promise.all([
+            window.nexusNative.callJson(1, {}),
+            window.nexusNative.callJson(19, {})
+          ]);
+          ping = pResp?.data || null;
+          overlay = mResp?.data || null;
+          peers = overlay?.live_dataplane?.peers || [];
+        } else {
+          error = 'Waiting for native NXHB v1 bridge...';
+        }
+      } catch (e) {
+        error = String(e?.message || e);
+      } finally {
+        loading = false;
+      }
+    }
+  }"
+  data-effect="if (!initialized) { initialized = true; refresh(); }"
+  data-on-nexus-native-ready_window="refresh()"
+  data-on-nexus-vpn-status_window="refresh()">
+
+  <!-- Hero Status Card -->
+  <div class="card bg-base-200/80 border border-base-content/10 shadow-md">
+    <div class="card-body p-4 sm:p-5 gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 class="text-lg font-bold flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full"
+              data-class="{ 'bg-success': overlay?.running || vpn?.active, 'bg-warning': !overlay?.running && !vpn?.active }"></span>
+            <span data-bind="overlay?.node_id || vpn?.device_model || 'Nexus-IO Mobile Node'"></span>
+          </h1>
+          <p class="text-xs opacity-70 font-mono"
+            data-bind="(vpn?.device_model ? vpn.device_model + ' • SDK ' + vpn.android_sdk + ' • ' : '') + 'NXHB v' + (ping?.abi_version || 1)"></p>
+        </div>
+        <span class="badge badge-sm font-mono uppercase"
+          data-class="{ 'badge-success': overlay?.running, 'badge-warning': !overlay?.running }"
+          data-bind="overlay?.running ? (overlay?.raft_role || 'learner') : 'offline'"></span>
+      </div>
+
+      <div data-show="error" class="alert alert-warning text-xs py-2" data-bind="error"></div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+        <div class="bg-base-300/60 rounded-lg p-2.5">
+          <div class="opacity-60">VPN Tunnel</div>
+          <div class="font-mono font-semibold truncate" data-bind="vpn?.active ? 'Active' : 'Stopped'"></div>
+        </div>
+        <div class="bg-base-300/60 rounded-lg p-2.5">
+          <div class="opacity-60">Raft Term</div>
+          <div class="font-mono font-semibold" data-bind="overlay?.raft_term ?? '—'"></div>
+        </div>
+        <div class="bg-base-300/60 rounded-lg p-2.5">
+          <div class="opacity-60">Nexus-DB WAL</div>
+          <div class="font-mono font-semibold" data-bind="overlay?.running ? ('LSN ' + (overlay?.nexus_db_wal_lsn ?? 0)) : '—'"></div>
+        </div>
+        <div class="bg-base-300/60 rounded-lg p-2.5">
+          <div class="opacity-60">Peers</div>
+          <div class="font-mono font-semibold" data-bind="peers.length"></div>
+        </div>
+      </div>
+
+      <div class="text-xs font-mono opacity-75 truncate" data-bind="vpn?.summary || ''"></div>
+
+      <div class="flex flex-wrap gap-2 pt-1">
+        <button type="button" class="btn btn-primary btn-sm flex-1 min-h-11"
+          data-show="!vpn?.active"
+          data-on-click="window.nexusAndroidHost?.startVpn()">
+          <iconify-icon icon="material-symbols-light:vpn-lock" class="text-lg"></iconify-icon>
+          <span>Connect Mesh VPN</span>
+        </button>
+        <button type="button" class="btn btn-error btn-outline btn-sm flex-1 min-h-11"
+          data-show="vpn?.active"
+          data-on-click="window.nexusAndroidHost?.stopVpn()">
+          <iconify-icon icon="material-symbols-light:power-settings-new" class="text-lg"></iconify-icon>
+          <span>Stop VPN</span>
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm border border-base-content/15 min-h-11"
+          data-on-click="refresh()">
+          <iconify-icon icon="material-symbols-light:refresh" class="text-lg"
+            data-class="{ 'animate-spin': loading }"></iconify-icon>
+          <span>Refresh</span>
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm border border-base-content/15 min-h-11"
+          data-on-click="window.nexusAndroidHost?.openRemoteShell()">
+          <iconify-icon icon="material-symbols-light:open-in-new" class="text-lg"></iconify-icon>
+          <span>Web Shell</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live PQ-WireGuard Peers -->
+  <div class="card bg-base-200/80 border border-base-content/10 shadow-md">
+    <div class="card-body p-4 sm:p-5 gap-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold">Live PQ-WireGuard Peers</h2>
+        <span class="text-xs opacity-60 font-mono"
+          data-bind="overlay?.live_dataplane?.interface_state?.overlay_ipv4 ? (overlay.live_dataplane.interface_state.overlay_ipv4 + ':' + overlay.live_dataplane.interface_state.udp_listen_port) : 'TUN idle'"></span>
+      </div>
+
+      <div data-show="peers.length === 0" class="text-xs opacity-60 py-4 text-center">
+        No active WireGuard peers yet. Start the Mesh VPN to establish PQ-protected tunnels.
+      </div>
+
+      <div class="flex flex-col gap-2" data-show="peers.length > 0">
+        <template data-for="peer in peers" data-key="peer.node_id">
+          <div class="bg-base-300/60 rounded-xl p-3 flex flex-col gap-1.5 border border-base-content/5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="font-semibold text-sm flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full"
+                  data-class="{ 'bg-success': peer.state === 'connected', 'bg-warning': peer.state !== 'connected' }"></span>
+                <span data-bind="peer.node_id"></span>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span data-show="peer.pq_handshake_confirmed" class="badge badge-xs badge-primary font-mono">PQ</span>
+                <span class="badge badge-xs font-mono uppercase"
+                  data-class="{ 'badge-success': peer.path_mode === 'direct' && peer.state === 'connected', 'badge-info': peer.path_mode === 'relayed', 'badge-ghost': peer.state !== 'connected' }"
+                  data-bind="peer.path_mode || peer.state"></span>
+              </div>
+            </div>
+            <div class="text-xs font-mono opacity-75 flex flex-wrap gap-x-4 gap-y-1">
+              <span data-bind="'Allowed: ' + ((peer.allowed_ips || []).join(', ') || '—')"></span>
+              <span data-bind="'Endpoint: ' + (peer.endpoint || peer.relay_endpoint || '—')"></span>
+            </div>
+            <div class="text-[11px] font-mono opacity-60 flex flex-wrap gap-x-4 gap-y-1">
+              <span data-bind="'RX: ' + (peer.rx_packets ?? 0) + ' pkts (' + (peer.rx_bytes ?? 0) + ' B)'"></span>
+              <span data-bind="'TX: ' + (peer.tx_packets ?? 0) + ' pkts (' + (peer.tx_bytes ?? 0) + ' B)'"></span>
+              <span data-bind="'Epoch: ' + (peer.psk_epoch ?? 0)"></span>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
+  </div>
+</div>

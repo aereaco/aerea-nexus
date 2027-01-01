@@ -280,9 +280,9 @@ pub fn required_capability_for_op(op: &str) -> Capability {
         Capability::HwSensor
     } else if lower.starts_with("biometrics.") {
         Capability::HwBiometrics
-    } else if lower.starts_with("ui.clipboard.") {
+    } else if lower.starts_with("ui.clipboard.") || lower.starts_with("os.clipboard.") {
         Capability::OsClipboard
-    } else if lower.starts_with("ui.") {
+    } else if lower.starts_with("ui.") || lower.starts_with("os.") {
         Capability::OsUi
     } else {
         Capability::HwBus
@@ -778,6 +778,22 @@ impl HardwareRegistry {
         }
     }
 
+    /// Detach any previously registered dynamic FFI/JNI platform adapter and restore the default
+    /// built-in Rust adapter/shell/consent providers (prevents destroyed Activity/WebView leaks
+    /// while keeping the underlying host session and background mesh daemon alive).
+    pub fn reset_default_adapter(&self) {
+        let desktop = Arc::new(os_native::NativeDesktopShellProvider::default());
+        if let Ok(mut guard) = self.platform_adapter.write() {
+            *guard = desktop.clone();
+        }
+        if let Ok(mut guard) = self.shell_provider.write() {
+            *guard = desktop;
+        }
+        if let Ok(mut guard) = self.consent_provider.write() {
+            *guard = Arc::new(DefaultConsentProvider);
+        }
+    }
+
     /// Snapshot all 3 platform layers (Native UI, Native OS capabilities, and host peripheral summary).
     pub fn platform_capabilities(&self) -> platform::PlatformCapabilitiesSnapshot {
         use platform::PlatformAdapter;
@@ -1002,7 +1018,7 @@ impl HardwareRegistry {
                 .and_then(HardwareClass::from_str_filter);
             return HardwareResponse::ok(trimmed, json!({ "devices": self.list_devices(filter) }));
         }
-        if lower.starts_with("ui.") {
+        if lower.starts_with("ui.") || lower.starts_with("os.") {
             if let Ok(ui) = self.shell_provider.read() {
                 return match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     ui.handle_shell(trimmed, payload)

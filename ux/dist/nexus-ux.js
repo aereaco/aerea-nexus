@@ -5733,7 +5733,7 @@ ${scripts}
   var getListExpr = (c) => c.__dragListExpr || c.getAttribute("data-drag-container") || c.getAttribute("data-teleport_drop") || c.getAttribute("data-drag") || "";
   var sortOldIndices = (arr, desc = false) => (arr || []).slice().sort((a, b) => desc ? b.index - a.index : a.index - b.index);
   var cloneDragItem = (item, isClone) => isClone ? { ...item, id: `${item.id}-clone-${Date.now()}-${Math.random().toString(36).slice(2, 7)}` } : item;
-  var DRAG_CSS = `:is([data-drag-item],[data-drag]:not([data-drag*="{"]):not([data-drag*="="]):not([data-drag-container])){user-select:none;-webkit-user-select:none;touch-action:none;&:not([data-drag-handle]){cursor:grab;&:active{cursor:grabbing}}}:is([data-drag-handle],.handle){cursor:grab;touch-action:none;&:active{cursor:grabbing}}[data-drag-nodrag]{cursor:default!important;touch-action:auto!important;pointer-events:auto!important}.draggable-drag,.drag-active{opacity:1!important;box-shadow:0 25px 50px -12px rgba(0,0,0,.35)!important;transform:scale(1.03)!important;cursor:grabbing!important;z-index:9999!important;pointer-events:none!important}.draggable-ghost,.drag-ghost{opacity:.4!important;pointer-events:none!important;border:2px dashed color-mix(in srgb,currentColor 25%,transparent)!important;background:color-mix(in srgb,currentColor 10%,transparent)!important}.draggable-chosen,.drag-chosen{cursor:grabbing!important;opacity:.85}.draggable-selected,[data-drag-item].selected{outline:2px solid var(--color-primary,#3b82f6)!important;outline-offset:2px!important}.draggable-swap-highlight{outline:2px dashed var(--color-warning,#f59e0b)!important;outline-offset:2px!important;transition:outline .15s!important}`;
+  var DRAG_CSS = `:is([data-drag-item],[data-drag]:not([data-drag*="{"]):not([data-drag*="="]):not([data-drag-container])){user-select:none;-webkit-user-select:none;touch-action:none;&:not([data-drag-handle]){cursor:grab;&:active{cursor:grabbing}}}@media (pointer:coarse){:is([data-drag-item],[data-drag]:not([data-drag*="{"]):not([data-drag*="="]):not([data-drag-container])):not([data-drag-handle]){touch-action:manipulation}}:is([data-drag-handle],.handle){cursor:grab;touch-action:none;&:active{cursor:grabbing}}[data-drag-nodrag]{cursor:default!important;touch-action:auto!important;pointer-events:auto!important}.draggable-drag,.drag-active{opacity:1!important;box-shadow:0 25px 50px -12px rgba(0,0,0,.35)!important;transform:scale(1.03)!important;cursor:grabbing!important;z-index:9999!important;pointer-events:none!important}.draggable-ghost,.drag-ghost{opacity:.4!important;pointer-events:none!important;border:2px dashed color-mix(in srgb,currentColor 25%,transparent)!important;background:color-mix(in srgb,currentColor 10%,transparent)!important}.draggable-chosen,.drag-chosen{cursor:grabbing!important;opacity:.85}.draggable-selected,[data-drag-item].selected{outline:2px solid var(--color-primary,#3b82f6)!important;outline-offset:2px!important}.draggable-swap-highlight{outline:2px dashed var(--color-warning,#f59e0b)!important;outline-offset:2px!important;transition:outline .15s!important}`;
   var dragSheetRef = { sheet: null };
   function ensureDragStyles(root) {
     ensureAdoptedStylesheet(DRAG_CSS, dragSheetRef, root);
@@ -5884,7 +5884,7 @@ ${scripts}
       this._cleanupDragListeners();
     }
     _onPointerDown(e) {
-      if (e.button !== 0)
+      if (e.button !== 0 || e.isPrimary === false)
         return;
       if (_Draggable.active)
         return;
@@ -5903,6 +5903,9 @@ ${scripts}
         return;
       }
       const itemHasHandle = dragEl.querySelector("[data-drag-handle]");
+      const onExplicitHandle = Boolean(
+        this.options.handle && target.closest(this.options.handle) || itemHasHandle && target.closest("[data-drag-handle]")
+      );
       if (this.options.handle) {
         if (!target.closest(this.options.handle))
           return;
@@ -5919,7 +5922,9 @@ ${scripts}
       if (["INPUT", "SELECT", "TEXTAREA", "BUTTON"].includes(targetTag)) {
         return;
       }
-      e.preventDefault();
+      if (e.pointerType !== "touch" || onExplicitHandle) {
+        e.preventDefault();
+      }
       e.stopPropagation();
       this.dragEl = dragEl;
       this.tapEvt = e;
@@ -5932,10 +5937,12 @@ ${scripts}
     _onPointerMove(e) {
       if (!this.tapEvt || !this.dragEl)
         return;
+      if (e.pointerId !== this.tapEvt.pointerId)
+        return;
       const dx = e.clientX - this.tapEvt.clientX;
       const dy = e.clientY - this.tapEvt.clientY;
       if (!this.dragStarted) {
-        const threshold = e.pointerType === "touch" ? 8 : 3;
+        const threshold = e.pointerType === "touch" ? 10 : 3;
         if (Math.sqrt(dx * dx + dy * dy) > threshold) {
           this._startDrag(e);
         }
@@ -6136,7 +6143,10 @@ ${scripts}
       }
     }
     _onPointerUp(e) {
+      if (this.tapEvt && e.pointerId !== this.tapEvt.pointerId)
+        return;
       this._cleanupDragListeners();
+      const isCancelled = e.type === "pointercancel";
       const swapTarget = this._swapHighlightTarget;
       this._clearSwapHighlight();
       if (this.dragEl) {
@@ -6237,7 +6247,7 @@ ${scripts}
           if (this.options.multiDrag) {
             this.multiDragElements = [];
           }
-        } else {
+        } else if (!isCancelled) {
           if (this.options.multiDrag) {
             const stack = getDataStack(this.dragEl);
             const scope = stack.find((s) => s && "item" in s && s.item && typeof s.item === "object");
@@ -6983,7 +6993,7 @@ ${scripts}
     let startY = 0;
     let currentPointerId = null;
     const onPointerMove = (e) => {
-      if (!isTracking)
+      if (!isTracking || currentPointerId !== null && e.pointerId !== currentPointerId)
         return;
       callbacks.onMove?.(e, {
         dx: e.clientX - startX,
@@ -6993,12 +7003,13 @@ ${scripts}
       });
     };
     const onPointerUp = (e) => {
-      if (!isTracking)
+      if (!isTracking || currentPointerId !== null && e.pointerId !== currentPointerId)
         return;
       isTracking = false;
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-      window.removeEventListener("pointercancel", onPointerUp);
+      globalThis.removeEventListener("pointermove", onPointerMove);
+      globalThis.removeEventListener("pointerup", onPointerUp);
+      globalThis.removeEventListener("pointercancel", onPointerUp);
+      element.removeEventListener("lostpointercapture", onPointerUp);
       if (callbacks.capture && currentPointerId !== null) {
         try {
           element.releasePointerCapture(currentPointerId);
@@ -7014,6 +7025,8 @@ ${scripts}
       currentPointerId = null;
     };
     const onPointerDown = (e) => {
+      if (e.isPrimary === false || isTracking)
+        return;
       if (callbacks.onStart) {
         const allowed = callbacks.onStart(e);
         if (allowed === false)
@@ -7029,16 +7042,18 @@ ${scripts}
         } catch {
         }
       }
-      window.addEventListener("pointermove", onPointerMove);
-      window.addEventListener("pointerup", onPointerUp);
-      window.addEventListener("pointercancel", onPointerUp);
+      globalThis.addEventListener("pointermove", onPointerMove);
+      globalThis.addEventListener("pointerup", onPointerUp);
+      globalThis.addEventListener("pointercancel", onPointerUp);
+      element.addEventListener("lostpointercapture", onPointerUp);
     };
     element.addEventListener("pointerdown", onPointerDown);
     return () => {
       element.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-      window.removeEventListener("pointercancel", onPointerUp);
+      element.removeEventListener("lostpointercapture", onPointerUp);
+      globalThis.removeEventListener("pointermove", onPointerMove);
+      globalThis.removeEventListener("pointerup", onPointerUp);
+      globalThis.removeEventListener("pointercancel", onPointerUp);
     };
   }
 
@@ -11069,7 +11084,7 @@ ${match}</ul>
     const fadeOut = typeof cfg.fadeOut === "number" ? `${cfg.fadeOut}ms` : cfg.fadeOut || cfg.fade || "0.4s";
     const fadeIn = typeof cfg.fadeIn === "number" ? `${cfg.fadeIn}ms` : cfg.fadeIn || "0.2s";
     const S = ':is([style*="overflow"],[data-scrollbar],.overflow-y-auto,.overflow-x-auto,.overflow-auto,.scrollbar-none,.scrollbar-overlay-active)';
-    return `${S}{scrollbar-width:none!important}${S}::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}${S}::-webkit-scrollbar-thumb{display:none!important;background:0 0!important}:root,:host,[data-scrollbar_global]{--scrollbar-width:${width};--scrollbar-height:${height};--scrollbar-thumb:color-mix(in srgb,currentColor 30%,transparent);--scrollbar-thumb-hover:color-mix(in srgb,currentColor 50%,transparent);--scrollbar-thumb-active:color-mix(in srgb,currentColor 70%,transparent);--scrollbar-track:transparent;--scrollbar-thumb-radius:9999px;--scrollbar-fade-in:${fadeIn};--scrollbar-fade-out:${fadeOut}}.scrollbar-track-v,.scrollbar-track-h{display:none;position:absolute;inset-block-end:0;inset-inline-end:0;overflow:visible;pointer-events:auto;z-index:50}.scrollbar-track-v{inset-block-start:0;width:var(--scrollbar-width,.625rem)}.scrollbar-track-h{inset-inline-start:0;height:var(--scrollbar-height,.625rem)}.scrollbar-thumb-v,.scrollbar-thumb-h{position:absolute;inset-block-start:0;inset-inline-start:0;background:var(--scrollbar-thumb);border-radius:var(--scrollbar-thumb-radius,9999px);opacity:0;pointer-events:auto;cursor:grab;will-change:transform,opacity;transition:opacity var(--scrollbar-fade-out,.4s) cubic-bezier(.4,0,.2,1),background-color .2s ease-out}.scrollbar-thumb-v{width:100%;min-height:1.5rem}.scrollbar-thumb-h{height:100%;min-width:1.5rem}:is(.scrollbar-track-v,.scrollbar-track-h)[style*="display:none"]{display:none!important;pointer-events:none!important}:is(.is-scrolling,.scrollbar-overlay-active.scrollbar-no-autohide)>:is(.scrollbar-track-v,.scrollbar-track-h)>:is(.scrollbar-thumb-v,.scrollbar-thumb-h),:is(.is-scrolling,:not([style*="display:none"]):hover):is(.scrollbar-track-v,.scrollbar-track-h)>:is(.scrollbar-thumb-v,.scrollbar-thumb-h),:is(.scrollbar-thumb-v,.scrollbar-thumb-h).is-dragging{opacity:1!important;transition:opacity var(--scrollbar-fade-in,.2s) ease-out,background-color .2s ease-out!important}:is(.scrollbar-thumb-v,.scrollbar-thumb-h):hover{background:var(--scrollbar-thumb-hover)!important}:is(.scrollbar-thumb-v,.scrollbar-thumb-h).is-dragging{cursor:grabbing!important;background:var(--scrollbar-thumb-active)!important}`;
+    return `${S}{scrollbar-width:none!important}${S}::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}${S}::-webkit-scrollbar-thumb{display:none!important;background:0 0!important}:root,:host,[data-scrollbar_global]{--scrollbar-width:${width};--scrollbar-height:${height};--scrollbar-thumb:color-mix(in srgb,currentColor 30%,transparent);--scrollbar-thumb-hover:color-mix(in srgb,currentColor 50%,transparent);--scrollbar-thumb-active:color-mix(in srgb,currentColor 70%,transparent);--scrollbar-track:transparent;--scrollbar-thumb-radius:9999px;--scrollbar-fade-in:${fadeIn};--scrollbar-fade-out:${fadeOut}}.scrollbar-track-v,.scrollbar-track-h{display:none;position:absolute;inset-block-end:0;inset-inline-end:0;overflow:visible;pointer-events:auto;z-index:50}.scrollbar-track-v{inset-block-start:0;width:var(--scrollbar-width,.625rem)}.scrollbar-track-h{inset-inline-start:0;height:var(--scrollbar-height,.625rem)}.scrollbar-thumb-v,.scrollbar-thumb-h{position:absolute;inset-block-start:0;inset-inline-start:0;background:var(--scrollbar-thumb);border-radius:var(--scrollbar-thumb-radius,9999px);opacity:0;pointer-events:auto;touch-action:none;cursor:grab;will-change:transform,opacity;transition:opacity var(--scrollbar-fade-out,.4s) cubic-bezier(.4,0,.2,1),background-color .2s ease-out}@media (pointer:coarse){.scrollbar-track-v,.scrollbar-track-h,.scrollbar-thumb-v,.scrollbar-thumb-h{pointer-events:none!important}}.scrollbar-thumb-v{width:100%;min-height:1.5rem}.scrollbar-thumb-h{height:100%;min-width:1.5rem}:is(.scrollbar-track-v,.scrollbar-track-h)[style*="display:none"]{display:none!important;pointer-events:none!important}:is(.is-scrolling,.scrollbar-overlay-active.scrollbar-no-autohide)>:is(.scrollbar-track-v,.scrollbar-track-h)>:is(.scrollbar-thumb-v,.scrollbar-thumb-h),:is(.is-scrolling,:not([style*="display:none"]):hover):is(.scrollbar-track-v,.scrollbar-track-h)>:is(.scrollbar-thumb-v,.scrollbar-thumb-h),:is(.scrollbar-thumb-v,.scrollbar-thumb-h).is-dragging{opacity:1!important;transition:opacity var(--scrollbar-fade-in,.2s) ease-out,background-color .2s ease-out!important}:is(.scrollbar-thumb-v,.scrollbar-thumb-h):hover{background:var(--scrollbar-thumb-hover)!important}:is(.scrollbar-thumb-v,.scrollbar-thumb-h).is-dragging{cursor:grabbing!important;background:var(--scrollbar-thumb-active)!important}`;
   }
   var scrollbarSheetRef = { sheet: null };
   function ensureScrollbarStyles(root, config) {
@@ -16071,7 +16086,7 @@ ${match}</ul>
           return (e) => {
             const map = getTimerMap(el);
             const rec = map.get(name) || { timer: null };
-            executor(() => payload(e), wait, el, rec, map);
+            executor(() => payload(e), wait, el, rec, map, e);
           };
         }
         if (options?.supportsNonFunctionPromise) {
@@ -16179,18 +16194,25 @@ ${match}</ul>
       let startX = 0;
       let startY = 0;
       let isDragging = false;
+      let activePointerId = null;
       return (el, expression, extras) => {
         return evaluate2(el, expression, {
           ...extras,
           $drag: {
             start: (e) => {
-              element.setPointerCapture(e.pointerId);
+              if (e.isPrimary === false)
+                return;
+              try {
+                element.setPointerCapture(e.pointerId);
+              } catch {
+              }
               startX = e.clientX;
               startY = e.clientY;
+              activePointerId = e.pointerId;
               isDragging = true;
             },
             move: (e) => {
-              if (!isDragging)
+              if (!isDragging || activePointerId !== null && e.pointerId !== activePointerId)
                 return null;
               return {
                 dx: e.clientX - startX,
@@ -16200,8 +16222,14 @@ ${match}</ul>
               };
             },
             stop: (e) => {
+              if (activePointerId !== null && e.pointerId !== activePointerId)
+                return;
               isDragging = false;
-              element.releasePointerCapture(e.pointerId);
+              try {
+                element.releasePointerCapture(e.pointerId);
+              } catch {
+              }
+              activePointerId = null;
             }
           }
         });
@@ -16219,14 +16247,30 @@ ${match}</ul>
   var holdModifier = createTimerModifier(
     "hold",
     500,
-    (run, wait, _el, rec, map) => {
+    (run, wait, _el, rec, map, e) => {
       clearTimer(rec);
+      const startX = e?.clientX ?? e?.touches?.[0]?.clientX ?? null;
+      const startY = e?.clientY ?? e?.touches?.[0]?.clientY ?? null;
+      const TOUCH_SLOP_PX = 10;
+      const onMove = (moveEvt) => {
+        if (startX === null || startY === null)
+          return;
+        const cx = moveEvt.clientX ?? moveEvt.touches?.[0]?.clientX;
+        const cy = moveEvt.clientY ?? moveEvt.touches?.[0]?.clientY;
+        if (typeof cx === "number" && typeof cy === "number") {
+          if (Math.hypot(cx - startX, cy - startY) > TOUCH_SLOP_PX) {
+            cleanup();
+          }
+        }
+      };
       const cleanup = () => {
         if (rec.timer) {
           clearTimeout(rec.timer);
           rec.timer = null;
         }
         map.delete("hold");
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("touchmove", onMove);
         window.removeEventListener("pointerup", cleanup);
         window.removeEventListener("pointercancel", cleanup);
         window.removeEventListener("pointerleave", cleanup);
@@ -16239,6 +16283,8 @@ ${match}</ul>
       }, wait);
       rec.cleanup = cleanup;
       map.set("hold", rec);
+      window.addEventListener("pointermove", onMove, { passive: true });
+      window.addEventListener("touchmove", onMove, { passive: true });
       window.addEventListener("pointerup", cleanup, { once: true });
       window.addEventListener("pointercancel", cleanup, { once: true });
       window.addEventListener("pointerleave", cleanup, { once: true });
@@ -16481,17 +16527,18 @@ ${match}</ul>
     default: () => zoom_default,
     zoomModifier: () => zoomModifier
   });
+  var lastPinchDist = /* @__PURE__ */ new WeakMap();
   var zoomModifier = {
     name: "zoom",
     handle: (payload, _element, _argument, _runtime) => {
       return payload;
     },
-    interceptPipeline: (evaluate2, _element, _argument, _runtime) => {
+    interceptPipeline: (evaluate2, element, _argument, _runtime) => {
       return (el, expression, extras) => {
         return evaluate2(el, expression, {
           ...extras,
           $zoom: (e) => {
-            if (e instanceof WheelEvent) {
+            if (typeof WheelEvent !== "undefined" && e instanceof WheelEvent) {
               const delta = e.deltaY;
               return {
                 delta: delta > 0 ? 0.9 : 1.1,
@@ -16499,6 +16546,23 @@ ${match}</ul>
                 y: e.clientY
               };
             }
+            const touches = e?.touches;
+            if (touches && touches.length >= 2) {
+              const t0 = touches[0];
+              const t1 = touches[1];
+              const dx = t1.clientX - t0.clientX;
+              const dy = t1.clientY - t0.clientY;
+              const dist = Math.hypot(dx, dy);
+              const prev = lastPinchDist.get(element);
+              lastPinchDist.set(element, dist);
+              const ratio = prev && prev > 0 ? Math.max(0.5, Math.min(2, dist / prev)) : 1;
+              return {
+                delta: ratio,
+                x: (t0.clientX + t1.clientX) / 2,
+                y: (t0.clientY + t1.clientY) / 2
+              };
+            }
+            lastPinchDist.delete(element);
             return { delta: 1, x: 0, y: 0 };
           }
         });

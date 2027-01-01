@@ -1,0 +1,85 @@
+<head>
+  <title>Native UI &amp; OS</title>
+  <meta name="route" content="/native">
+  <meta name="icon" content="material-symbols-light:smartphone-outline">
+</head>
+
+<div class="flex flex-col gap-4 max-w-3xl mx-auto w-full"
+  data-signal="{
+    lastResult: 'Tap any native UI or OS capability below to exercise live NXHB v1 dispatch.',
+    clipText: 'Hello from Nexus-Shell on Android',
+    runUi: async (capability, params) => {
+      try {
+        const res = await window.nexusNative.callJson(3, { capability, strategy: 'native', params: params || {} });
+        lastResult = JSON.stringify(res?.data || res, null, 2);
+      } catch (e) {
+        lastResult = 'Error: ' + (e?.message || e);
+      }
+    },
+    runOs: async (op, payload) => {
+      try {
+        const res = await window.nexusNative.callJson(4, { op, payload: payload || {} });
+        lastResult = JSON.stringify(res?.data || res, null, 2);
+      } catch (e) {
+        lastResult = 'Error: ' + (e?.message || e);
+      }
+    }
+  }">
+
+  <h1 class="text-lg font-bold">Native UI Delegation &amp; OS Capabilities</h1>
+
+  <!-- Layer 1: Native UI Delegation (ui.present / Opcode 3) -->
+  <div class="card bg-base-200/80 border border-base-content/10 shadow-md">
+    <div class="card-body p-4 sm:p-5 gap-3">
+      <h2 class="text-sm font-semibold">Layer 1: Native UI Delegation (`ui.present`, Opcode 3)</h2>
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        <button type="button" class="btn btn-sm btn-primary btn-outline min-h-11"
+          data-on-click="runUi('date-picker', {})">Date Picker</button>
+        <button type="button" class="btn btn-sm btn-primary btn-outline min-h-11"
+          data-on-click="runUi('time-picker', {})">Time Picker</button>
+        <button type="button" class="btn btn-sm btn-primary btn-outline min-h-11"
+          data-on-click="runUi('confirm-dialog', { title: 'Nexus-IO', message: 'Confirm native Android dialog via NXHB v1?' })">Confirm Dialog</button>
+        <button type="button" class="btn btn-sm btn-primary btn-outline min-h-11"
+          data-on-click="runUi('share-sheet', { title: 'Share Nexus', text: 'Aerea-Nexus live on Android!' })">Share Sheet</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Layer 2: Native OS Capabilities (InvokeOsCapability / Opcode 4) -->
+  <div class="card bg-base-200/80 border border-base-content/10 shadow-md">
+    <div class="card-body p-4 sm:p-5 gap-3">
+      <h2 class="text-sm font-semibold">Layer 2: Native OS Capabilities (`InvokeOsCapability`, Opcode 4)</h2>
+      <div class="grid grid-cols-3 gap-2">
+        <button type="button" class="btn btn-sm btn-secondary btn-outline min-h-11"
+          data-on-click="runOs('os.haptics', { style: 'tick' })">Haptic Tick</button>
+        <button type="button" class="btn btn-sm btn-secondary btn-outline min-h-11"
+          data-on-click="runOs('os.haptics', { style: 'medium' })">Haptic Med</button>
+        <button type="button" class="btn btn-sm btn-secondary btn-outline min-h-11"
+          data-on-click="runOs('os.haptics', { style: 'heavy' })">Haptic Heavy</button>
+      </div>
+      <div class="flex flex-col sm:flex-row gap-2 pt-1">
+        <input type="text" class="input input-bordered input-sm flex-1 min-h-11"
+          data-bind-value="clipText" placeholder="Clipboard text..." />
+        <div class="flex gap-2">
+          <button type="button" class="btn btn-sm btn-accent btn-outline flex-1 min-h-11"
+            data-on-click="runOs('os.clipboard.write', { text: clipText })">Copy</button>
+          <button type="button" class="btn btn-sm btn-accent btn-outline flex-1 min-h-11"
+            data-on-click="runOs('os.clipboard.read', {})">Paste</button>
+        </div>
+      </div>
+      <button type="button" class="btn btn-sm btn-outline min-h-11"
+        data-on-click="runOs('os.notify', { title: 'Nexus-IO Host', body: 'Native notification delivered via NXHB v1 InvokeOsCapability!' })">
+        Send Native OS Notification
+      </button>
+    </div>
+  </div>
+
+  <!-- Live Structured Response Output -->
+  <div class="card bg-base-200/80 border border-base-content/10 shadow-md">
+    <div class="card-body p-4 sm:p-5 gap-2">
+      <div class="text-xs font-semibold opacity-70">Live NXHB v1 Response</div>
+      <pre class="bg-base-300/70 rounded-xl p-3 text-xs font-mono overflow-x-auto whitespace-pre-wrap break-all"
+        data-bind="lastResult"></pre>
+    </div>
+  </div>
+</div>

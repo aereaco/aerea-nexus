@@ -28,7 +28,7 @@ export function trackPointerDrag(
   let currentPointerId: number | null = null;
 
   const onPointerMove = (e: PointerEvent) => {
-    if (!isTracking) return;
+    if (!isTracking || (currentPointerId !== null && e.pointerId !== currentPointerId)) return;
     callbacks.onMove?.(e, {
       dx: e.clientX - startX,
       dy: e.clientY - startY,
@@ -38,11 +38,12 @@ export function trackPointerDrag(
   };
 
   const onPointerUp = (e: PointerEvent) => {
-    if (!isTracking) return;
+    if (!isTracking || (currentPointerId !== null && e.pointerId !== currentPointerId)) return;
     isTracking = false;
-    window.removeEventListener('pointermove', onPointerMove);
-    window.removeEventListener('pointerup', onPointerUp);
-    window.removeEventListener('pointercancel', onPointerUp);
+    globalThis.removeEventListener('pointermove', onPointerMove);
+    globalThis.removeEventListener('pointerup', onPointerUp);
+    globalThis.removeEventListener('pointercancel', onPointerUp);
+    element.removeEventListener('lostpointercapture', onPointerUp as EventListener);
     if (callbacks.capture && currentPointerId !== null) {
       try { element.releasePointerCapture(currentPointerId); } catch { /* ignore */ }
     }
@@ -56,6 +57,7 @@ export function trackPointerDrag(
   };
 
   const onPointerDown = (e: PointerEvent) => {
+    if (e.isPrimary === false || isTracking) return;
     if (callbacks.onStart) {
       const allowed = callbacks.onStart(e);
       if (allowed === false) return;
@@ -67,17 +69,19 @@ export function trackPointerDrag(
     if (callbacks.capture) {
       try { element.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     }
-    window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
-    window.addEventListener('pointercancel', onPointerUp);
+    globalThis.addEventListener('pointermove', onPointerMove);
+    globalThis.addEventListener('pointerup', onPointerUp);
+    globalThis.addEventListener('pointercancel', onPointerUp);
+    element.addEventListener('lostpointercapture', onPointerUp as EventListener);
   };
 
   element.addEventListener('pointerdown', onPointerDown as EventListener);
 
   return () => {
     element.removeEventListener('pointerdown', onPointerDown as EventListener);
-    window.removeEventListener('pointermove', onPointerMove);
-    window.removeEventListener('pointerup', onPointerUp);
-    window.removeEventListener('pointercancel', onPointerUp);
+    element.removeEventListener('lostpointercapture', onPointerUp as EventListener);
+    globalThis.removeEventListener('pointermove', onPointerMove);
+    globalThis.removeEventListener('pointerup', onPointerUp);
+    globalThis.removeEventListener('pointercancel', onPointerUp);
   };
 }

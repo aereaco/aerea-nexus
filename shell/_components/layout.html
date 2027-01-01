@@ -12,7 +12,10 @@
       showCart: true,
       showNotifications: true,
       showProfile: true,
-      showLanguage: true
+      showLanguage: true,
+      showGitHub: true,
+      showFooter: true,
+      brandTitle: 'Aerea-Nexus'
     }, (typeof shellConfig !== 'undefined' && shellConfig) ? shellConfig : {}),
     collapsed: localStorage.collapsed !== 'false',
     pageTabs: localStorage.pageTabs !== 'false',
@@ -46,19 +49,20 @@
     },
     themes: ['light','dark','cupcake','bumblebee','emerald','corporate','synthwave','retro','cyberpunk','valentine','halloween','garden','forest','aqua','lofi','pastel','fantasy','wireframe','black','luxury','dracula','cmyk','autumn','business','acid','lemonade','night','coffee','winter','dim','nord','sunset']
   }"
-  data-class="{ 'md:grid-cols-[max-content_1fr]': !collapsed, 'md:grid-cols-[4rem_1fr]': collapsed, 'h-screen max-h-screen overflow-hidden': fixedHeader, 'min-h-screen': !fixedHeader }"
-  data-on-resize_window="isMobile = window.matchMedia('(max-width: 767px)').matches">
+  data-class="{ 'md:grid-cols-[max-content_1fr]': !collapsed, 'md:grid-cols-[4rem_1fr]': collapsed, 'h-dvh max-h-dvh overflow-hidden': fixedHeader, 'min-h-dvh': !fixedHeader }"
+  data-on-resize_window="isMobile = window.matchMedia('(max-width: 767px)').matches"
+  data-effect="if (!window.__nexusShellBackBound) { window.__nexusShellBackBound = true; window.__nexusShellHandleBack = () => { const g = window.UX?.signals || {}; if (g.ctxMenu?.open) { g.ctxMenu = { ...g.ctxMenu, open: false }; return true; } if (g.searchOpen) { g.searchOpen = false; return true; } if (g.favModalOpen) { g.favModalOpen = false; return true; } if (g.favDeleteModalOpen) { g.favDeleteModalOpen = false; return true; } if (g.sidebarOpen) { g.sidebarOpen = false; g.activeSidebarTab = 1; return true; } if (g.chatbarOpen && g.isMobile) { g.chatbarOpen = false; return true; } if (g.terminalOpen && g.isMobile) { g.terminalOpen = false; return true; } return false; }; }">
   <input id="my-drawer-4" type="checkbox" class="drawer-toggle" />
   <div
-    class="drawer-content flex flex-col transition-[padding] duration-300 ease-in-out h-screen max-h-screen overflow-hidden"
-    data-class="{ 'h-full overflow-hidden': fixedHeader, 'min-h-screen': !fixedHeader, 'md:pe-96': chatbarDocked && chatbarOpen, 'pe-0': !chatbarDocked || !chatbarOpen }">
+    class="drawer-content flex flex-col transition-[padding] duration-300 ease-in-out h-dvh max-h-dvh overflow-hidden"
+    data-class="{ 'h-full overflow-hidden': fixedHeader, 'min-h-dvh': !fixedHeader, 'md:pe-96': chatbarDocked && chatbarOpen, 'pe-0': !chatbarDocked || !chatbarOpen }">
 
     <!-- Top Navbar Header -->
     <layout-header data-component="'_components/layout-header.html'"></layout-header>
 
     <!-- Composite Navbar Dropdown (Notifications, Mail, Cart, Profile) -->
     <layout-dropdowns data-show="shellConfig?.showDropdowns !== false"
-      data-component="'_components/layout-dropdowns.html'"></layout-dropdowns>
+      data-component="shellConfig?.showDropdowns !== false ? '_components/layout-dropdowns.html' : null"></layout-dropdowns>
 
     <!-- Workspace Tab Bar -->
     <layout-tabs data-component="'_components/layout-tabs.html'"></layout-tabs>
@@ -78,7 +82,8 @@
         <div class="grow flex-1 flex flex-col min-h-0 relative overflow-hidden">
           <template data-for="tab in router.pageTabs" data-key="tab.id">
             <div role="tabpanel"
-              class="w-full grow flex-1 flex flex-col min-h-0 relative overflow-y-auto overflow-x-hidden p-6"
+              class="w-full grow flex-1 flex flex-col min-h-0 relative overflow-y-auto overflow-x-hidden overscroll-y-contain p-3 sm:p-4 md:p-6 pb-[calc(1rem+env(safe-area-inset-bottom))]"
+              style="-webkit-overflow-scrolling: touch;"
               data-show="router.activePageTabId === tab.id"
               data-effect="if (router.activePageTabId === tab.id) { $el.__scrollbarInstance?.show(); } else { $el.__scrollbarInstance?.hide(); } const _curRoute = tab.route || tab.source; if ($el._renderedRoute !== _curRoute) { $el._renderedRoute = _curRoute; $el.scrollTop = 0; } if (router.activePageTabId === tab.id && searchTabs && searchTabs[tab.id] && !searchTabs[tab.id].scrolled && searchTabs[tab.id].ticks && searchTabs[tab.id].ticks.length !== 0) { const firstTick = searchTabs[tab.id].ticks[0]; $el.scrollTo({ top: Math.max(0, (firstTick / 100) * $el.scrollHeight - 80), behavior: 'smooth' }); searchTabs[tab.id].scrolled = true; } if (router.activePageTabId === tab.id && searchTargetTick !== null) { $el.scrollTo({ top: Math.max(0, (searchTargetTick / 100) * $el.scrollHeight - ($el.clientHeight / 2)), behavior: 'smooth' }); searchTargetTick = null; }">
               <!-- Default Loading Fallback Skeleton -->
@@ -115,20 +120,22 @@
 
           <!-- Collaborative Chat FAB & Speed Dial -->
           <layout-chat-fab data-show="shellConfig?.showChatbar !== false"
-            data-component="'_components/layout-chat-fab.html'"></layout-chat-fab>
+            data-component="shellConfig?.showChatbar !== false ? '_components/layout-chat-fab.html' : null"></layout-chat-fab>
         </div>
       </div>
 
       <!-- Page Footer with Inline Diagnostics -->
-      <layout-footer data-component="'_components/layout-footer.html'"></layout-footer>
+      <layout-footer data-show="shellConfig?.showFooter !== false"
+        data-component="shellConfig?.showFooter !== false ? '_components/layout-footer.html' : null"></layout-footer>
 
       <!-- Reverse Quake Terminal / CLI HUD -->
       <layout-terminal data-show="shellConfig?.showTerminal !== false"
-        data-component="'_components/layout-terminal.html'"></layout-terminal>
+        data-component="shellConfig?.showTerminal !== false ? '_components/layout-terminal.html' : null"></layout-terminal>
     </div>
 
     <!-- Search Modal -->
-    <layout-search-modal data-component="'_components/layout-search-modal.html'"></layout-search-modal>
+    <layout-search-modal data-show="shellConfig?.showSearch !== false"
+      data-component="shellConfig?.showSearch !== false ? '_components/layout-search-modal.html' : null"></layout-search-modal>
   </div>
 
   <!-- Left Sidebar Drawer -->
@@ -145,5 +152,5 @@
 
   <!-- Right-Side Collaborative Chatbar -->
   <layout-chatbar data-show="shellConfig?.showChatbar !== false"
-    data-component="'_components/layout-chatbar.html'"></layout-chatbar>
+    data-component="shellConfig?.showChatbar !== false ? '_components/layout-chatbar.html' : null"></layout-chatbar>
 </div>

@@ -36,8 +36,36 @@ android {
     sourceSets {
         getByName("main") {
             jniLibs.srcDirs("src/main/jniLibs")
+            assets.srcDirs("src/main/assets", layout.buildDirectory.dir("generated/nexusShellAssets"))
         }
     }
+}
+
+val syncNexusShellAssets by tasks.registering(Copy::class) {
+    val repoRoot = rootProject.projectDir.resolve("../../..").canonicalFile
+    val shellDir = repoRoot.resolve("shell")
+    val outDir = layout.buildDirectory.dir("generated/nexusShellAssets")
+
+    into(outDir)
+    if (shellDir.resolve("_components").isDirectory) {
+        from(shellDir.resolve("_components")) {
+            into("_components")
+        }
+    }
+    if (shellDir.resolve("_assets").isDirectory) {
+        from(shellDir.resolve("_assets")) {
+            into("_assets")
+        }
+    }
+    if (shellDir.resolve("_pages/error.html").isFile) {
+        from(shellDir.resolve("_pages/error.html")) {
+            into("_pages")
+        }
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(syncNexusShellAssets)
 }
 
 dependencies {

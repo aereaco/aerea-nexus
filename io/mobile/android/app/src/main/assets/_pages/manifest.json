@@ -1,0 +1,41 @@
+[
+  {
+    "id": "mesh",
+    "route": "/",
+    "path": "/_pages/mesh.html",
+    "title": "Mesh Node",
+    "icon": "material-symbols-light:hub-outline",
+    "order": 1,
+    "parent": null
+  },
+  {
+    "id": "hardware",
+    "route": "/hardware",
+    "path": "/_pages/hardware.html",
+    "title": "Hardware & Consent",
+    "icon": "material-symbols-light:memory-alt-outline",
+    "order": 2,
+    "parent": null,
+    "category": "Device"
+  },
+  {
+    "id": "native",
+    "route": "/native",
+    "path": "/_pages/native.html",
+    "title": "Native UI & OS",
+    "icon": "material-symbols-light:smartphone-outline",
+    "order": 3,
+    "parent": null,
+    "category": "Device"
+  },
+  {
+    "id": "db",
+    "route": "/db",
+    "path": "/_pages/db.html",
+    "title": "Local Nexus-DB",
+    "icon": "material-symbols-light:database-outline",
+    "order": 4,
+    "parent": null,
+    "category": "Device"
+  }
+]

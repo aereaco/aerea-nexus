@@ -16,31 +16,36 @@ export const dragModifier: ModifierModule = {
     let startX = 0;
     let startY = 0;
     let isDragging = false;
+    let activePointerId: number | null = null;
 
     return (el, expression, extras) => {
       // Injects $drag helper into the evaluation scope
       return evaluate(el, expression, {
         ...extras,
         $drag: {
-           start: (e: PointerEvent) => {
-             element.setPointerCapture(e.pointerId);
-             startX = e.clientX;
-             startY = e.clientY;
-             isDragging = true;
-           },
-           move: (e: PointerEvent) => {
-             if (!isDragging) return null;
-             return {
-                dx: e.clientX - startX,
-                dy: e.clientY - startY,
-                x: e.clientX,
-                y: e.clientY
-             };
-           },
-           stop: (e: PointerEvent) => {
-             isDragging = false;
-             element.releasePointerCapture(e.pointerId);
-           }
+          start: (e: PointerEvent) => {
+            if (e.isPrimary === false) return;
+            try { element.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+            startX = e.clientX;
+            startY = e.clientY;
+            activePointerId = e.pointerId;
+            isDragging = true;
+          },
+          move: (e: PointerEvent) => {
+            if (!isDragging || (activePointerId !== null && e.pointerId !== activePointerId)) return null;
+            return {
+              dx: e.clientX - startX,
+              dy: e.clientY - startY,
+              x: e.clientX,
+              y: e.clientY
+            };
+          },
+          stop: (e: PointerEvent) => {
+            if (activePointerId !== null && e.pointerId !== activePointerId) return;
+            isDragging = false;
+            try { element.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+            activePointerId = null;
+          }
         }
       });
     };

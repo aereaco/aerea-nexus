@@ -1,489 +1,222 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" style="overflow: hidden; scrollbar-width: none;" data-init data-stylesheet
+  data-scrollbar_global="{ mode: 'overlay', autohide: 800, fade: '0.4s' }"
+  data-theme="{ default: 'dark' }"
+  data-router="{
+    signal: 'router',
+    mode: 'hybrid',
+    pagesDir: '_pages',
+    manifest: '/_pages/manifest.json',
+    error: '/_pages/error.html'
+  }"
+  data-import="{
+    'DaisyUI': {
+      adopt: [
+        'https://cdn.jsdelivr.net/npm/daisyui@5',
+        'https://cdn.jsdelivr.net/npm/daisyui@5/themes.css'
+      ]
+    },
+    'Iconify': {
+      script: { src: 'https://cdn.jsdelivr.net/npm/iconify-icon@3.0.0/dist/iconify-icon.min.js' }
+    }
+  }"
+  data-signal="{
+    appReady: false,
+    jitReady: Boolean(window.__nexusJitReady),
+    rtl: localStorage.rtl === 'true',
+    zoom: Number(localStorage.zoom) || 1,
+    tempZoom: Number(localStorage.zoom) || 1
+  }"
+  data-on-ux-jit-ready_document="jitReady = true"
+  data-effect="if (!appReady && jitReady && router?.pageTabs?.length && !router?.activePageTab?.isLoading) { appReady = true; }"
+  data-bind-dir="rtl ? 'rtl' : 'ltr'"
+  data-bind-style="{ fontSize: (zoom || 1) + 'rem' }">
+
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self' https://appassets.androidplatform.net; script-src 'self' https://appassets.androidplatform.net 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src https://github.com https://objects.githubusercontent.com https://release-assets.githubusercontent.com https://nexus.aerea.co; img-src 'self' data: https:;" />
-  <title>Aerea-Nexus Mobile Host</title>
-  <style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Nexus-IO — Mobile Host Shell</title>
+  <base href="/">
+  <script type="module">
+    // Tailor genuine Nexus-Shell via its native `shellConfig` contract for the Android device host.
+    window.shellConfig = {
+      mode: 'mobile-host',
+      brandTitle: 'Nexus-IO',
+      showMegamenu: false,
+      showTerminal: false,
+      showSearch: false,
+      showChatbar: false,
+      showDropdowns: false,
+      showMail: false,
+      showCart: false,
+      showNotifications: false,
+      showProfile: false,
+      showLanguage: false,
+      showGitHub: false,
+      showFooter: false
+    };
+    if (localStorage.getItem('floatingBookmarks') === null) {
+      localStorage.setItem('floatingBookmarks', 'false');
+    }
+    if (localStorage.getItem('pageTabs') === null) {
+      localStorage.setItem('pageTabs', 'false');
+    }
+    import('/nexus-ux.min.js').catch(err => console.error('Nexus-UX import failed:', err));
+  </script>
+  <link rel="icon" type="image/svg+xml" href="/_assets/images/emblem.svg">
+  <style data-stylesheet>
+    /* Offline-safe theme tokens when external CDN stylesheets are unreachable */
     :root {
-      --bg: #070b14;
-      --surface: #0f172a;
-      --surface-2: #162033;
-      --border: rgba(148, 163, 184, 0.16);
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --accent-2: #818cf8;
-      --ok: #22c55e;
-      --warn: #f59e0b;
-      --err: #ef4444;
-      --radius: 16px;
+      --color-base-100: #0b1220;
+      --color-base-200: #070b14;
+      --color-base-300: #111a2e;
+      --color-base-content: #e5edf8;
+      --color-primary: #3b82f6;
+      --color-primary-content: #ffffff;
+      --color-secondary: #6366f1;
+      --color-secondary-content: #ffffff;
+      --color-accent: #00cdb7;
+      --color-accent-content: #042f2e;
+      --color-success: #22c55e;
+      --color-warning: #f59e0b;
+      --color-error: #ef4444;
+      --color-info: #38bdf8;
     }
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    html, body {
-      margin: 0; padding: 0; height: 100%;
-      background: radial-gradient(circle at top right, rgba(56,189,248,0.12), transparent 42%),
-                  radial-gradient(circle at bottom left, rgba(129,140,248,0.12), transparent 45%),
-                  var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      font-size: 14px;
-      line-height: 1.45;
+
+    html,
+    body {
+      height: 100%;
+      height: 100dvh;
+      margin: 0;
+      overscroll-behavior: none;
+      -webkit-tap-highlight-color: transparent;
     }
-    .app {
-      min-height: 100%;
+
+    button,
+    a,
+    [role="tab"],
+    [role="button"] {
+      touch-action: manipulation;
+    }
+
+    iconify-icon:not(:defined) {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+    }
+
+    layout-header {
+      display: block;
+      min-height: 4rem;
+      flex-shrink: 0;
+    }
+
+    layout-breadcrumbs {
+      display: block;
+      min-height: 2.25rem;
+      flex-shrink: 0;
+    }
+
+    .nx-main {
+      transition: opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .nexus-progress-mount {
+      position: fixed;
+      top: 0;
+      inset-inline: 0;
+      z-index: 9999;
+      height: 3px;
+      pointer-events: none;
+      transition: opacity 0.35s ease-out;
+    }
+
+    .nexus-top-bar {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #570df8, #f000b8, #37cdbe, #570df8);
+      background-size: 200% 100%;
+      animation: nexus-progress-slide 1.5s infinite linear;
+    }
+
+    @keyframes nexus-progress-slide {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    .nexus-loading-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 99999;
       display: flex;
       flex-direction: column;
-      padding: env(safe-area-inset-top, 12px) 16px calc(82px + env(safe-area-inset-bottom, 0px)) 16px;
-      max-width: 640px;
-      margin: 0 auto;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #020617 100%);
+      color: #f8fafc;
+      transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.2s;
     }
-    header {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 12px 0 16px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 16px;
+
+    .nexus-loader-emblem {
+      width: 3.5rem;
+      height: 3.5rem;
+      display: block;
+      animation: nexus-loader-pulse 2s ease-in-out infinite;
+      filter: drop-shadow(0 0 1.5rem rgba(87, 13, 248, 0.5));
     }
-    .brand { display: flex; align-items: center; gap: 10px; }
-    .logo {
-      width: 36px; height: 36px; border-radius: 11px;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
-      display: flex; align-items: center; justify-content: center;
-      font-weight: 800; color: #04101f; font-size: 16px;
-      box-shadow: 0 6px 18px rgba(56, 189, 248, 0.25);
+
+    @keyframes nexus-loader-pulse {
+      0%, 100% { transform: scale(1); opacity: 0.85; }
+      50% { transform: scale(1.08); opacity: 1; filter: drop-shadow(0 0 32px rgba(240, 0, 184, 0.65)); }
     }
-    .brand h1 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
-    .brand small { display: block; color: var(--muted); font-size: 11px; }
-    .pill {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 5px 10px; border-radius: 999px;
-      font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
-      background: rgba(148, 163, 184, 0.14); color: var(--muted);
-      border: 1px solid var(--border);
-    }
-    .pill.ok { background: rgba(34, 197, 94, 0.14); color: #4ade80; border-color: rgba(34, 197, 94, 0.35); }
-    .pill.warn { background: rgba(245, 158, 11, 0.14); color: #fbbf24; border-color: rgba(245, 158, 11, 0.35); }
-    .pill.err { background: rgba(239, 68, 68, 0.14); color: #f87171; border-color: rgba(239, 68, 68, 0.35); }
-    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-    .card {
-      background: rgba(15, 23, 42, 0.86);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 15px;
-      margin-bottom: 14px;
-      backdrop-filter: blur(12px);
-    }
-    .card-title {
-      font-size: 12px; font-weight: 700; text-transform: uppercase;
-      letter-spacing: 0.06em; color: var(--muted);
-      margin: 0 0 12px 0;
-      display: flex; align-items: center; justify-content: space-between;
-    }
-    .alert {
-      background: rgba(239, 68, 68, 0.12);
-      border: 1px solid rgba(239, 68, 68, 0.38);
-      color: #fecaca;
-      border-radius: 12px;
-      padding: 12px;
-      margin-bottom: 14px;
-      font-size: 12px;
-      word-break: break-word;
-    }
-    .btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
-    button {
-      appearance: none; border: 1px solid var(--border);
-      background: var(--surface-2); color: var(--text);
-      padding: 11px 14px; border-radius: 12px;
-      font-size: 13px; font-weight: 600; cursor: pointer;
-      flex: 1; min-width: 110px;
-      transition: transform 0.08s ease, opacity 0.15s ease;
-    }
-    button:active { transform: scale(0.98); }
-    button.primary {
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
-      color: #04101f; border: none; font-weight: 700;
-    }
-    button.danger {
-      background: rgba(239, 68, 68, 0.16);
-      border-color: rgba(239, 68, 68, 0.4);
-      color: #fca5a5;
-    }
-    .kv {
-      display: grid; grid-template-columns: 118px 1fr;
-      gap: 8px 10px; font-size: 12.5px;
-    }
-    .kv .k { color: var(--muted); }
-    .kv .v {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      color: var(--text); word-break: break-all; text-align: right;
-    }
-    .peer-item {
-      padding: 10px 12px; border-radius: 12px;
-      background: rgba(22, 32, 51, 0.72);
-      border: 1px solid var(--border);
-      margin-bottom: 8px;
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    }
-    .peer-item:last-child { margin-bottom: 0; }
-    .peer-name { font-weight: 700; font-size: 13px; }
-    .peer-meta { color: var(--muted); font-size: 11.5px; font-family: ui-monospace, monospace; }
-    pre.console {
-      margin: 10px 0 0; padding: 12px; border-radius: 12px;
-      background: #040811; border: 1px solid var(--border);
-      color: #a5f3fc; font-size: 11.5px; line-height: 1.45;
-      overflow-x: auto; white-space: pre-wrap; word-break: break-word;
-      max-height: 220px;
-    }
-    nav.tabs {
-      position: fixed; left: 0; right: 0; bottom: 0;
-      background: rgba(7, 11, 20, 0.94);
-      border-top: 1px solid var(--border);
-      backdrop-filter: blur(16px);
-      display: flex; justify-content: space-around;
-      padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
-      z-index: 20;
-    }
-    nav.tabs button {
-      flex: 1; min-width: 0; border: none; background: transparent;
-      color: var(--muted); padding: 8px 6px; border-radius: 10px;
-      font-size: 12px; font-weight: 600;
-    }
-    nav.tabs button.active {
-      color: var(--accent);
-      background: rgba(56, 189, 248, 0.12);
+
+    tab-content>body {
+      display: flex;
+      flex-direction: column;
+      flex: 1 1 auto;
+      min-height: 100%;
+      margin: 0;
+      background: transparent;
     }
   </style>
-  <script src="./nexus-ux.min.js"></script>
 </head>
-<body>
-  <div class="app"
-       data-signal="{
-         tab: 'mesh',
-         statusKind: 'warn',
-         statusLabel: 'LOADING',
-         vpnSummary: 'initializing',
-         meshError: '',
-         nodeId: 'galaxy-a53-v2',
-         orgId: 'org-aerea',
-         groupId: 'pool:aerea-mesh',
-         overlayV4: '—',
-         overlayV6: '—',
-         wgPubkey: '—',
-         abiVersion: 1,
-         deviceModel: 'Android',
-         androidSdk: '—',
-         nxhbReady: false,
-         peers: [],
-         nxhbOutput: 'Tap any native control above to dispatch a real binary NXHB v1 frame through Rust (libnexus_io.so).',
-         cdnStatus: 'Not checked yet',
-         cdnVersion: '—',
-         cdnSha: '—',
-         cdnApkSha256: '—',
-         cdnApkSizeMb: '—',
-         cdnDownloadUrl: ''
-       }"
-       data-effect="window.__nexusSync = (s) => {
-         statusKind = s.statusKind;
-         statusLabel = s.statusLabel;
-         vpnSummary = s.vpnSummary;
-         meshError = s.meshError;
-         nodeId = s.nodeId;
-         orgId = s.orgId;
-         groupId = s.groupId;
-         overlayV4 = s.overlayV4;
-         overlayV6 = s.overlayV6;
-         wgPubkey = s.wgPubkey;
-         abiVersion = s.abiVersion;
-         deviceModel = s.deviceModel;
-         androidSdk = s.androidSdk;
-         nxhbReady = s.nxhbReady;
-         peers = s.peers;
-       };
-       window.__nexusSetNxhb = (txt) => { nxhbOutput = txt; };
-       window.__nexusSetCdn = (c) => {
-         cdnStatus = c.status;
-         cdnVersion = c.version;
-         cdnSha = c.sha;
-         cdnApkSha256 = c.apkSha256;
-         cdnApkSizeMb = c.apkSizeMb;
-         cdnDownloadUrl = c.url;
-       };">
 
-    <header>
-      <div class="brand">
-        <div class="logo">N</div>
-        <div>
-          <h1>Aerea-Nexus</h1>
-          <small data-bind="nodeId + ' · Nexus-IO Mobile Host'">Nexus-IO Mobile Host</small>
-        </div>
-      </div>
-      <div class="pill"
-           data-class="{ 'ok': statusKind === 'ok', 'warn': statusKind === 'warn', 'err': statusKind === 'err' }">
-        <span class="dot"></span>
-        <span data-bind="statusLabel">LOADING</span>
-      </div>
-    </header>
-
-    <!-- TAB 1: MESH NODE -->
-    <section data-show="tab === 'mesh'">
-      <div class="alert" data-show="meshError !== ''">
-        <strong>Mesh Runtime Notice:</strong>
-        <div data-bind="meshError"></div>
-      </div>
-
-      <div class="card">
-        <div class="card-title">
-          <span>PQ-WireGuard Mesh Control</span>
-          <span data-bind="vpnSummary">stopped</span>
-        </div>
-        <div class="btn-row">
-          <button class="primary" data-on-click="window.__androidAction('startVpn')">Start Mesh VPN</button>
-          <button class="danger" data-on-click="window.__androidAction('stopVpn')">Stop VPN</button>
-          <button data-on-click="window.__refreshHostState()">Refresh</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-title">
-          <span>Node Identity &amp; Overlay</span>
-          <span data-bind="'NXHB v' + abiVersion">NXHB v1</span>
-        </div>
-        <div class="kv">
-          <div class="k">Node ID</div><div class="v" data-bind="nodeId">—</div>
-          <div class="k">Organization</div><div class="v" data-bind="orgId">—</div>
-          <div class="k">Mesh Group</div><div class="v" data-bind="groupId">—</div>
-          <div class="k">Overlay IPv4</div><div class="v" data-bind="overlayV4">—</div>
-          <div class="k">Overlay IPv6</div><div class="v" data-bind="overlayV6">—</div>
-          <div class="k">WG PubKey</div><div class="v" data-bind="wgPubkey">—</div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-title">
-          <span>Cluster Mesh Peers</span>
-          <span data-bind="peers.length + ' configured'">0 configured</span>
-        </div>
-        <div data-show="peers.length === 0" style="color: var(--muted); font-size: 12.5px;">
-          No peers configured in <code>mesh-config.json</code> yet.
-        </div>
-        <template data-for="peer in peers">
-          <div class="peer-item">
-            <div>
-              <div class="peer-name" data-bind="peer.node_id">peer</div>
-              <div class="peer-meta" data-bind="peer.endpoint || peer.api_addr || 'auto'">—</div>
-            </div>
-            <div class="peer-meta" data-bind="peer.overlay_ipv4 || '—'">—</div>
-          </div>
-        </template>
-      </div>
-    </section>
-
-    <!-- TAB 2: NATIVE NXHB v1 -->
-    <section data-show="tab === 'native'">
-      <div class="card">
-        <div class="card-title">
-          <span>Android Host Adapter</span>
-          <span data-bind="nxhbReady ? 'BRIDGE ACTIVE' : 'WAITING'">WAITING</span>
-        </div>
-        <div class="kv">
-          <div class="k">Device</div><div class="v" data-bind="deviceModel">—</div>
-          <div class="k">Android SDK</div><div class="v" data-bind="androidSdk">—</div>
-          <div class="k">Runtime Engine</div><div class="v">Rust libnexus_io.so + Nexus-UX</div>
-          <div class="k">Binary Bridge</div><div class="v" data-bind="nxhbReady ? 'WebMessage ArrayBuffer (NXHB v1)' : 'Unavailable'">—</div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-title"><span>Rust-Authorized Native UI Delegation</span></div>
-        <div class="btn-row" style="margin-bottom: 10px;">
-          <button class="primary" data-on-click="window.__invokeNativeUi('date-picker', {})">Date Picker</button>
-          <button data-on-click="window.__invokeNativeUi('time-picker', {})">Time Picker</button>
-        </div>
-        <div class="btn-row">
-          <button data-on-click="window.__invokeNativeUi('haptics', {})">Haptics</button>
-          <button data-on-click="window.__invokeNativeUi('alert-dialog', { title: 'Nexus-IO Rust ABI', message: 'Authorized by libnexus_io.so via binary NXHB v1!' })">Alert Dialog</button>
-          <button data-on-click="window.__invokeNativeUi('share-sheet', { title: 'Aerea-Nexus Node', text: 'Connected to Aerea-Nexus Mesh' })">Share</button>
-        </div>
-        <pre class="console" data-bind="nxhbOutput"></pre>
-      </div>
-    </section>
-
-    <!-- TAB 3: SHELL & CDN UPDATES -->
-    <section data-show="tab === 'shell'">
-      <div class="card">
-        <div class="card-title"><span>Aerea-Nexus Platform Shell</span></div>
-        <p style="margin: 0 0 12px; color: var(--muted); font-size: 13px;">
-          Launch the live strict-CSP Aerea-Nexus Shell (<code>https://nexus.aerea.co/</code>) directly inside this WebView. Use the Android Back button to return to this Mesh Console.
-        </p>
-        <div class="btn-row">
-          <button class="primary" data-on-click="window.__androidAction('openShell')">Open Aerea-Nexus Shell</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-title">
-          <span>Signed CDN Releases (beta)</span>
-          <span data-bind="cdnStatus">Not checked yet</span>
-        </div>
-        <div class="kv" style="margin-bottom: 12px;">
-          <div class="k">Latest Version</div><div class="v" data-bind="cdnVersion">—</div>
-          <div class="k">Git Commit</div><div class="v" data-bind="cdnSha">—</div>
-          <div class="k">APK Size</div><div class="v" data-bind="cdnApkSizeMb">—</div>
-          <div class="k">APK SHA-256</div><div class="v" data-bind="cdnApkSha256">—</div>
-        </div>
-        <div class="btn-row">
-          <button class="primary" data-on-click="window.__checkCdnUpdate()">Check CDN Release</button>
-          <button data-show="cdnDownloadUrl !== ''" data-on-click="window.__androidAction('openExternal', cdnDownloadUrl)">Download APK</button>
-        </div>
-      </div>
-    </section>
-
-    <nav class="tabs">
-      <button data-class="{ 'active': tab === 'mesh' }" data-on-click="tab = 'mesh'">Mesh</button>
-      <button data-class="{ 'active': tab === 'native' }" data-on-click="tab = 'native'">Native ABI</button>
-      <button data-class="{ 'active': tab === 'shell' }" data-on-click="tab = 'shell'">Shell &amp; CDN</button>
-    </nav>
+<body style="overflow: hidden; scrollbar-width: none;"
+  class="bg-gradient-to-br from-base-200 via-base-100 to-base-300 h-dvh max-h-dvh overflow-hidden font-sans antialiased text-base-content">
+  <div class="nexus-progress-mount" aria-hidden="true"
+    data-class="{ 'opacity-100': router?.activePageTab?.isLoading, 'opacity-0': !router?.activePageTab?.isLoading }">
+    <div class="nexus-top-bar"></div>
   </div>
 
-  <script>
-    (function () {
-      let nextReqId = 1;
+  <div class="nexus-loading-screen" aria-label="Loading Nexus-IO Host" data-class="{
+      'opacity-0 pointer-events-none invisible': appReady,
+      'opacity-100 pointer-events-auto visible': !appReady
+    }">
+    <div class="relative flex items-center justify-center select-none" style="width: 3.5rem; height: 3.5rem;">
+      <svg class="nexus-loader-emblem w-14 h-14" style="width: 3.5rem; height: 3.5rem;" viewBox="0 0 10.594 10.594"
+        xmlns="http://www.w3.org/2000/svg">
+        <g transform="translate(-42.525 -200.67)">
+          <g transform="matrix(.66735 0 0 .66735 -88.919 71.304)" style="fill:#570df8">
+            <path d="m196.97 201.78c0 4.3897 3.5478 7.9375 7.9375 7.9375 4.3897 0 7.9375-3.5478 7.9375-7.9375 0-4.3897-3.5478-7.9375-7.9375-7.9375-4.3897 0-7.9375 3.5598-7.9375 7.9375zm1.757 3.1575c0-0.63138 0.50511-1.1365 1.1365-1.1365 0.6314 0 1.1365 0.5051 1.1365 1.1365 0 0.63135-0.50513 1.1364-1.1365 1.1364-0.63141 0-1.1365-0.5051-1.1365-1.1364zm1.7679-3.0306c0-0.63136 0.50513-1.1365 1.1365-1.1365 0.6314 0 1.1365 0.5051 1.1365 1.1365 0 0.63137-0.50512 1.1365-1.1365 1.1365-0.63141 0-1.1365-0.50509-1.1365-1.1365zm1.5154 3.0306c0-0.63138 0.50513-1.1365 1.1365-1.1365s1.1366 0.5051 1.1366 1.1365c0 0.63135-0.50515 1.1364-1.1366 1.1364s-1.1365-0.5051-1.1365-1.1364zm0-6.0611c0-0.63136 0.50513-1.1364 1.1365-1.1364s1.1366 0.50508 1.1366 1.1364c0 0.63138-0.50515 1.1365-1.1366 1.1365s-1.1365-0.50508-1.1365-1.1365zm1.7679 3.0306c0-0.63136 0.50515-1.1365 1.1365-1.1365 0.63141 0 1.1366 0.5051 1.1366 1.1365 0 0.63137-0.50514 1.1365-1.1366 1.1365-0.63138 0-1.1365-0.50509-1.1365-1.1365zm3.4e-4 -6.0611c0-0.63137 0.50515-1.1365 1.1365-1.1365 0.6314 0 1.1365 0.5051 1.1365 1.1365 0 0.63136-0.50513 1.1364-1.1365 1.1364-0.63139 0-1.1365-0.50508-1.1365-1.1364zm1.7676 9.0916c0-0.63138 0.50514-1.1365 1.1365-1.1365s1.1365 0.5051 1.1365 1.1365c0 0.63135-0.50513 1.1364-1.1365 1.1364s-1.1365-0.5051-1.1365-1.1364zm0-6.0611c0-0.63136 0.50514-1.1364 1.1365-1.1364s1.1365 0.50508 1.1365 1.1364c0 0.63138-0.50513 1.1365-1.1365 1.1365s-1.1365-0.50508-1.1365-1.1365zm1.5154 3.0306c0-0.63136 0.50513-1.1365 1.1365-1.1365 0.6314 0 1.1365 0.5051 1.1365 1.1365 0 0.63137-0.50511 1.1365-1.1365 1.1365-0.63141 0-1.1365-0.50509-1.1365-1.1365zm1.7679 3.0306c0-0.63138 0.50511-1.1365 1.1365-1.1365s1.1365 0.5051 1.1365 1.1365c0 0.63135-0.50512 1.1364-1.1365 1.1364s-1.1365-0.5051-1.1365-1.1364z"
+              style="fill:#570df8;stroke-width:.12026" />
+          </g>
+        </g>
+      </svg>
+    </div>
+  </div>
 
-      function encodeNxhbJson(opcode, payloadObj) {
-        const payload = new TextEncoder().encode(JSON.stringify(payloadObj));
-        const buf = new ArrayBuffer(24 + payload.length);
-        const dv = new DataView(buf);
-        const bytes = new Uint8Array(buf);
-        bytes[0] = 0x4E; bytes[1] = 0x58; bytes[2] = 0x48; bytes[3] = 0x42; // "NXHB"
-        dv.setUint16(4, 1, true);               // abi_version = 1
-        dv.setUint16(6, opcode, true);          // opcode (3 = ui.present)
-        dv.setInt32(8, 0, true);                // status
-        dv.setUint32(12, nextReqId++, true);    // req_id
-        dv.setUint32(16, payload.length, true); // payload_len
-        dv.setUint32(20, 2, true);              // NXHB_FLAG_JSON
-        bytes.set(payload, 24);
-        return bytes;
-      }
-
-      function decodeNxhb(bytes) {
-        if (!bytes || bytes.byteLength < 24) return { error: 'Short NXHB frame' };
-        const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-        const status = dv.getInt32(8, true);
-        const len = dv.getUint32(16, true);
-        const body = new TextDecoder().decode(bytes.subarray(24, 24 + len));
-        try { return { status, body: JSON.parse(body) }; }
-        catch (_) { return { status, body }; }
-      }
-
-      window.__refreshHostState = function () {
-        if (!window.nexusAndroidHost || typeof window.nexusAndroidHost.getHostSnapshot !== 'function') {
-          return;
-        }
-        try {
-          const raw = window.nexusAndroidHost.getHostSnapshot();
-          const snap = JSON.parse(raw);
-          const meshOk = snap.mesh_status && snap.mesh_status.ok === true;
-          const meshErr = (snap.mesh_status && snap.mesh_status.error) ? String(snap.mesh_status.error) : '';
-          const vpnStr = String(snap.vpn_summary || 'stopped');
-          let statusKind = 'warn';
-          let statusLabel = vpnStr.toUpperCase();
-          const vpnLower = vpnStr.toLowerCase();
-          if (meshOk && (vpnLower.includes('active') || vpnLower.includes('running'))) {
-            statusKind = 'ok'; statusLabel = 'CONNECTED';
-          } else if (meshErr || vpnLower.includes('failed')) {
-            statusKind = 'err'; statusLabel = 'ERROR';
-          } else if (vpnLower.startsWith('stopped')) {
-            statusKind = 'warn'; statusLabel = 'STOPPED';
-          }
-          const id = snap.prepared_identity || {};
-          const cfg = snap.mesh_config || {};
-          const ms = snap.mesh_status || {};
-          const state = {
-            statusKind,
-            statusLabel,
-            vpnSummary: vpnStr,
-            meshError: meshErr,
-            nodeId: ms.node_id || cfg.node_id || id.node_id || 'galaxy-a53',
-            orgId: cfg.org_id || id.org_id || 'org-aerea',
-            groupId: cfg.group_id || 'pool:aerea-mesh',
-            overlayV4: ms.overlay_ipv4 || id.overlay_ipv4 || '—',
-            overlayV6: ms.overlay_ipv6 || id.overlay_ipv6 || '—',
-            wgPubkey: id.wg_pubkey || ms.wg_pubkey || '—',
-            abiVersion: snap.abi_version || 1,
-            deviceModel: snap.device_model || 'Android',
-            androidSdk: 'API ' + (snap.android_sdk || '—'),
-            nxhbReady: Boolean(window.nexusNative && typeof window.nexusNative.dispatchBinary === 'function'),
-            peers: Array.isArray(snap.peers) ? snap.peers : []
-          };
-          if (typeof window.__nexusSync === 'function') {
-            window.__nexusSync(state);
-          }
-        } catch (e) {
-          console.error('Host snapshot error:', e);
-        }
-      };
-
-      window.__androidAction = function (action, arg) {
-        if (!window.nexusAndroidHost) return;
-        if (action === 'startVpn') window.nexusAndroidHost.startVpn();
-        else if (action === 'stopVpn') window.nexusAndroidHost.stopVpn();
-        else if (action === 'openShell') window.nexusAndroidHost.openShell();
-        else if (action === 'openExternal' && arg) window.nexusAndroidHost.openExternal(String(arg));
-        setTimeout(window.__refreshHostState, 800);
-      };
-
-      window.__invokeNativeUi = async function (capability, params) {
-        if (!window.nexusNative || typeof window.nexusNative.dispatchBinary !== 'function') {
-          if (window.__nexusSetNxhb) window.__nexusSetNxhb('NXHB binary channel not ready yet.');
-          return;
-        }
-        try {
-          if (window.__nexusSetNxhb) window.__nexusSetNxhb('Dispatching NXHB v1 frame (' + capability + ') -> libnexus_io.so ...');
-          const frame = encodeNxhbJson(3, { capability, strategy: 'native', params: params || {} });
-          const respBytes = await window.nexusNative.dispatchBinary(frame);
-          const decoded = decodeNxhb(respBytes);
-          if (window.__nexusSetNxhb) window.__nexusSetNxhb(JSON.stringify(decoded, null, 2));
-        } catch (e) {
-          if (window.__nexusSetNxhb) window.__nexusSetNxhb('NXHB error: ' + String(e));
-        }
-      };
-
-      window.__checkCdnUpdate = async function () {
-        if (window.__nexusSetCdn) {
-          window.__nexusSetCdn({ status: 'Checking...', version: '—', sha: '—', apkSha256: '—', apkSizeMb: '—', url: '' });
-        }
-        try {
-          const base = 'https://github.com/aereaco/aerea-nexus/releases/download/beta';
-          const res = await fetch(base + '/manifest.json', { cache: 'no-store' });
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          const m = await res.json();
-          const apk = m.targets && m.targets['android-arm64'];
-          if (window.__nexusSetCdn) {
-            window.__nexusSetCdn({
-              status: 'Up to date (beta)',
-              version: m.version || '—',
-              sha: (m.git_sha || '').slice(0, 10) || '—',
-              apkSha256: apk ? (apk.sha256 || '—') : '—',
-              apkSizeMb: apk ? ((apk.size_bytes / 1048576).toFixed(2) + ' MB') : '—',
-              url: apk ? (base + '/' + apk.filename) : ''
-            });
-          }
-        } catch (e) {
-          if (window.__nexusSetCdn) {
-            window.__nexusSetCdn({ status: 'Error: ' + String(e), version: '—', sha: '—', apkSha256: '—', apkSizeMb: '—', url: '' });
-          }
-        }
-      };
-
-      // Pure event-driven hydration: initial load + visibilitychange + Kotlin/Rust push callbacks
-      // via `NexusVpnService.statusListeners` -> `window.__refreshHostState()` (ZERO polling timers!).
-      document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) window.__refreshHostState();
-      });
-      setTimeout(window.__refreshHostState, 150);
-    })();
-  </script>
+  <main class="nx-main h-full flex flex-col min-h-0" style="visibility: hidden; overflow: hidden;"
+    data-style="{
+      visibility: appReady ? 'visible' : 'hidden',
+      overflow: appReady ? '' : 'hidden'
+    }"
+    data-class="{
+      'opacity-100 pointer-events-auto': appReady,
+      'opacity-0 pointer-events-none': !appReady
+    }">
+    <app-layout data-component="'_components/layout.html'"
+      class="block h-full flex-1 flex flex-col min-h-0"></app-layout>
+  </main>
 </body>
+
 </html>

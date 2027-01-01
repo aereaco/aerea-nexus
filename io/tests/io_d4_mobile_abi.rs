@@ -193,9 +193,119 @@ fn io_d4_nxhb_v1_compat_and_ios_packet_tunnel_c_abi_lifecycle() {
     assert_eq!(dhdr.status, 0, "AuthorizedDbQuery failed: {}", String::from_utf8_lossy(dbody));
     assert!(db_path.exists(), "Canonical nexus.db file must exist on disk");
 
-    // 9. Clean idempotent detach + shutdown
+    // 9. Clean idempotent detach + adapter unregister + shutdown
     assert_eq!(nexus_host_tunnel_detach(h), 0);
     assert_eq!(nexus_host_tunnel_detach(h), 0);
     assert!(!host_tunnel_snapshot(h).unwrap().attached);
+    assert_eq!(nexus_io::ffi::nexus_host_unregister_adapter(h), 0);
+    assert_eq!(nexus_host_shutdown(h), 0);
+}
+
+#[test]
+fn m1_adapter_unregister_and_os_capability_layer_separation() {
+    use nexus_io::ffi::{
+        nexus_host_register_adapter, nexus_host_unregister_adapter, NexusPlatformAdapterVTable,
+        NEXUS_HOST_ABI_VERSION,
+    };
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static INVOCATIONS: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn mock_invoke(
+        _user_data: *mut c_void,
+        op_ptr: *const u8,
+        op_len: usize,
+        _payload_ptr: *const u8,
+        _payload_len: usize,
+        out_ptr: *mut *mut u8,
+        out_len: *mut usize,
+    ) -> i32 {
+        INVOCATIONS.fetch_add(1, Ordering::SeqCst);
+        let op = std::str::from_utf8(std::slice::from_raw_parts(op_ptr, op_len)).unwrap_or("");
+        if op == "os.haptics" || op == "os.clipboard.write" {
+            let body = serde_json::to_vec(&serde_json::json!({ "ok": true, "op": op })).unwrap();
+            let mut boxed = body.into_boxed_slice();
+            *out_len = boxed.len();
+            *out_ptr = boxed.as_mut_ptr();
+            std::mem::forget(boxed);
+            0
+        } else {
+            -1 // Fail closed on unrecognized ops
+        }
+    }
+
+    unsafe extern "C" fn mock_free(_user_data: *mut c_void, ptr: *mut u8, len: usize) {
+        if !ptr.is_null() && len > 0 {
+            let _ = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+        }
+    }
+
+    let cfg = serde_json::json!({
+        "app_id": "io.aerea.nexus.m1.test",
+        "granted_capabilities": ["hw.info", "os.ui", "os.clipboard"]
+    });
+    let cfg_bytes = serde_json::to_vec(&cfg).unwrap();
+    let h = unsafe { nexus_host_init(cfg_bytes.as_ptr(), cfg_bytes.len()) } as u64;
+    assert!(h > 0);
+
+    let name = b"android-m1-mock";
+    let vtable = NexusPlatformAdapterVTable {
+        abi_version: NEXUS_HOST_ABI_VERSION,
+        target_platform: 3,
+        adapter_name_ptr: name.as_ptr(),
+        adapter_name_len: name.len(),
+        user_data: std::ptr::null_mut(),
+        invoke_native: Some(mock_invoke),
+        check_consent: None,
+        request_consent: None,
+        free_result: Some(mock_free),
+    };
+    assert_eq!(unsafe { nexus_host_register_adapter(h, vtable) }, 0);
+
+    // 1. Real InvokeOsCapability (`os.haptics` & `os.clipboard.write`) routes to adapter!
+    let before = INVOCATIONS.load(Ordering::SeqCst);
+    let haptics_req = encode_host_frame(
+        HostOpCode::InvokeOsCapability,
+        HostAbiStatus::Ok,
+        101,
+        HOST_FLAG_JSON,
+        br#"{"op":"os.haptics","payload":{"style":"medium"}}"#,
+    );
+    let resp = dispatch_host_binary_frame(h, &haptics_req);
+    let (hdr, body) = decode_host_frame(&resp).unwrap();
+    assert_eq!(hdr.status, 0, "os.haptics failed: {}", String::from_utf8_lossy(body));
+    assert_eq!(INVOCATIONS.load(Ordering::SeqCst), before + 1);
+
+    // 2. Unrecognized op fails closed (never fake ok)
+    let bad_req = encode_host_frame(
+        HostOpCode::InvokeOsCapability,
+        HostAbiStatus::Ok,
+        102,
+        HOST_FLAG_JSON,
+        br#"{"op":"os.unknown_op","payload":{}}"#,
+    );
+    let bad_resp = dispatch_host_binary_frame(h, &bad_req);
+    let (bhdr, _) = decode_host_frame(&bad_resp).unwrap();
+    assert_ne!(bhdr.status, 0, "Unrecognized os.* op must fail closed");
+
+    // 3. Unregister adapter detaches mock cleanly and restores default built-in Rust adapter
+    assert_eq!(nexus_host_unregister_adapter(h), 0);
+    let caps_req = encode_host_frame(
+        HostOpCode::PlatformCapabilities,
+        HostAbiStatus::Ok,
+        103,
+        HOST_FLAG_JSON,
+        b"{}",
+    );
+    let caps_resp = dispatch_host_binary_frame(h, &caps_req);
+    let (chdr, cbody) = decode_host_frame(&caps_resp).unwrap();
+    assert_eq!(chdr.status, 0);
+    assert!(
+        !String::from_utf8_lossy(cbody).contains("android-m1-mock"),
+        "Unregistered adapter must no longer be active: {}",
+        String::from_utf8_lossy(cbody)
+    );
+
     assert_eq!(nexus_host_shutdown(h), 0);
 }

@@ -115,6 +115,7 @@ typedef struct NexusPlatformAdapterVTable {
 uint32_t nexus_host_abi_version(void);
 int64_t  nexus_host_init(const uint8_t* config_ptr, size_t config_len);
 int32_t  nexus_host_register_adapter(uint64_t host_handle, NexusPlatformAdapterVTable vtable);
+int32_t  nexus_host_unregister_adapter(uint64_t host_handle);
 int32_t  nexus_host_notify_lifecycle(uint64_t host_handle, uint32_t state);
 int32_t  nexus_host_dispatch_binary(
     uint64_t       host_handle,

@@ -1,16 +1,20 @@
 <div class="fixed inset-0 z-40 bg-black/50 transition-opacity duration-200" data-show="sidebarOpen"
   data-on-click="sidebarOpen = false; activeSidebarTab = 1"></div>
 <aside
-  class="dashboard-sidebar z-50 flex flex-col md:sticky md:top-0 md:h-dvh h-dvh backdrop-blur-md transition-[width] duration-300 overflow-hidden"
-  style="contain: layout; will-change: width;"
+  class="dashboard-sidebar z-50 flex flex-col md:sticky md:top-0 md:h-dvh h-dvh pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] backdrop-blur-md transition-[width] duration-300 overflow-hidden"
+  style="contain: layout; will-change: width; touch-action: pan-y;"
+  data-signal="{ swipeStartX: 0, swipeStartY: 0, swipeTracking: false }"
+  data-on-touchstart_passive="if (isMobile && sidebarOpen && $evt.touches?.length === 1) { swipeTracking = true; swipeStartX = $evt.touches[0].clientX; swipeStartY = $evt.touches[0].clientY; }"
+  data-on-touchend_passive="if (swipeTracking && $evt.changedTouches?.length) { const dx = $evt.changedTouches[0].clientX - swipeStartX; const dy = $evt.changedTouches[0].clientY - swipeStartY; swipeTracking = false; if (dx < -60 && Math.abs(dx) > Math.abs(dy) * 1.5) { sidebarOpen = false; activeSidebarTab = 1; } }"
+  data-on-touchcancel_passive="swipeTracking = false"
   data-style="{
     backgroundColor: `color-mix(in srgb, color-mix(in oklab, var(--color-base-100) ${100 - (#sidebarDarkness ?? 30)}%, black) ${#sidebarOpacity ?? 90}%, transparent)`,
     color: `color-mix(in oklab, black ${100 - (#sidebarTextLightness ?? 100)}%, white)`,
     '--color-base-content': `color-mix(in oklab, black ${100 - (#sidebarTextLightness ?? 100)}%, white)`
   }"
-  data-class="{ 'open fixed inset-y-0 start-0 w-80 shadow-2xl': sidebarOpen, 'hovered fixed inset-y-0 start-0 w-80 shadow-2xl': hovered && !sidebarOpen, 'md:w-80': !collapsed, 'w-0 md:w-16 collapsed-rail': collapsed && !hovered && !sidebarOpen }"
-  data-on-mouseenter="sidebarHovered = true; if (collapsed && !sidebarOpen) hovered = true"
-  data-on-mouseleave="sidebarHovered = false; if (!ctxMenu?.open || ctxMenu?.source !== 'sidebar') hovered = false"
+  data-class="{ 'open fixed inset-y-0 start-0 w-80 max-w-[85vw] shadow-2xl': sidebarOpen, 'hovered fixed inset-y-0 start-0 w-80 shadow-2xl': hovered && !sidebarOpen, 'md:w-80': !collapsed, 'w-0 md:w-16 collapsed-rail': collapsed && !hovered && !sidebarOpen }"
+  data-on-mouseenter="if (!isMobile) { sidebarHovered = true; if (collapsed && !sidebarOpen) hovered = true; }"
+  data-on-mouseleave="if (!isMobile) { sidebarHovered = false; if (!ctxMenu?.open || ctxMenu?.source !== 'sidebar') hovered = false; }"
   data-effect="
     const activeMode = ($theme.isSystem ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : $theme.mode);
     if (lastThemeMode !== activeMode) {
@@ -113,7 +117,8 @@
           </svg>
         </div>
         <span
-          class="logo font-bold text-xl whitespace-nowrap transition-[opacity,display] [transition-behavior:allow-discrete] duration-300">Aerea-Nexus</span>
+          class="logo font-bold text-xl whitespace-nowrap transition-[opacity,display] [transition-behavior:allow-discrete] duration-300"
+          data-bind="shellConfig?.brandTitle || 'Aerea-Nexus'">Aerea-Nexus</span>
       </a>
     </div>
     <button class="btn btn-ghost btn-circle close me-4" data-class="{ 'hidden': !sidebarOpen, 'block': sidebarOpen }"
@@ -205,7 +210,8 @@
 
   <!-- ================= 2. Middle Content Section (Scrollable) ================= -->
   <div class="relative flex-1 min-h-0 overflow-hidden flex flex-col">
-  <main class="sidebar-content w-full h-full flex-1 min-h-0 overflow-y-auto overflow-x-hidden"
+  <main class="sidebar-content w-full h-full flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain"
+    style="-webkit-overflow-scrolling: touch;"
     data-bind-data-scrollbar="collapsed && !hovered && !sidebarOpen ? 'none' : 'overlay'"
     data-class="{ 'pe-3': !collapsed || hovered || sidebarOpen }"
     data-on-mouseover="const row = $evt.target?.closest?.('li > a, li > div'); const clip = row?.querySelector?.('.sidebar-label-clip'); const txt = clip?.querySelector?.('.sidebar-label-text'); if (clip && txt && !clip.classList.contains('is-marquee')) { const diff = txt.scrollWidth - clip.clientWidth; if (diff > 2) { clip.style.setProperty('--marquee-shift', `-${diff + 8}px`); clip.style.setProperty('--marquee-dur', `${Math.max(2.5, diff / 35)}s`); clip.classList.add('is-marquee'); } }"

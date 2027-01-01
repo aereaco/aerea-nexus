@@ -9,18 +9,19 @@
   <div class="shrink-0 z-20 transition-[opacity,max-height] duration-300 ease-in-out"
     data-class="{ 'max-h-20 opacity-100': pageTabs, 'max-h-0 opacity-0 overflow-hidden pointer-events-none': !pageTabs }">
     <div class="card pe-2" data-class="{'bg-base-200': pageTabToggleHovered }">
-      <div class="flex flex-nowrap bg-base-300/20 rounded-none overflow-x-auto overflow-y-hidden pb-1 scrollbar-none"
+      <div class="flex flex-nowrap bg-base-300/20 rounded-none overflow-x-auto overflow-y-hidden overscroll-x-contain pb-1 scrollbar-none"
+        style="-webkit-overflow-scrolling: touch; touch-action: pan-x;"
         role="tablist" aria-orientation="horizontal" data-drag="{ list: 'router.pageTabs', group: 'pageTabs', direction: 'horizontal' }">
         <template data-for="tab in router.pageTabs" data-key="tab.id">
           <div role="tab" tabindex="0" data-drag-item
-            class="flex items-center shrink-0 p-2 cursor-pointer hover:'border-primary' transition-colors"
+            class="flex items-center shrink-0 py-2.5 px-2 min-h-11 cursor-pointer hover:'border-primary' transition-colors"
             data-bind-aria-selected="router.activePageTabId === tab.id"
-            data-class="{'tab-active border-b border-primary text-primary': router.activePageTabId === tab.id }"
+            data-class="{'tab-active border-b-2 border-primary text-primary': router.activePageTabId === tab.id }"
             data-on-click="router.switchPageTab(tab.id)"
             data-on-auxclick="if ($evt.button === 1) { if (searchTabs && searchTabs[tab.id]) { delete searchTabs[tab.id]; } router.closePageTab(tab.id); }"
             data-on-contextmenu_prevent_stop="ctxMenu = { open: true, x: $evt.clientX, y: $evt.clientY, type: 'tab', target: tab }">
-            <iconify-icon icon="material-symbols-light:drag-indicator"
-              class="drag-handle cursor-grab text-base-content/40"></iconify-icon>
+            <iconify-icon icon="material-symbols-light:drag-indicator" data-drag-handle
+              class="drag-handle cursor-grab text-base-content/40 p-1"></iconify-icon>
             <span data-show="tab.isLoading !== false" class="loading loading-spinner loading-xs text-primary me-2"></span>
             <iconify-icon data-show="tab.isLoading === false"
               data-bind-icon="tab.meta?.icon || 'material-symbols-light:article-outline'"

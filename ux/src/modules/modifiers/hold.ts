@@ -15,8 +15,23 @@ import { createTimerModifier, clearTimer } from '../../engine/utils/timer.ts';
 export const holdModifier = createTimerModifier(
   'hold',
   500,
-  (run, wait, _el, rec, map) => {
+  (run, wait, _el, rec, map, e?: Event) => {
     clearTimer(rec);
+
+    const startX = (e as PointerEvent | undefined)?.clientX ?? (e as TouchEvent | undefined)?.touches?.[0]?.clientX ?? null;
+    const startY = (e as PointerEvent | undefined)?.clientY ?? (e as TouchEvent | undefined)?.touches?.[0]?.clientY ?? null;
+    const TOUCH_SLOP_PX = 10;
+
+    const onMove = (moveEvt: Event) => {
+      if (startX === null || startY === null) return;
+      const cx = (moveEvt as PointerEvent).clientX ?? (moveEvt as TouchEvent).touches?.[0]?.clientX;
+      const cy = (moveEvt as PointerEvent).clientY ?? (moveEvt as TouchEvent).touches?.[0]?.clientY;
+      if (typeof cx === 'number' && typeof cy === 'number') {
+        if (Math.hypot(cx - startX, cy - startY) > TOUCH_SLOP_PX) {
+          cleanup();
+        }
+      }
+    };
 
     const cleanup = () => {
       if (rec.timer) {
@@ -24,6 +39,8 @@ export const holdModifier = createTimerModifier(
         rec.timer = null;
       }
       map.delete('hold');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('touchmove', onMove);
       window.removeEventListener('pointerup', cleanup);
       window.removeEventListener('pointercancel', cleanup);
       window.removeEventListener('pointerleave', cleanup);
@@ -38,6 +55,8 @@ export const holdModifier = createTimerModifier(
     rec.cleanup = cleanup;
     map.set('hold', rec);
 
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('touchmove', onMove, { passive: true });
     window.addEventListener('pointerup', cleanup, { once: true });
     window.addEventListener('pointercancel', cleanup, { once: true });
     window.addEventListener('pointerleave', cleanup, { once: true });

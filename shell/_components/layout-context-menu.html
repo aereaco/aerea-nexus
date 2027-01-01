@@ -1,7 +1,7 @@
 <!-- Custom Context Menu -->
 <ul data-show="ctxMenu.open"
-  class="menu w-56 rounded-box bg-base-100 shadow-2xl border border-base-content/10 p-2 m-0 fixed z-[9999]"
-  data-style="{ top: (ctxMenu?.y || 0) + 'px', left: (ctxMenu?.x || 0) + 'px' }"
+  class="menu w-56 max-w-[calc(100vw-1rem)] rounded-box bg-base-100 shadow-2xl border border-base-content/10 p-2 m-0 fixed z-[9999]"
+  data-style="{ top: Math.max(8, Math.min(ctxMenu?.y || 0, (window.innerHeight || 640) - 240)) + 'px', left: Math.max(8, Math.min(ctxMenu?.x || 0, (window.innerWidth || 360) - 232)) + 'px' }"
   data-on-click_outside="ctxMenu.open = false" data-on-keydown_escape_window="ctxMenu.open = false">
 
     <!-- 1. Tab Context Menu Items -->

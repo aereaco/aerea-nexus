@@ -3,19 +3,21 @@
   data-signal="{
     hovered: false,
     dragging: false,
+    activePointerId: null,
     startY: 0,
     startTop: 0,
     bookmarkTop: Number(localStorage.bookmarkTop || 24),
     onPointerDown: function(e) {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || e.isPrimary === false) return;
       dragging = true;
+      activePointerId = e.pointerId;
       hovered = false;
       startY = e.clientY;
       startTop = bookmarkTop;
-      e.currentTarget.setPointerCapture(e.pointerId);
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch(err) {}
     },
     onPointerMove: function(e) {
-      if (!dragging) return;
+      if (!dragging || (activePointerId !== null && e.pointerId !== activePointerId)) return;
       const bookmarkEl = e.currentTarget.closest('[data-show=\'floatingBookmarks\']');
       const container = (bookmarkEl && bookmarkEl.offsetParent) || document.body;
       const containerRect = container.getBoundingClientRect();
@@ -25,8 +27,9 @@
       localStorage.setItem('bookmarkTop', String(newTop));
     },
     onPointerUp: function(e) {
-      if (dragging) {
+      if (dragging && (activePointerId === null || e.pointerId === activePointerId)) {
         dragging = false;
+        activePointerId = null;
         try { e.currentTarget.releasePointerCapture(e.pointerId); } catch(err) {}
       }
     },
@@ -43,7 +46,8 @@
   data-style="{ top: bookmarkTop + 'px' }"
   data-on-resize_window="clampPosition()"
   data-effect="if (typeof sidebarOpen !== 'undefined' || typeof terminalOpen !== 'undefined') { clampPosition(); }"
-  data-on-mouseleave="hovered = false">
+  data-on-mouseleave="if (!isMobile) hovered = false"
+  data-on-click_outside="if (isMobile && hovered) hovered = false">
   <nav aria-label="Breadcrumb"
     class="flex items-center overflow-hidden rounded-ss-lg rounded-es-lg border border-base-content/10 bg-base-100 text-base-content transition-[max-width,width] duration-300 ease-in-out whitespace-nowrap shadow-sm"
     data-class="{ 'max-w-md w-auto shadow-2xl': hovered, 'max-w-14 w-14': !hovered }">
@@ -59,9 +63,10 @@
       <iconify-icon icon="material-symbols-light:drag-indicator" class="text-base opacity-70 pointer-events-none"></iconify-icon>
     </div>
 
-    <!-- Surface Area: Bookmark Icon & Breadcrumbs (Hover to expand, no dragging, standard cursor) -->
-    <div class="flex items-center h-10 ps-0.5 pe-2.5 gap-1 shrink-0 bg-secondary text-secondary-content cursor-default select-none"
-      data-on-mouseenter_delay.150ms="if (!dragging) hovered = true">
+    <!-- Surface Area: Bookmark Icon & Breadcrumbs (Hover on desktop, tap-to-toggle on touch/mobile) -->
+    <div class="flex items-center h-10 ps-0.5 pe-2.5 gap-1 shrink-0 bg-secondary text-secondary-content cursor-pointer md:cursor-default select-none"
+      data-on-mouseenter_delay.150ms="if (!isMobile && !dragging) hovered = true"
+      data-on-click="if (isMobile && !dragging) hovered = !hovered">
       <iconify-icon icon="material-symbols-light:bookmark-outline" class="text-xl"></iconify-icon>
       <!-- Breadcrumbs: Fades & Expands on hover -->
       <div

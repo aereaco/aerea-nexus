@@ -6,20 +6,25 @@
 //   entire runtime, authorization, NexusDb, PQ E2EE vault, mesh client, and hardware policy.
 // - Threading: ALL `NXHB` v1 dispatch executes on a dedicated background `HandlerThread`
 //   (`nexus-nxhb-worker`), NEVER blocking the Android Main/UI thread. Interactive UI dialogs
-//   (`DatePickerDialog`, `TimePickerDialog`, share sheet) are presented asynchronously on the
-//   Main thread and reply via completion callback—NEVER blocking the worker thread either!
-// - Binary WebView bridge: Uses `androidx.webkit:webkit:1.12.1` (`WebViewCompat.addWebMessageListener`
-//   + `WebMessageCompat.TYPE_ARRAY_BUFFER` when `WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER` is
-//   supported, `minSdk = 26`), eliminating Base64 and ISO-8859-1 string conversion.
-//   Honest boundary note: WebView `ArrayBuffer` -> Kotlin `ByteArray` -> off-heap
-//   `ByteBuffer.allocateDirect` -> Rust incurs one explicit WebView/JVM boundary copy.
+//   (`DatePickerDialog`, `TimePickerDialog`, share sheet, alert/confirm) are presented
+//   asynchronously on the Main thread with once-guarded completion callbacks.
+// - Strict 3-layer separation:
+//   * `ui.present` (opcode 3) -> Native UI Delegation modals/pickers (`date-picker`, `time-picker`,
+//     `share-sheet`, `alert-dialog`, `confirm-dialog`).
+//   * `InvokeOsCapability` (opcode 4) -> Native OS Capabilities (`os.clipboard.*`/`ui.clipboard.*`,
+//     `os.haptics`/`ui.haptics.impact`, `os.notify`/`ui.notify.send`, `os.share`/`ui.share`).
+//   * `ListPeripherals` / `CheckConsent` / `MeshOverlayStatus` -> Live Rust hardware & mesh plane.
 
 package io.aerea.nexus.host
 
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.DatePickerDialog
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.TimePickerDialog
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -34,6 +39,8 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.os.VibratorManager
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -51,6 +58,11 @@ import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Calendar
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 object NexusNativeAbi {
     init {
@@ -60,6 +72,7 @@ object NexusNativeAbi {
     external fun hostAbiVersion(): Int
     external fun hostInit(configJson: ByteArray): Long
     external fun hostRegisterAdapter(handle: Long, adapterObj: Any): Int
+    external fun hostUnregisterAdapter(handle: Long): Int
     external fun hostNotifyLifecycle(handle: Long, state: Int): Int
     external fun hostDispatchBinary(handle: Long, reqFrame: ByteArray): ByteArray
     external fun hostDispatchDirectBuffer(
@@ -68,6 +81,7 @@ object NexusNativeAbi {
         reqLen: Int,
         respBuf: ByteBuffer
     ): Int
+    external fun hostTakePendingDirectResponse(handle: Long): ByteArray?
     external fun hostShutdown(handle: Long): Int
 
     // Stage 4: Narrow Android VpnService + Embedded Learner Node JNI hooks (Rust remains authoritative!)
@@ -87,13 +101,16 @@ class NexusHostActivity : Activity() {
     companion object {
         private const val PERM_REQ_CODE = 4201
         private const val VPN_REQ_CODE = 4202
+        private const val HOST_ALERT_CHANNEL_ID = "nexus_host_alerts"
         private const val NXHB_HEADER_SIZE = 24
         private const val NXHB_ABI_VERSION: Short = 1
         private const val NXHB_OP_PRESENT_NATIVE_UI: Short = 3
         private const val NXHB_FLAG_JSON = 1 shl 1
         private const val LOCAL_CONSOLE_ORIGIN = "https://appassets.androidplatform.net"
-        private const val DEFAULT_TRUSTED_URL = "$LOCAL_CONSOLE_ORIGIN/assets/index.html"
+        private const val DEFAULT_TRUSTED_URL = "$LOCAL_CONSOLE_ORIGIN/index.html"
         private const val SHELL_URL = "https://nexus.aerea.co/"
+
+        private val nextNotifId = AtomicInteger(8100)
 
         /**
          * Explicit trusted-origin allowlist for the native Rust capability bridge (`nexusHostChannel`).
@@ -133,11 +150,123 @@ class NexusHostActivity : Activity() {
     private val directReqBuf: ByteBuffer = ByteBuffer.allocateDirect(64 * 1024)
     private val directRespBuf: ByteBuffer = ByteBuffer.allocateDirect(256 * 1024)
 
+    private fun buildBridgeBootstrapScript(abiVer: Int): String = """
+        (function() {
+          if (window.nexusNative) return;
+          const pending = new Map();
+          let nextReqId = 1;
+          const encoder = new TextEncoder();
+          const decoder = new TextDecoder();
+
+          function attachListener() {
+            if (!window.nexusHostChannel || window.nexusHostChannel.__nexusBound) return Boolean(window.nexusHostChannel);
+            window.nexusHostChannel.__nexusBound = true;
+            window.nexusHostChannel.onmessage = (ev) => {
+              const raw = ev.data;
+              if (!(raw instanceof ArrayBuffer)) return;
+              const bytes = new Uint8Array(raw);
+              if (bytes.byteLength >= 24) {
+                const rid = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(12, true);
+                const entry = pending.get(rid);
+                if (entry) {
+                  pending.delete(rid);
+                  entry.resolve(bytes);
+                }
+              }
+            };
+            return true;
+          }
+
+          window.addEventListener('pagehide', () => {
+            for (const [rid, entry] of pending.entries()) {
+              pending.delete(rid);
+              entry.reject(new Error('Native host bridge detached on pagehide'));
+            }
+          });
+
+          function encodeJsonFrame(opcode, payloadObj, reqId) {
+            const payload = payloadObj === undefined || payloadObj === null
+              ? new Uint8Array(0)
+              : encoder.encode(typeof payloadObj === 'string' ? payloadObj : JSON.stringify(payloadObj));
+            const buf = new ArrayBuffer(24 + payload.byteLength);
+            const u8 = new Uint8Array(buf);
+            const dv = new DataView(buf);
+            u8[0] = 0x4E; u8[1] = 0x58; u8[2] = 0x48; u8[3] = 0x42; // 'NXHB'
+            dv.setUint16(4, 1, true);
+            dv.setUint16(6, opcode, true);
+            dv.setUint32(8, 0, true);
+            dv.setUint32(12, reqId, true);
+            dv.setUint32(16, payload.byteLength, true);
+            dv.setUint32(20, 2, true); // HOST_FLAG_JSON
+            u8.set(payload, 24);
+            return u8;
+          }
+
+          function decodeJsonFrame(bytes) {
+            if (!(bytes instanceof Uint8Array) || bytes.byteLength < 24) {
+              return { status: -1, opcode: 0, reqId: 0, flags: 0, data: null };
+            }
+            const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+            const opcode = dv.getUint16(6, true);
+            const status = dv.getUint32(8, true);
+            const reqId = dv.getUint32(12, true);
+            const len = dv.getUint32(16, true);
+            const flags = dv.getUint32(20, true);
+            const bodyBytes = bytes.subarray(24, Math.min(bytes.byteLength, 24 + len));
+            let data = null;
+            if ((flags & 2) !== 0 && bodyBytes.byteLength > 0) {
+              try { data = JSON.parse(decoder.decode(bodyBytes)); } catch (_) { data = null; }
+            }
+            return { status, opcode, reqId, flags, data, raw: bodyBytes };
+          }
+
+          window.nexusNative = {
+            platform: 'android',
+            abiVersion: $abiVer,
+            ops: Object.freeze({
+              PING: 1,
+              PLATFORM_CAPABILITIES: 2,
+              PRESENT_NATIVE_UI: 3,
+              INVOKE_OS_CAPABILITY: 4,
+              COMMIT_UI_OPS: 5,
+              LIST_PERIPHERALS: 6,
+              CHECK_CONSENT: 7,
+              AUTHORIZED_DB_QUERY: 8,
+              NOTIFY_LIFECYCLE: 9,
+              POLL_EVENTS: 10,
+              MESH_OVERLAY_STATUS: 19
+            }),
+            dispatchBinary: (frame) => new Promise((resolve, reject) => {
+              if (!attachListener()) {
+                reject(new Error('nexusHostChannel unavailable on this origin'));
+                return;
+              }
+              const rid = new DataView(frame.buffer, frame.byteOffset, frame.byteLength).getUint32(12, true);
+              pending.set(rid, { resolve, reject });
+              const ab = frame.byteOffset === 0 && frame.byteLength === frame.buffer.byteLength
+                ? frame.buffer
+                : frame.slice().buffer;
+              window.nexusHostChannel.postMessage(ab);
+            }),
+            callJson: async (opcode, payloadObj) => {
+              const reqId = nextReqId++;
+              const frame = encodeJsonFrame(opcode, payloadObj, reqId);
+              const resp = await window.nexusNative.dispatchBinary(frame);
+              return decodeJsonFrame(resp);
+            }
+          };
+
+          attachListener();
+          window.dispatchEvent(new CustomEvent('nexus-native-ready', { detail: { platform: 'android', abiVersion: $abiVer } }));
+        })();
+    """.trimIndent()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         workerThread = HandlerThread("nexus-nxhb-worker").apply { start() }
         workerHandler = Handler(workerThread.looper)
+        ensureHostAlertChannel()
 
         val initOverrides = JSONObject()
         intent.getStringExtra("mesh_api_url")?.takeIf { it.isNotBlank() }?.let {
@@ -159,9 +288,6 @@ class NexusHostActivity : Activity() {
             NexusNativeAbi.hostNotifyLifecycle(hostHandle, 0 /* LAUNCHING */)
         }
 
-        // Handle explicit VPN consent or identity preparation when launched with mesh config.
-        // Android 14 forbids startService() from a background UID (e.g. when launched while screen is off):
-        // execute prepare_identity directly on workerHandler (no Service required) and guard Service starts.
         val actionMode = intent.getStringExtra("nexus_mesh_action")
         if (actionMode == "prepare_identity") {
             workerHandler.post {
@@ -176,7 +302,7 @@ class NexusHostActivity : Activity() {
                             .put("group_id", cfg.optString("group_id", "pool:aerea-mesh"))
                             .put("data_dir", cfg.optString("data_dir", java.io.File(meshDir, "data").absolutePath))
                             .put("overlay_ula_prefix", cfg.optString("overlay_ula_prefix", ""))
-                            .put("occupied_ipv4", cfg.optJSONArray("occupied_ipv4") ?: org.json.JSONArray())
+                            .put("occupied_ipv4", cfg.optJSONArray("occupied_ipv4") ?: JSONArray())
                         val respBytes = NexusNativeAbi.hostPrepareOverlayIdentity(
                             prepReq.toString().toByteArray(Charsets.UTF_8)
                         )
@@ -206,21 +332,43 @@ class NexusHostActivity : Activity() {
         window.navigationBarColor = 0xFF070B14.toInt()
 
         val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
 
+        val bootstrapScript = buildBridgeBootstrapScript(abiVer)
+
         webView = WebView(this).apply {
             setBackgroundColor(0xFF070B14.toInt())
+            overScrollMode = WebView.OVER_SCROLL_NEVER
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
+            settings.setSupportZoom(false)
+            settings.builtInZoomControls = false
+            settings.displayZoomControls = false
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(
                     view: WebView,
                     request: WebResourceRequest
                 ): WebResourceResponse? {
-                    return assetLoader.shouldInterceptRequest(request.url)
+                    val uri = request.url
+                    // Serve root or client-side SPA routes on LOCAL_CONSOLE_ORIGIN via bundled assets
+                    if (uri.host == "appassets.androidplatform.net") {
+                        val p = uri.path ?: "/"
+                        if (p == "/" || p.isEmpty()) {
+                            return assetLoader.shouldInterceptRequest(Uri.parse("$LOCAL_CONSOLE_ORIGIN/index.html"))
+                        }
+                        assetLoader.shouldInterceptRequest(uri)?.let { return it }
+                        // SPA history fallback for clean client routes without file extensions (e.g. /hardware, /native, /db)
+                        if (!p.substringAfterLast('/').contains('.')) {
+                            return assetLoader.shouldInterceptRequest(Uri.parse("$LOCAL_CONSOLE_ORIGIN/index.html"))
+                        }
+                    }
+                    return assetLoader.shouldInterceptRequest(uri)
                 }
 
                 override fun shouldOverrideUrlLoading(
@@ -229,9 +377,8 @@ class NexusHostActivity : Activity() {
                 ): Boolean {
                     val targetOrigin = canonicalOrigin(request.url.toString())
                     if (targetOrigin != null && targetOrigin in NAVIGABLE_ORIGINS) {
-                        return false // Allow navigation within explicitly trusted console or Aerea-Nexus Shell
+                        return false
                     }
-                    // Route untrusted/external URLs to the system browser — never load in privileged WebView!
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, request.url))
                     } catch (_: Exception) {}
@@ -242,41 +389,13 @@ class NexusHostActivity : Activity() {
                     val pageOrigin = canonicalOrigin(url) ?: ""
                     currentWebOrigin = pageOrigin
                     if (pageOrigin !in trustedOrigins) return
-                    val bootstrap = """
-                        (function() {
-                          if (!window.nexusHostChannel || window.nexusNative) return;
-                          const pending = new Map();
-                          window.nexusHostChannel.onmessage = (ev) => {
-                            const raw = ev.data;
-                            if (!(raw instanceof ArrayBuffer)) return;
-                            const bytes = new Uint8Array(raw);
-                            if (bytes.byteLength >= 16) {
-                              const rid = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(12, true);
-                              const resolve = pending.get(rid);
-                              if (resolve) { pending.delete(rid); resolve(bytes); }
-                            }
-                          };
-                          window.nexusNative = {
-                            platform: 'android',
-                            abiVersion: $abiVer,
-                            dispatchBinary: (frame) => new Promise((resolve) => {
-                              const rid = new DataView(frame.buffer, frame.byteOffset, frame.byteLength).getUint32(12, true);
-                              pending.set(rid, resolve);
-                              const ab = frame.byteOffset === 0 && frame.byteLength === frame.buffer.byteLength
-                                ? frame.buffer
-                                : frame.slice().buffer;
-                              window.nexusHostChannel.postMessage(ab);
-                            })
-                          };
-                        })();
-                    """.trimIndent()
-                    view.evaluateJavascript(bootstrap, null)
+                    // Idempotent fallback if DOCUMENT_START_SCRIPT is unsupported on older WebViews
+                    view.evaluateJavascript(bootstrapScript, null)
                 }
             }
         }
 
         // Attach genuine raw ArrayBuffer WebMessageListener restricted strictly to `trustedOrigins`
-        // (NEVER wildcard `"*"`), with defense-in-depth `isMainFrame` + `sourceOrigin` validation!
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
             && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)
         ) {
@@ -290,18 +409,21 @@ class NexusHostActivity : Activity() {
                 if (originStr == null || originStr !in trustedOrigins) return@addWebMessageListener
                 if (message.type != WebMessageCompat.TYPE_ARRAY_BUFFER) return@addWebMessageListener
                 val reqBytes = message.arrayBuffer
-                // Immediately hop off the Main thread onto `workerHandler`!
                 workerHandler.post {
                     handleIncomingNxhbOnWorker(reqBytes, replyProxy)
                 }
             }
         }
 
-        // Ultra-thin local console bridge (strictly gated to LOCAL_CONSOLE_ORIGIN; zero business logic).
-        webView.addJavascriptInterface(NexusAndroidConsoleBridge(abiVer), "nexusAndroidHost")
+        // Inject `window.nexusNative` deterministically BEFORE any document script executes!
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(webView, bootstrapScript, trustedOrigins)
+        }
+
+        // Ultra-thin OS-only bridge (VPN start/stop & external links; zero business logic or disk scraping).
+        webView.addJavascriptInterface(NexusAndroidConsoleBridge(), "nexusAndroidHost")
 
         setContentView(webView)
-        // Validate `nexus_url` intent extra against `NAVIGABLE_ORIGINS` before loading!
         val requestedUrl = intent.getStringExtra("nexus_url")
         val safeUrl = if (canonicalOrigin(requestedUrl) in NAVIGABLE_ORIGINS) {
             requestedUrl!!
@@ -314,86 +436,45 @@ class NexusHostActivity : Activity() {
     @Deprecated("Deprecated in Android 13+")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (::webView.isInitialized && webView.canGoBack()) {
-            webView.goBack()
-        } else if (::webView.isInitialized && currentWebOrigin != LOCAL_CONSOLE_ORIGIN) {
-            webView.loadUrl(DEFAULT_TRUSTED_URL)
-        } else {
+        if (!::webView.isInitialized) {
             super.onBackPressed()
+            return
+        }
+        // Let Nexus-Shell handle Back first (closing drawer/modals/context-menu or stepping back)
+        if (currentWebOrigin == LOCAL_CONSOLE_ORIGIN) {
+            webView.evaluateJavascript(
+                "(function(){ return (typeof window.__nexusShellHandleBack === 'function') ? Boolean(window.__nexusShellHandleBack()) : false; })()"
+            ) { result ->
+                if (result != "true") {
+                    if (webView.canGoBack()) {
+                        webView.goBack()
+                    } else {
+                        super.onBackPressed()
+                    }
+                }
+            }
+        } else if (webView.canGoBack()) {
+            webView.goBack()
+        } else {
+            webView.loadUrl(DEFAULT_TRUSTED_URL)
         }
     }
 
     /**
-     * Ultra-thin UI bridge for the bundled Nexus-UX mobile console (`appassets.androidplatform.net`).
-     * Refuses all calls unless the active page is on `LOCAL_CONSOLE_ORIGIN`. Never exposes secrets.
+     * Ultra-thin OS-only Activity bridge for the bundled Nexus-Shell mobile host.
+     * All Mesh, Hardware, Capability, Consent, and DB data flows strictly through live `NXHB` v1.
      */
-    inner class NexusAndroidConsoleBridge(private val abiVer: Int) {
+    inner class NexusAndroidConsoleBridge {
         private fun isLocalConsole(): Boolean = currentWebOrigin == LOCAL_CONSOLE_ORIGIN
 
-        private fun readJsonSafe(file: java.io.File): JSONObject? {
-            if (!file.isFile || !file.canRead()) return null
-            return try { JSONObject(file.readText(Charsets.UTF_8)) } catch (_: Exception) { null }
-        }
-
         @JavascriptInterface
-        fun getHostSnapshot(): String {
+        fun getVpnSummary(): String {
             if (!isLocalConsole()) return "{}"
-            val meshDir = java.io.File(filesDir, "nexus-mesh")
-            val statusObj = readJsonSafe(java.io.File(meshDir, "mesh-status.json"))
-            val prepObj = readJsonSafe(java.io.File(meshDir, "prepared-identity.json"))?.apply {
-                remove("wg_privkey_b64")
-                remove("pq_kem_sk_b64")
-                remove("ed25519_privkey")
-            }
-            val cfgRaw = readJsonSafe(java.io.File(meshDir, "mesh-config.json"))
-            val cfgSafe = JSONObject()
-            val peersOut = JSONArray()
-            if (cfgRaw != null) {
-                cfgSafe.put("node_id", cfgRaw.optString("node_id", ""))
-                cfgSafe.put("org_id", cfgRaw.optString("org_id", ""))
-                cfgSafe.put("group_id", cfgRaw.optString("group_id", ""))
-                val peersArr = cfgRaw.optJSONArray("static_peers") ?: cfgRaw.optJSONArray("peers")
-                if (peersArr != null) {
-                    for (i in 0 until peersArr.length()) {
-                        val p = peersArr.optJSONObject(i) ?: continue
-                        peersOut.put(
-                            JSONObject()
-                                .put("node_id", p.optString("node_id", ""))
-                                .put("endpoint", p.optString("endpoint", ""))
-                                .put("api_addr", p.optString("api_addr", ""))
-                                .put("overlay_ipv4", p.optString("overlay_ipv4", ""))
-                        )
-                    }
-                }
-            }
-            if (peersOut.length() == 0) {
-                val clusterRaw = readJsonSafe(java.io.File(meshDir, "cluster.json"))
-                val nodesObj = clusterRaw?.optJSONObject("nodes")
-                if (nodesObj != null) {
-                    val keys = nodesObj.keys()
-                    while (keys.hasNext()) {
-                        val nid = keys.next()
-                        val n = nodesObj.optJSONObject(nid) ?: continue
-                        peersOut.put(
-                            JSONObject()
-                                .put("node_id", n.optString("node_id", nid))
-                                .put("endpoint", n.optString("overlay_wg_endpoint", n.optString("mesh_addr", "")))
-                                .put("api_addr", n.optString("api_addr", ""))
-                                .put("overlay_ipv4", n.optString("overlay_ipv4", ""))
-                        )
-                    }
-                }
-            }
-
             return JSONObject()
-                .put("abi_version", abiVer)
-                .put("vpn_summary", NexusVpnService.lastStatusSummary)
+                .put("active", NexusVpnService.isMeshActive)
+                .put("summary", NexusVpnService.lastStatusSummary)
                 .put("device_model", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
                 .put("android_sdk", Build.VERSION.SDK_INT)
-                .put("mesh_status", statusObj ?: JSONObject.NULL)
-                .put("prepared_identity", prepObj ?: JSONObject.NULL)
-                .put("mesh_config", cfgSafe)
-                .put("peers", peersOut)
                 .toString()
         }
 
@@ -416,7 +497,7 @@ class NexusHostActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun openShell() {
+        fun openRemoteShell() {
             if (!isLocalConsole()) return
             runOnUiThread { webView.loadUrl(SHELL_URL) }
         }
@@ -428,6 +509,8 @@ class NexusHostActivity : Activity() {
             runOnUiThread {
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (_: ActivityNotFoundException) {
+                    // No browser installed
                 } catch (_: Exception) {}
             }
         }
@@ -440,12 +523,10 @@ class NexusHostActivity : Activity() {
         val reqId = hdr.getInt(12)
         val payloadLen = hdr.getInt(16)
 
-        // 1. Rust ALWAYS authorizes (`CapabilitySet`, `ConsentProvider`, strategy negotiation) first!
-        //    `nativeInvoke` never blocks; for interactive dialogs it returns `{"deferred_async":true}`.
         val respBytes = dispatchDirectOnWorker(reqBytes)
 
-        // 2. If Rust authorized an interactive modal (`status == 0` + `deferred_async == true`),
-        //    present the Android dialog asynchronously on the Main thread and reply on completion!
+        // If Rust authorized an interactive Native UI modal (`status == 0` + `deferred_async == true`),
+        // present the Android dialog asynchronously on the Main thread and reply via once-guarded callback!
         if (opcode == NXHB_OP_PRESENT_NATIVE_UI
             && respBytes.size >= NXHB_HEADER_SIZE
             && NXHB_HEADER_SIZE + payloadLen == reqBytes.size
@@ -535,7 +616,12 @@ class NexusHostActivity : Activity() {
     private fun pushConsoleRefresh() {
         runOnUiThread {
             if (!isFinishing && !isDestroyed && ::webView.isInitialized && currentWebOrigin == LOCAL_CONSOLE_ORIGIN) {
-                webView.evaluateJavascript("window.__refreshHostState && window.__refreshHostState()", null)
+                val active = NexusVpnService.isMeshActive
+                val summary = JSONObject.quote(NexusVpnService.lastStatusSummary)
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('nexus-vpn-status', { detail: { active: $active, summary: $summary } })); window.__refreshHostState && window.__refreshHostState();",
+                    null
+                )
             }
         }
     }
@@ -594,13 +680,33 @@ class NexusHostActivity : Activity() {
     }
 
     override fun onDestroy() {
-        workerThread.quitSafely()
+        NexusVpnService.removeStatusListener(vpnStatusListener)
         if (hostHandle > 0L) {
             NexusNativeAbi.hostNotifyLifecycle(hostHandle, 4 /* TERMINATING */)
-            // Keep shared HostSession alive while NexusVpnService owns the background mesh daemon.
+            // Detach Activity GlobalRef from Rust while keeping shared HostSession + NexusVpnService alive!
+            NexusNativeAbi.hostUnregisterAdapter(hostHandle)
             hostHandle = 0L
         }
+        workerThread.quitSafely()
+        if (::webView.isInitialized) {
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.stopLoading()
+            webView.removeJavascriptInterface("nexusAndroidHost")
+            webView.destroy()
+        }
         super.onDestroy()
+    }
+
+    private fun ensureHostAlertChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val channel = NotificationChannel(
+                HOST_ALERT_CHANNEL_ID,
+                "Nexus-IO Host Alerts",
+                NotificationManager.IMPORTANCE_DEFAULT
+            )
+            nm.createNotificationChannel(channel)
+        }
     }
 
     private fun androidPermForCapability(capability: String): String? = when (capability) {
@@ -619,9 +725,9 @@ class NexusHostActivity : Activity() {
 
     /** Called directly by Rust (`ffi_jni.rs`) via `ConsentProvider::request_consent`. */
     fun requestOsPermission(capability: String, rationale: String): Int {
-        val perm = androidPermForCapability(capability) ?: return 1 // GRANTED
+        val perm = androidPermForCapability(capability) ?: return 1
         if (ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED) {
-            return 1 // GRANTED
+            return 1
         }
         runOnUiThread {
             if (!isFinishing && !isDestroyed) {
@@ -631,40 +737,169 @@ class NexusHostActivity : Activity() {
         return 3 // PENDING (non-blocking OS permission prompt)
     }
 
-    /**
-     * Non-blocking synchronous adapter hook called by Rust (`ffi_jni.rs`) after Rust enforces
-     * `CapabilitySet`, `ConsentProvider`, and strategy negotiation. Interactive modal dialogs
-     * return `{"deferred_async":true}` immediately so neither Main nor `workerThread` ever blocks.
-     */
-    fun nativeInvoke(op: String, payload: ByteArray): ByteArray {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            return JSONObject()
-                .put("error", "nativeInvoke must not execute on the Android Main thread")
-                .toString()
-                .toByteArray(Charsets.UTF_8)
+    private fun triggerHaptics(style: String): Boolean {
+        val durationMs = when (style.lowercase()) {
+            "heavy" -> 45L
+            "medium" -> 25L
+            "tick", "selection" -> 10L
+            else -> 16L
         }
-        if (op == "ui.present") {
-            val req = try { JSONObject(String(payload, Charsets.UTF_8)) } catch (_: Exception) { JSONObject() }
-            val cap = req.optString("capability", "")
-            if (cap == "date-picker" || cap == "time-picker" || cap == "share-sheet"
-                || cap == "alert-dialog" || cap == "confirm-dialog"
-                || cap == "clipboard-write" || cap == "clipboard-read" || cap == "haptics"
-            ) {
-                return JSONObject()
-                    .put("deferred_async", true)
-                    .put("capability", cap)
-                    .toString()
-                    .toByteArray(Charsets.UTF_8)
-            }
+        val amp = when (style.lowercase()) {
+            "heavy" -> 220
+            "medium" -> 160
+            "tick", "selection" -> 90
+            else -> VibrationEffect.DEFAULT_AMPLITUDE
         }
-        return JSONObject().put("ok", true).put("op", op).toString().toByteArray(Charsets.UTF_8)
+        val vib: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            vm?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        if (vib == null || !vib.hasVibrator()) return false
+        vib.vibrate(VibrationEffect.createOneShot(durationMs, amp))
+        return true
     }
 
-    /** Fully asynchronous native UI presentation on the Main thread (zero thread blocking). */
+    private fun runOnUiThreadSync(block: () -> JSONObject): JSONObject {
+        if (isFinishing || isDestroyed) {
+            return JSONObject().put("ok", false).put("error", "Activity is finishing")
+        }
+        val resultRef = AtomicReference<JSONObject>(JSONObject().put("ok", false))
+        val latch = CountDownLatch(1)
+        runOnUiThread {
+            try {
+                resultRef.set(block())
+            } catch (e: Exception) {
+                resultRef.set(JSONObject().put("ok", false).put("error", e.message ?: "UI error"))
+            } finally {
+                latch.countDown()
+            }
+        }
+        latch.await(2, TimeUnit.SECONDS)
+        return resultRef.get()
+    }
+
+    /**
+     * Strict 3-layer native adapter hook called by Rust (`ffi_jni.rs`) after Rust enforces
+     * `CapabilitySet`, `ConsentProvider`, and strategy negotiation.
+     * - Interactive modals (`ui.present`) return `{"deferred_async":true}` immediately.
+     * - Native OS capabilities (`os.*` / `ui.clipboard.*` / `ui.haptics.*` / `ui.notify.*` / `ui.share`)
+     *   execute directly and return real structured results.
+     * - Unknown operations fail closed (`null` -> Rust `HardwareStatus::Error`).
+     */
+    fun nativeInvoke(op: String, payload: ByteArray): ByteArray? {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return null
+        }
+        val req = try {
+            if (payload.isEmpty()) JSONObject() else JSONObject(String(payload, Charsets.UTF_8))
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        val lowerOp = op.trim().lowercase()
+        return when (lowerOp) {
+            "ui.present" -> {
+                val cap = req.optString("capability", "")
+                if (cap == "date-picker" || cap == "time-picker" || cap == "share-sheet"
+                    || cap == "alert-dialog" || cap == "confirm-dialog"
+                ) {
+                    JSONObject()
+                        .put("deferred_async", true)
+                        .put("capability", cap)
+                        .toString()
+                        .toByteArray(Charsets.UTF_8)
+                } else {
+                    null // Fail closed for non-UI or unsupported native UI capability
+                }
+            }
+            "ui.clipboard.write", "os.clipboard.write" -> {
+                val text = req.optString("text", "")
+                val res = runOnUiThreadSync {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("nexus", text))
+                    JSONObject().put("ok", cm != null).put("written", cm != null).put("length", text.length)
+                }
+                res.toString().toByteArray(Charsets.UTF_8)
+            }
+            "ui.clipboard.read", "os.clipboard.read" -> {
+                val res = runOnUiThreadSync {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    val item = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                    val text = item?.coerceToText(this)?.toString() ?: ""
+                    JSONObject().put("ok", cm != null).put("text", text)
+                }
+                res.toString().toByteArray(Charsets.UTF_8)
+            }
+            "ui.haptics.impact", "os.haptics" -> {
+                val style = req.optString("style", "medium")
+                val ok = try { triggerHaptics(style) } catch (_: Exception) { false }
+                JSONObject().put("ok", ok).put("impact", ok).put("style", style)
+                    .toString().toByteArray(Charsets.UTF_8)
+            }
+            "ui.notify.send", "os.notify" -> {
+                val title = req.optString("title", "Nexus-IO")
+                val body = req.optString("body", req.optString("message", ""))
+                val canNotify = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                    || ContextCompat.checkSelfPermission(
+                        this,
+                        android.Manifest.permission.POST_NOTIFICATIONS
+                    ) == PackageManager.PERMISSION_GRANTED
+                if (!canNotify) {
+                    JSONObject().put("ok", false).put("error", "POST_NOTIFICATIONS permission not granted")
+                        .toString().toByteArray(Charsets.UTF_8)
+                } else {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        Notification.Builder(this, HOST_ALERT_CHANNEL_ID)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        Notification.Builder(this)
+                    }
+                        .setContentTitle(title)
+                        .setContentText(body)
+                        .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                        .setAutoCancel(true)
+                        .build()
+                    val id = nextNotifId.incrementAndGet()
+                    nm?.notify(id, notif)
+                    JSONObject().put("ok", nm != null).put("notification_id", id)
+                        .toString().toByteArray(Charsets.UTF_8)
+                }
+            }
+            "ui.share", "os.share" -> {
+                val text = req.optString("text", "")
+                val title = req.optString("title", "Share")
+                val res = runOnUiThreadSync {
+                    try {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, text)
+                        }
+                        startActivity(Intent.createChooser(sendIntent, title))
+                        JSONObject().put("ok", true).put("dispatched", true)
+                    } catch (e: ActivityNotFoundException) {
+                        JSONObject().put("ok", false).put("error", "No share handler available")
+                    }
+                }
+                res.toString().toByteArray(Charsets.UTF_8)
+            }
+            else -> null // Fail closed on unrecognized ops (never fake {"ok":true}!)
+        }
+    }
+
+    /** Fully asynchronous native UI presentation on the Main thread with once-guarded completion. */
     fun presentNativeUiAsync(capability: String, paramsJson: String, onResult: (JSONObject) -> Unit) {
+        val replied = AtomicBoolean(false)
+        val finishOnce: (JSONObject) -> Unit = { res ->
+            if (replied.compareAndSet(false, true)) {
+                onResult(res)
+            }
+        }
         runOnUiThread {
             if (isFinishing || isDestroyed) {
-                onResult(JSONObject().put("cancelled", true))
+                finishOnce(JSONObject().put("cancelled", true))
                 return@runOnUiThread
             }
             when (capability) {
@@ -674,15 +909,14 @@ class NexusHostActivity : Activity() {
                         this,
                         { _, y, m, d ->
                             val iso = "%04d-%02d-%02d".format(y, m + 1, d)
-                            onResult(JSONObject().put("value", iso).put("cancelled", false))
+                            finishOnce(JSONObject().put("value", iso).put("cancelled", false))
                         },
                         cal.get(Calendar.YEAR),
                         cal.get(Calendar.MONTH),
                         cal.get(Calendar.DAY_OF_MONTH)
                     ).apply {
-                        setOnCancelListener {
-                            onResult(JSONObject().put("cancelled", true))
-                        }
+                        setOnCancelListener { finishOnce(JSONObject().put("cancelled", true)) }
+                        setOnDismissListener { finishOnce(JSONObject().put("cancelled", true)) }
                     }.show()
                 }
                 "time-picker" -> {
@@ -691,25 +925,28 @@ class NexusHostActivity : Activity() {
                         this,
                         { _, h, min ->
                             val hhmm = "%02d:%02d".format(h, min)
-                            onResult(JSONObject().put("value", hhmm).put("cancelled", false))
+                            finishOnce(JSONObject().put("value", hhmm).put("cancelled", false))
                         },
                         cal.get(Calendar.HOUR_OF_DAY),
                         cal.get(Calendar.MINUTE),
                         true
                     ).apply {
-                        setOnCancelListener {
-                            onResult(JSONObject().put("cancelled", true))
-                        }
+                        setOnCancelListener { finishOnce(JSONObject().put("cancelled", true)) }
+                        setOnDismissListener { finishOnce(JSONObject().put("cancelled", true)) }
                     }.show()
                 }
                 "share-sheet" -> {
                     val params = try { JSONObject(paramsJson) } catch (_: Exception) { JSONObject() }
-                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, params.optString("text", ""))
+                    try {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, params.optString("text", ""))
+                        }
+                        startActivity(Intent.createChooser(sendIntent, params.optString("title", "Share")))
+                        finishOnce(JSONObject().put("dispatched", true).put("cancelled", false))
+                    } catch (_: ActivityNotFoundException) {
+                        finishOnce(JSONObject().put("dispatched", false).put("cancelled", true).put("error", "No share handler"))
                     }
-                    startActivity(Intent.createChooser(sendIntent, params.optString("title", "Share")))
-                    onResult(JSONObject().put("dispatched", true).put("cancelled", false))
                 }
                 "alert-dialog", "confirm-dialog" -> {
                     val params = try { JSONObject(paramsJson) } catch (_: Exception) { JSONObject() }
@@ -717,41 +954,33 @@ class NexusHostActivity : Activity() {
                         .setTitle(params.optString("title", "Nexus"))
                         .setMessage(params.optString("message", ""))
                         .setPositiveButton("OK") { _, _ ->
-                            onResult(JSONObject().put("confirmed", true).put("cancelled", false))
+                            finishOnce(JSONObject().put("confirmed", true).put("cancelled", false))
                         }
                         .setOnCancelListener {
-                            onResult(JSONObject().put("confirmed", false).put("cancelled", true))
+                            finishOnce(JSONObject().put("confirmed", false).put("cancelled", true))
                         }
                     if (capability == "confirm-dialog") {
                         builder.setNegativeButton("Cancel") { _, _ ->
-                            onResult(JSONObject().put("confirmed", false).put("cancelled", true))
+                            finishOnce(JSONObject().put("confirmed", false).put("cancelled", true))
                         }
                     }
-                    builder.show()
+                    val dlg = builder.create()
+                    dlg.setOnDismissListener {
+                        finishOnce(JSONObject().put("confirmed", false).put("cancelled", true))
+                    }
+                    dlg.show()
                 }
-                "clipboard-write" -> {
-                    val params = try { JSONObject(paramsJson) } catch (_: Exception) { JSONObject() }
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    cm?.setPrimaryClip(ClipData.newPlainText("nexus", params.optString("text", "")))
-                    onResult(JSONObject().put("written", cm != null).put("cancelled", false))
-                }
-                "clipboard-read" -> {
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    val text = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() ?: ""
-                    onResult(JSONObject().put("text", text).put("cancelled", false))
-                }
-                "haptics" -> {
-                    @Suppress("DEPRECATION")
-                    val vib = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                    vib?.vibrate(VibrationEffect.createOneShot(25L, VibrationEffect.DEFAULT_AMPLITUDE))
-                    onResult(JSONObject().put("impact", vib != null).put("cancelled", false))
-                }
-                else -> onResult(JSONObject().put("unsupported", true).put("cancelled", true))
+                else -> finishOnce(JSONObject().put("unsupported", true).put("cancelled", true))
             }
         }
     }
 
-    /** Executes strictly on `workerThread` using reusable off-heap direct ByteBuffers. */
+    /**
+     * Executes strictly on `workerThread` using reusable off-heap direct ByteBuffers.
+     * If the response exceeds `directRespBuf.capacity()`, Rust stages the ALREADY-COMPUTED
+     * response bytes and returns `-required_len`; we drain them via `hostTakePendingDirectResponse`
+     * so mutating opcodes are NEVER executed twice!
+     */
     private fun dispatchDirectOnWorker(reqFrame: ByteArray): ByteArray {
         if (hostHandle <= 0L || reqFrame.isEmpty()) return ByteArray(0)
         if (reqFrame.size <= directReqBuf.capacity()) {
@@ -770,6 +999,10 @@ class NexusHostActivity : Activity() {
                 directRespBuf.get(out)
                 return out
             }
+            if (n < 0) {
+                return NexusNativeAbi.hostTakePendingDirectResponse(hostHandle) ?: ByteArray(0)
+            }
+            return ByteArray(0)
         }
         return NexusNativeAbi.hostDispatchBinary(hostHandle, reqFrame)
     }

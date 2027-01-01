@@ -453,11 +453,16 @@ impl OsShellProvider for FfiDynamicPlatformAdapter {
             "ui.capabilities".into(),
             "ui.present".into(),
             "ui.notify.send".into(),
+            "os.notify".into(),
             "ui.haptics.impact".into(),
+            "os.haptics".into(),
             "ui.share".into(),
+            "os.share".into(),
             "ui.dialog.open_file".into(),
             "ui.clipboard.read".into(),
             "ui.clipboard.write".into(),
+            "os.clipboard.read".into(),
+            "os.clipboard.write".into(),
         ]
     }
 
@@ -2177,6 +2182,22 @@ pub unsafe extern "C" fn nexus_host_register_adapter(
     session.hardware.register_platform_adapter(adapter.clone());
     session.hardware.register_shell_provider(adapter.clone());
     session.hardware.register_consent_provider(adapter);
+    HostAbiStatus::Ok as i32
+}
+
+/// Detach a previously registered dynamic C-ABI platform adapter from `host_handle` and restore
+/// the default built-in Rust adapter/shell/consent providers. Safe to call on UI/Activity teardown
+/// while keeping the background host session and embedded mesh daemon alive.
+#[no_mangle]
+pub extern "C" fn nexus_host_unregister_adapter(host_handle: u64) -> i32 {
+    let session = sessions_map()
+        .read()
+        .ok()
+        .and_then(|m| m.get(&host_handle).cloned());
+    let Some(session) = session else {
+        return HostAbiStatus::InvalidHandle as i32;
+    };
+    session.hardware.reset_default_adapter();
     HostAbiStatus::Ok as i32
 }
 

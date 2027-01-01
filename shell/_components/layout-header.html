@@ -1,4 +1,4 @@
-<nav class="navbar w-full bg-base-300 shrink-0 z-20"
+<nav class="navbar w-full bg-base-300 shrink-0 z-20 pt-[env(safe-area-inset-top)] px-2 sm:px-3"
   data-computed="{
     unreadMailCount: () => (mailMessages || []).filter(m => m.unread).length,
     cartItemCount: () => (cartItems || []).reduce((acc, i) => acc + i.qty, 0),
@@ -121,7 +121,7 @@
       </div>
     </div>
   </div>
-  <div class="flex-1 justify-end flex gap-2">
+  <div class="flex-1 justify-end flex items-center gap-1 sm:gap-2">
 
     <!-- Terminal HUD Button -->
     <button type="button" data-show="shellConfig?.showTerminal !== false"
@@ -287,6 +287,7 @@
 
     <!-- GitHub Link -->
     <a href="https://github.com/aereaco/aerea-nexus" aria-label="Aerea-Nexus on GitHub"
+      data-show="shellConfig?.showGitHub !== false"
       title="Aerea-Nexus on GitHub" rel="noopener noreferrer" target="_blank"
       class="btn btn-ghost group btn-sm gap-1.5 px-2.5">
       <svg class="size-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">

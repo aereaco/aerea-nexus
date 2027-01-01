@@ -1,0 +1,51 @@
+<head>
+  <title>Local Nexus-DB</title>
+  <meta name="route" content="/db">
+  <meta name="icon" content="material-symbols-light:database-outline">
+</head>
+
+<div class="flex flex-col gap-4 max-w-3xl mx-auto w-full"
+  data-signal="{
+    surql: 'SELECT * FROM note LIMIT 20;',
+    output: 'Execute an authorized query against scoped mobile/app NexusDb (Opcode 8).',
+    busy: false,
+    runQuery: async (q) => {
+      busy = true;
+      try {
+        const res = await window.nexusNative.callJson(8, { ns: 'mobile', db: 'app', surql: q || surql });
+        output = JSON.stringify(res?.data || res, null, 2);
+      } catch (e) {
+        output = 'Error: ' + (e?.message || e);
+      } finally {
+        busy = false;
+      }
+    }
+  }">
+
+  <h1 class="text-lg font-bold">Local Nexus-DB (`mobile / app`)</h1>
+
+  <div class="card bg-base-200/80 border border-base-content/10 shadow-md">
+    <div class="card-body p-4 sm:p-5 gap-3">
+      <textarea rows="3" class="textarea textarea-bordered font-mono text-xs w-full"
+        data-bind-value="surql"></textarea>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="btn btn-primary btn-sm flex-1 min-h-11"
+          data-on-click="runQuery(surql)">
+          <span data-bind="busy ? 'Running...' : 'Run SurrealQL'"></span>
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm border border-base-content/15 min-h-11"
+          data-on-click="runQuery('CREATE note SET text = \'Touch verified\', ts = ' + Date.now() + '; SELECT * FROM note LIMIT 20;')">
+          Insert Sample Note
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card bg-base-200/80 border border-base-content/10 shadow-md">
+    <div class="card-body p-4 sm:p-5 gap-2">
+      <div class="text-xs font-semibold opacity-70">Query Result</div>
+      <pre class="bg-base-300/70 rounded-xl p-3 text-xs font-mono overflow-x-auto whitespace-pre-wrap break-all"
+        data-bind="output"></pre>
+    </div>
+  </div>
+</div>
