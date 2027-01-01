@@ -213,6 +213,7 @@ pub mod engine {
         relay_endpoint: Option<SocketAddr>,
         using_relay: bool,
         direct_tx_since_rx: Option<Instant>,
+        direct_liveness_probe_sent: bool,
         last_direct_rx_ms: u64,
         last_direct_rx_instant: Option<Instant>,
         punch_backoff_attempt: u32,
@@ -435,6 +436,7 @@ pub mod engine {
                 let next = using_relay && p.relay_endpoint.is_some();
                 if p.using_relay != next {
                     p.using_relay = next;
+                    p.direct_liveness_probe_sent = false;
                     p.reset_punch_backoff();
                 }
                 true
@@ -587,6 +589,7 @@ pub mod engine {
                 relay_endpoint: relay_ep,
                 using_relay: false,
                 direct_tx_since_rx: None,
+                direct_liveness_probe_sent: false,
                 last_direct_rx_ms: 0,
                 last_direct_rx_instant: None,
                 punch_backoff_attempt: 0,
@@ -794,6 +797,7 @@ pub mod engine {
                                     peer.last_direct_rx_ms = now_ms();
                                     peer.last_direct_rx_instant = Some(Instant::now());
                                     peer.direct_tx_since_rx = None;
+                                    peer.direct_liveness_probe_sent = false;
                                     peer.reset_punch_backoff();
                                     if was_relayed {
                                         peer.using_relay = false;
@@ -1053,6 +1057,7 @@ pub mod engine {
                     peer.last_direct_rx_ms = now;
                     peer.last_direct_rx_instant = Some(Instant::now());
                     peer.direct_tx_since_rx = None;
+                    peer.direct_liveness_probe_sent = false;
                     peer.reset_punch_backoff();
                     if peer.using_relay {
                         peer.using_relay = false;
@@ -1068,6 +1073,7 @@ pub mod engine {
                     peer.last_direct_rx_ms = now;
                     peer.last_direct_rx_instant = Some(Instant::now());
                     peer.direct_tx_since_rx = None;
+                    peer.direct_liveness_probe_sent = false;
                     peer.reset_punch_backoff();
                     if peer.using_relay {
                         peer.using_relay = false;
@@ -1086,6 +1092,7 @@ pub mod engine {
                     peer.last_direct_rx_ms = now;
                     peer.last_direct_rx_instant = Some(Instant::now());
                     peer.direct_tx_since_rx = None;
+                    peer.direct_liveness_probe_sent = false;
                     peer.reset_punch_backoff();
                     if peer.using_relay {
                         peer.using_relay = false;
@@ -1167,9 +1174,12 @@ pub mod engine {
             for peer in self.peers_by_slot.values_mut() {
                 peer.refresh_handshake_confirmation();
 
-                // 2. Direct-path failure detection -> automatic opaque `NXRL` relay fallback
-                //    Uses the exact same monotonic `Instant` predicate as `next_timer_deadline()`
-                //    so due deadlines always fire and advance on the first tick (0 arbitrary floors).
+                // 2. Direct-path liveness verification & automatic opaque `NXRL` relay fallback:
+                //    NEVER downgrade a healthy direct link just because an application sent a
+                //    one-way packet (e.g. final TCP ACK) with no app-level reply!
+                //    Step A (4s unacked): send an active direct `PunchProbe` liveness ping first.
+                //    Step B (+4s with zero direct reply to probe): path is genuinely broken ->
+                //    fall back to `NXRL` relay and initiate a relayed handshake.
                 if !peer.using_relay {
                     if let Some(relay_ep) = peer.relay_endpoint {
                         let direct_stalled = peer
@@ -1181,19 +1191,52 @@ pub mod engine {
                                 now_inst.saturating_duration_since(r) >= Duration::from_secs(4)
                             });
                         if direct_stalled {
-                            peer.using_relay = true;
-                            peer.reset_punch_backoff();
-                            if let TunnResult::WriteToNetwork(pkt) =
-                                peer.tunn.format_handshake_initiation(&mut scratch, true)
-                            {
+                            if !peer.direct_liveness_probe_sent && peer.endpoint.is_some() {
+                                peer.direct_liveness_probe_sent = true;
+                                peer.direct_tx_since_rx = Some(now_inst);
                                 if let Some(n) = encode_nxrl_frame(
-                                    NxrlKind::RelayForward,
+                                    NxrlKind::PunchProbe,
                                     &local_pub,
                                     &peer.pubkey,
-                                    pkt,
+                                    &[],
                                     &mut nxrl_buf,
                                 ) {
-                                    out.push((relay_ep, nxrl_buf[..n].to_vec()));
+                                    let probe = nxrl_buf[..n].to_vec();
+                                    let mut probe_eps = Vec::new();
+                                    if let Some(ep) = peer.endpoint {
+                                        if Some(ep) != peer.relay_endpoint {
+                                            probe_eps.push(ep);
+                                        }
+                                    }
+                                    for &cand in &peer.candidate_endpoints {
+                                        if Some(cand) != peer.relay_endpoint
+                                            && !probe_eps.contains(&cand)
+                                        {
+                                            probe_eps.push(cand);
+                                        }
+                                    }
+                                    for dst in probe_eps {
+                                        self.hole_punch_attempts =
+                                            self.hole_punch_attempts.saturating_add(1);
+                                        out.push((dst, probe.clone()));
+                                    }
+                                }
+                            } else {
+                                peer.using_relay = true;
+                                peer.direct_liveness_probe_sent = false;
+                                peer.reset_punch_backoff();
+                                if let TunnResult::WriteToNetwork(pkt) =
+                                    peer.tunn.format_handshake_initiation(&mut scratch, true)
+                                {
+                                    if let Some(n) = encode_nxrl_frame(
+                                        NxrlKind::RelayForward,
+                                        &local_pub,
+                                        &peer.pubkey,
+                                        pkt,
+                                        &mut nxrl_buf,
+                                    ) {
+                                        out.push((relay_ep, nxrl_buf[..n].to_vec()));
+                                    }
                                 }
                             }
                         }
@@ -1345,6 +1388,21 @@ pub mod engine {
             };
             if let Some(p) = self.peers_by_slot.get_mut(&sid) {
                 p.next_punch_probe_at = Instant::now() - Duration::from_millis(10);
+                true
+            } else {
+                false
+            }
+        }
+
+        #[cfg(test)]
+        pub fn force_peer_direct_tx_age(&mut self, node_id: &str, age: Duration) -> bool {
+            let Some(&sid) = self.slot_by_node_id.get(node_id) else {
+                return false;
+            };
+            if let Some(p) = self.peers_by_slot.get_mut(&sid) {
+                let past = Instant::now() - age;
+                p.direct_tx_since_rx = Some(past);
+                p.last_direct_rx_instant = Some(past);
                 true
             } else {
                 false
@@ -2018,6 +2076,15 @@ impl LiveWgTunnel {
         self.notify_timers();
     }
 
+    /// Current actual bound UDP port of the live WireGuard socket (reflects ephemeral port
+    /// fallback if `on_network_changed()` had to rebind on `0.0.0.0:0`).
+    pub fn current_udp_port(&self) -> u16 {
+        self.current_udp()
+            .local_addr()
+            .map(|a| a.port())
+            .unwrap_or(self.udp_port)
+    }
+
     pub fn stun_reflexive_endpoint(&self) -> Option<SocketAddr> {
         self.engine
             .lock()
@@ -2064,7 +2131,7 @@ impl LiveWgTunnel {
                 interface_name: self.interface_name.clone(),
                 overlay_ipv6: self.overlay_ipv6.to_string(),
                 overlay_ipv4: self.overlay_ipv4.to_string(),
-                udp_listen_port: self.udp_port,
+                udp_listen_port: self.current_udp_port(),
                 backend: self.backend_name.to_string(),
             },
             peers,
@@ -3821,6 +3888,98 @@ mod tests {
                 "198.51.100.20:51820".parse().unwrap(),
                 "192.168.1.42:51820".parse().unwrap()
             ]
+        );
+    }
+
+    #[test]
+    fn direct_one_way_tx_uses_liveness_probe_without_relay_flap() {
+        let sk_a = [0x71u8; 32];
+        let sk_b = [0x72u8; 32];
+        let pk_a = x25519_basepoint(sk_a);
+        let pk_b = x25519_basepoint(sk_b);
+        let ip4_a = Ipv4Addr::new(100, 92, 10, 250);
+        let ip4_b = Ipv4Addr::new(100, 100, 76, 232);
+        let ep_a: SocketAddr = "10.0.0.51:51820".parse().unwrap();
+        let ep_b: SocketAddr = "10.0.0.184:51820".parse().unwrap();
+        let ep_relay: SocketAddr = "132.145.209.50:51820".parse().unwrap();
+
+        let mut eng_a = WgPacketEngine::new(sk_a, 100);
+        let mut eng_b = WgPacketEngine::new(sk_b, 100);
+        eng_a.set_default_relay_endpoint(Some(ep_relay));
+        eng_b.set_default_relay_endpoint(Some(ep_relay));
+        eng_a
+            .upsert_peer(WgPeerSpec {
+                node_id: "peer-b".into(),
+                pubkey: pk_b,
+                allowed_ips: vec![IpAddr::V4(ip4_b)],
+                endpoint: Some(ep_b),
+                candidate_endpoints: vec![ep_b],
+                preshared_key: None,
+                psk_epoch: 0,
+                kem_alg: None,
+                rotated_at_ms: 0,
+            })
+            .unwrap();
+        eng_b
+            .upsert_peer(WgPeerSpec {
+                node_id: "peer-a".into(),
+                pubkey: pk_a,
+                allowed_ips: vec![IpAddr::V4(ip4_a)],
+                endpoint: Some(ep_a),
+                candidate_endpoints: vec![ep_a],
+                preshared_key: None,
+                psk_epoch: 0,
+                kem_alg: None,
+                rotated_at_ms: 0,
+            })
+            .unwrap();
+
+        run_handshake(&mut eng_a, "peer-a", ep_a, &mut eng_b, "peer-b", ep_b);
+        assert_eq!(eng_a.peer_statuses()[0].path_mode, "direct");
+
+        // Simulate a one-way packet (e.g. TCP final ACK) with 5s of idle silence afterward.
+        // Step A MUST send an active direct PunchProbe and MUST NOT downgrade to relay!
+        assert!(eng_a.force_peer_direct_tx_age("peer-b", Duration::from_secs(5)));
+        let mut out = Vec::new();
+        eng_a.tick_timers(&mut out);
+        assert_eq!(
+            eng_a.peer_statuses()[0].path_mode, "direct",
+            "One-way TX must send active liveness probe instead of flapping to relayed"
+        );
+        let (_, probe_pkt) = out
+            .iter()
+            .find(|(dst, pkt)| *dst == ep_b && is_nxrl_packet(pkt))
+            .expect("must emit direct PunchProbe liveness check");
+
+        // Healthy peer answers PunchProbeAck -> clears unacked timer, link stays rock-solid direct!
+        let mut scratch = [0u8; WG_SCRATCH_BUF_LEN];
+        let ack_pkt = match eng_b.decapsulate_inbound(ep_a, probe_pkt, &mut scratch) {
+            InboundAction::SendUdp { dst, packet } => {
+                assert_eq!(dst, ep_a);
+                packet.to_vec()
+            }
+            _ => panic!("peer B must reply PunchProbeAck"),
+        };
+        let _ = eng_a.decapsulate_inbound(ep_b, &ack_pkt, &mut scratch);
+        assert_eq!(eng_a.peer_statuses()[0].path_mode, "direct");
+        assert_eq!(eng_a.direct_upgrades, 0, "no false relay downgrade or upgrade flap!");
+
+        // Now simulate a genuinely dead direct path: 5s silence -> Step A probe (dropped) ->
+        // another 5s silence -> Step B cleanly falls back to relay!
+        assert!(eng_a.force_peer_direct_tx_age("peer-b", Duration::from_secs(5)));
+        out.clear();
+        eng_a.tick_timers(&mut out);
+        assert_eq!(eng_a.peer_statuses()[0].path_mode, "direct");
+        assert!(eng_a.force_peer_direct_tx_age("peer-b", Duration::from_secs(5)));
+        out.clear();
+        eng_a.tick_timers(&mut out);
+        assert_eq!(
+            eng_a.peer_statuses()[0].path_mode, "relayed",
+            "Unanswered liveness probe must fall back cleanly to relay"
+        );
+        assert!(
+            out.iter().any(|(dst, _)| *dst == ep_relay),
+            "Relay fallback must initiate relayed handshake via relay"
         );
     }
 }

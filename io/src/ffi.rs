@@ -2114,7 +2114,7 @@ pub fn notify_embedded_network_changed(handle_id: u64) -> Result<(), String> {
         .get(&handle_id)
         .cloned()
         .ok_or_else(|| "Invalid host session handle".to_string())?;
-    let tunnel = session
+    let (tunnel, overlay_notify) = session
         .embedded_daemon
         .lock()
         .ok()
@@ -2125,12 +2125,16 @@ pub fn notify_embedded_network_changed(handle_id: u64) -> Result<(), String> {
                     .read()
                     .ok()
                     .and_then(|tg| tg.as_ref().cloned())
+                    .map(|t| (t, h.state.overlay_notify.clone()))
             })
         })
         .ok_or_else(|| "No active WireGuard tunnel on host session".to_string())?;
-    tunnel
+    let res = tunnel
         .on_network_changed()
-        .map_err(|e| format!("on_network_changed failed: {}", e))
+        .map_err(|e| format!("on_network_changed failed: {}", e));
+    // Immediately wake overlay worker so any changed LAN IP / bound UDP port is republished to OpenRaft!
+    overlay_notify.notify_one();
+    res
 }
 
 /// Update dynamic Android OS/hardware constraints (battery, thermal, background restriction,

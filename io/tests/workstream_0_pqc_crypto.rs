@@ -534,7 +534,7 @@ async fn live_cluster_ed25519_to_hybrid_pq_migration_and_downgrade_rejection() {
     }
 
     let cluster_path = root.join("cluster.json");
-    init_cluster_bootstrap_from_public(
+    let mut cfg = init_cluster_bootstrap_from_public(
         &cluster_path,
         "group-pqc",
         "org-pqc",
@@ -544,6 +544,10 @@ async fn live_cluster_ed25519_to_hybrid_pq_migration_and_downgrade_rejection() {
         &[],
     )
     .unwrap();
+    for entry in cfg.nodes.values_mut() {
+        entry.raft_addr = format!("127.0.0.1:{}", reserve_port());
+    }
+    std::fs::write(&cluster_path, serde_json::to_vec_pretty(&cfg).unwrap()).unwrap();
 
     let mut daemons: Vec<SpawnedDaemonHandle> = Vec::new();
     for i in 0..3 {
@@ -848,7 +852,7 @@ async fn pqc_key_rotation_readiness_race_and_unknown_key_rejection() {
     }
 
     let cluster_path = root.join("cluster.json");
-    init_cluster_bootstrap_from_public(
+    let mut cfg = init_cluster_bootstrap_from_public(
         &cluster_path,
         "group-pqc-reg",
         "org-pqc-reg",
@@ -858,6 +862,10 @@ async fn pqc_key_rotation_readiness_race_and_unknown_key_rejection() {
         &[],
     )
     .unwrap();
+    for entry in cfg.nodes.values_mut() {
+        entry.raft_addr = format!("127.0.0.1:{}", reserve_port());
+    }
+    std::fs::write(&cluster_path, serde_json::to_vec_pretty(&cfg).unwrap()).unwrap();
 
     let mut daemons: Vec<SpawnedDaemonHandle> = Vec::new();
     for i in 0..3 {

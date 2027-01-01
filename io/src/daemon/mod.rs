@@ -5205,8 +5205,14 @@ pub async fn spawn_node_daemon(cfg: NodeDaemonConfig) -> Result<SpawnedDaemonHan
                     }
 
                     if auto_discover_lan_ep {
+                        let live_wg_port = st_ov
+                            .wg_tunnel
+                            .read()
+                            .ok()
+                            .and_then(|g| g.as_ref().map(|t| t.current_udp_port()))
+                            .unwrap_or(ov_lan_port);
                         if let Some(lan_ep) = mesh_overlay::discover_local_lan_underlay_endpoint(
-                            ov_lan_port,
+                            live_wg_port,
                             ov_lan_probe.as_deref(),
                             ov_org_ula,
                         ) {

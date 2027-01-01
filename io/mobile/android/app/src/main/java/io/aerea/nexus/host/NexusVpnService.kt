@@ -199,6 +199,7 @@ class NexusVpnService : VpnService() {
     private var osResourceReceiver: BroadcastReceiver? = null
     private var lastPushedBatteryPct: Int = -1
     private var lastPushedCharging: Boolean? = null
+    private var lastActiveNetworkHandle: Long? = null
 
     @Volatile
     private var localOverlayIpv4: String = ""
@@ -491,12 +492,29 @@ class NexusVpnService : VpnService() {
     private fun registerNetworkCallback() {
         unregisterNetworkCallback()
         val cm = connectivityManager ?: return
+        lastActiveNetworkHandle = try {
+            cm.activeNetwork?.networkHandle
+        } catch (_: Exception) {
+            null
+        }
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                val handleId = try { network.networkHandle } catch (_: Exception) { null }
+                if (handleId != null && handleId == lastActiveNetworkHandle) {
+                    // Android always fires onAvailable() immediately upon callback registration
+                    // for the already-active network — skip redundant socket rebind so UDP 51820
+                    // stays intact!
+                    return
+                }
+                lastActiveNetworkHandle = handleId
                 vpnWorker.post { handleNetworkTransition("available") }
             }
 
             override fun onLost(network: Network) {
+                val handleId = try { network.networkHandle } catch (_: Exception) { null }
+                if (handleId == null || handleId == lastActiveNetworkHandle) {
+                    lastActiveNetworkHandle = null
+                }
                 vpnWorker.post { handleNetworkTransition("lost") }
             }
 
