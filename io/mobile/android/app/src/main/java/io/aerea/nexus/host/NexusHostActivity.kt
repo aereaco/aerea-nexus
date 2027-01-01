@@ -1006,15 +1006,17 @@ class NexusHostActivity : Activity() {
                         zis.closeEntry()
                         continue
                     }
-                    if (rel.isEmpty() || rel.split('/').any { it == ".." || it == "." }) {
+                    val isDirEntry = entry.isDirectory || rel.endsWith("/")
+                    val cleanRel = rel.trimEnd('/')
+                    if (cleanRel.isEmpty() || cleanRel.split('/').any { it == ".." || it == "." }) {
                         zis.closeEntry()
                         continue
                     }
-                    val outFile = File(stagingDir, rel).canonicalFile
+                    val outFile = File(stagingDir, cleanRel).canonicalFile
                     if (!outFile.path.startsWith(stagingCanon.path + File.separator)) {
                         throw SecurityException("Blocked Zip-Slip path escape: ${entry.name}")
                     }
-                    if (entry.isDirectory) {
+                    if (isDirEntry) {
                         outFile.mkdirs()
                     } else {
                         outFile.parentFile?.mkdirs()
