@@ -2386,9 +2386,14 @@ impl RaftLogStorage<NexusRaftTypeConfig> for RedbRaftLogStore {
     ) -> std::result::Result<LogState<NexusRaftTypeConfig>, StorageError<u64>> {
         let this = self.clone();
         tokio::task::spawn_blocking(move || {
-            let last_purged_log_id: Option<LogId<u64>> = this.read_meta_json("last_purged_log_id")?;
+            let mut last_purged_log_id: Option<LogId<u64>> =
+                this.read_meta_json("last_purged_log_id")?;
             let rt = this.db.begin_read().map_err(storage_read_err)?;
             let tbl = rt.open_table(RAFT_LOG).map_err(storage_read_err)?;
+            let first_idx = tbl
+                .first()
+                .map_err(storage_read_err)?
+                .map(|(k, _)| k.value());
             let last_log_id = match tbl.last().map_err(storage_read_err)? {
                 Some((_k, v)) => {
                     let entry: Entry<NexusRaftTypeConfig> =
@@ -2397,6 +2402,26 @@ impl RaftLogStorage<NexusRaftTypeConfig> for RedbRaftLogStore {
                 }
                 None => last_purged_log_id,
             };
+            // Defensive recovery for pre-fix databases that crashed after `install_snapshot` +
+            // `append(N+1..)` before OpenRaft's separate `purge(N)` persisted `last_purged_log_id`:
+            // ONLY recover when `SM_META.last_applied` is `Some(la)` with `la.index + 1 == first_idx`
+            // (so genuine missing-index-0 corruption still fails closed in OpenRaft!).
+            if last_purged_log_id.is_none() {
+                if let Some(first) = first_idx {
+                    if first > 0 {
+                        let sm_meta = rt.open_table(SM_META).map_err(storage_read_err)?;
+                        if let Some(g) = sm_meta.get("last_applied").map_err(storage_read_err)? {
+                            let sm_la: Option<LogId<u64>> =
+                                serde_json::from_slice(g.value()).map_err(storage_read_err)?;
+                            if let Some(la) = sm_la {
+                                if la.index.saturating_add(1) == first {
+                                    last_purged_log_id = Some(la);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             Ok(LogState {
                 last_purged_log_id,
                 last_log_id,
@@ -2502,8 +2527,19 @@ impl RaftLogStorage<NexusRaftTypeConfig> for RedbRaftLogStore {
             let wt = db.begin_write().map_err(storage_write_err)?;
             {
                 let mut meta = wt.open_table(RAFT_META).map_err(storage_write_err)?;
-                meta.insert("last_purged_log_id", meta_bytes.as_slice())
-                    .map_err(storage_write_err)?;
+                // Strictly monotonic: never regress `last_purged_log_id` if an atomic
+                // `install_snapshot` already advanced it to or past `log_id`.
+                let existing: Option<LogId<u64>> = match meta
+                    .get("last_purged_log_id")
+                    .map_err(storage_write_err)?
+                {
+                    Some(g) => Some(serde_json::from_slice(g.value()).map_err(storage_write_err)?),
+                    None => None,
+                };
+                if existing.as_ref().is_none_or(|cur| *cur < log_id) {
+                    meta.insert("last_purged_log_id", meta_bytes.as_slice())
+                        .map_err(storage_write_err)?;
+                }
                 let mut log = wt.open_table(RAFT_LOG).map_err(storage_write_err)?;
                 let keys: Vec<u64> = log
                     .range(..=log_id.index)
@@ -2535,35 +2571,66 @@ struct VerifiedSnapshotBlob {
     blake3_hex: String,
 }
 
+#[derive(Serialize)]
+struct RawVerifiedSnapshotBlobOut<'a> {
+    last_applied: Option<LogId<u64>>,
+    last_membership: &'a StoredMembership<u64, NexusRaftNode>,
+    state: &'a serde_json::value::RawValue,
+    blake3_hex: &'a str,
+}
+
+#[derive(Deserialize)]
+struct RawVerifiedSnapshotBlobIn<'a> {
+    last_applied: Option<LogId<u64>>,
+    last_membership: StoredMembership<u64, NexusRaftNode>,
+    #[serde(borrow)]
+    state: &'a serde_json::value::RawValue,
+    blake3_hex: String,
+}
+
 impl VerifiedSnapshotBlob {
     fn create(
         last_applied: Option<LogId<u64>>,
         last_membership: StoredMembership<u64, NexusRaftNode>,
         state: NexusAppliedState,
     ) -> Result<Vec<u8>> {
-        let state_bytes = serde_json::to_vec(&state)?;
-        let blake3_hex = blake3::hash(&state_bytes).to_hex().to_string();
-        let blob = Self {
+        // Serialize `state` ONCE and hash those exact raw JSON bytes so wire bytes and digest
+        // are bit-for-bit identical without double-serializing `NexusAppliedState`.
+        let state_json = serde_json::to_string(&state)?;
+        let blake3_hex = blake3::hash(state_json.as_bytes()).to_hex().to_string();
+        let raw_state = serde_json::value::RawValue::from_string(state_json)?;
+        let wire = RawVerifiedSnapshotBlobOut {
             last_applied,
-            last_membership,
-            state,
-            blake3_hex,
+            last_membership: &last_membership,
+            state: raw_state.as_ref(),
+            blake3_hex: &blake3_hex,
         };
-        Ok(serde_json::to_vec(&blob)?)
+        Ok(serde_json::to_vec(&wire)?)
     }
 
     fn parse_and_verify(bytes: &[u8]) -> Result<Self> {
-        let blob: Self = serde_json::from_slice(bytes)?;
-        let state_bytes = serde_json::to_vec(&blob.state)?;
-        let actual = blake3::hash(&state_bytes).to_hex().to_string();
-        if actual != blob.blake3_hex {
+        // Verify BLAKE3 over the EXACT raw wire bytes of the `"state"` JSON value BEFORE
+        // deserializing into `NexusAppliedState`. This guarantees:
+        // 1. Fail-closed cryptographic tamper/corruption detection (any 1-bit flip rejects).
+        // 2. Rolling-upgrade schema compatibility: snapshots created by an older node before
+        //    new `#[serde(default)]` fields existed verify cleanly instead of failing on
+        //    re-serialized default fields!
+        let raw: RawVerifiedSnapshotBlobIn<'_> = serde_json::from_slice(bytes)?;
+        let actual = blake3::hash(raw.state.get().as_bytes()).to_hex().to_string();
+        if actual != raw.blake3_hex {
             anyhow::bail!(
                 "Snapshot BLAKE3 integrity mismatch: expected {}, got {}",
-                blob.blake3_hex,
+                raw.blake3_hex,
                 actual
             );
         }
-        Ok(blob)
+        let state: NexusAppliedState = serde_json::from_str(raw.state.get())?;
+        Ok(Self {
+            last_applied: raw.last_applied,
+            last_membership: raw.last_membership,
+            state,
+            blake3_hex: raw.blake3_hex,
+        })
     }
 }
 
@@ -3270,7 +3337,11 @@ impl RaftStateMachine<NexusRaftTypeConfig> for RedbRaftStateMachine {
         };
         let crypto_policy_snapshot = verified.state.crypto_policy.clone();
 
-        // ATOMIC install: crash before commit leaves prior state intact!
+        // ATOMIC install: commit `SM_META` + `SM_STATE` + monotonic `RAFT_META.last_purged_log_id`
+        // + `RAFT_LOG` pruning in ONE `redb::WriteTransaction` so a crash or restart between
+        // `install_snapshot` and OpenRaft's separate `purge()` can NEVER strand `RAFT_LOG` above
+        // `last_applied` with `last_purged_log_id == None` (which triggers `LogIndex(0)` violation).
+        let snap_last_log_id = meta.last_log_id;
         let db = self.db.clone();
         tokio::task::spawn_blocking(move || -> std::result::Result<(), StorageError<u64>> {
             let wt = db.begin_write().map_err(storage_write_err)?;
@@ -3287,6 +3358,34 @@ impl RaftStateMachine<NexusRaftTypeConfig> for RedbRaftStateMachine {
                 let mut st = wt.open_table(SM_STATE).map_err(storage_write_err)?;
                 st.insert("app_state", st_bytes.as_slice())
                     .map_err(storage_write_err)?;
+                if let Some(snap_id) = snap_last_log_id {
+                    let mut rmeta = wt.open_table(RAFT_META).map_err(storage_write_err)?;
+                    let existing: Option<LogId<u64>> = match rmeta
+                        .get("last_purged_log_id")
+                        .map_err(storage_write_err)?
+                    {
+                        Some(g) => {
+                            Some(serde_json::from_slice(g.value()).map_err(storage_write_err)?)
+                        }
+                        None => None,
+                    };
+                    if existing.as_ref().is_none_or(|cur| *cur < snap_id) {
+                        let purged_bytes =
+                            serde_json::to_vec(&snap_id).map_err(storage_write_err)?;
+                        rmeta
+                            .insert("last_purged_log_id", purged_bytes.as_slice())
+                            .map_err(storage_write_err)?;
+                    }
+                    let mut rlog = wt.open_table(RAFT_LOG).map_err(storage_write_err)?;
+                    let stale_keys: Vec<u64> = rlog
+                        .range(..=snap_id.index)
+                        .map_err(storage_write_err)?
+                        .filter_map(|r| r.ok().map(|(k, _)| k.value()))
+                        .collect();
+                    for k in stale_keys {
+                        rlog.remove(k).map_err(storage_write_err)?;
+                    }
+                }
             }
             if let Some(ref reg) = key_reg_snapshot {
                 sync_replicated_key_registry_in_txn(&wt, reg, applied_idx)
@@ -5148,6 +5247,7 @@ impl OpenRaftDaemonHandle {
             heartbeat_interval: timing.heartbeat_interval_ms,
             election_timeout_min: timing.election_timeout_min_ms,
             election_timeout_max: timing.election_timeout_max_ms,
+            install_snapshot_timeout: 5_000,
             max_payload_entries: 16,
             snapshot_max_chunk_size: 128 * 1024,
             snapshot_policy: openraft::SnapshotPolicy::LogsSinceLast(snapshot_threshold.max(10)),
@@ -5266,6 +5366,7 @@ impl OpenRaftDaemonHandle {
             heartbeat_interval: timing.heartbeat_interval_ms,
             election_timeout_min: timing.election_timeout_min_ms,
             election_timeout_max: timing.election_timeout_max_ms,
+            install_snapshot_timeout: 5_000,
             max_payload_entries: 16,
             snapshot_max_chunk_size: 128 * 1024,
             snapshot_policy: openraft::SnapshotPolicy::LogsSinceLast(snapshot_threshold.max(10)),
@@ -5685,6 +5786,284 @@ mod stage4_raft_wire_tests {
             );
         }
 
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn verified_snapshot_blob_verifies_legacy_schema_and_rejects_tampering() {
+        let mut state = NexusAppliedState::default();
+        state
+            .revoked_keys
+            .insert("legacy-key".to_string(), (42, "audit".to_string()));
+
+        // Simulate a snapshot written by an older Nexus-IO binary BEFORE newer `#[serde(default)]`
+        // fields (`storage_tombstones`, `intent_checkpoints`, `db_shards`, `namespace_shards`)
+        // existed in `NexusAppliedState`.
+        let mut state_val = serde_json::to_value(&state).expect("state value");
+        let obj = state_val.as_object_mut().expect("state object");
+        obj.remove("storage_tombstones");
+        obj.remove("intent_checkpoints");
+        obj.remove("db_shards");
+        obj.remove("namespace_shards");
+        let legacy_state_json = serde_json::to_string(&state_val).expect("legacy json");
+        let legacy_hash = blake3::hash(legacy_state_json.as_bytes()).to_hex().to_string();
+
+        let wire = format!(
+            r#"{{"last_applied":{{"leader_id":{{"term":7,"node_id":2}},"index":199}},"last_membership":{{"log_id":null,"membership":{{"configs":[],"nodes":{{}}}}}},"state":{},"blake3_hex":"{}"}}"#,
+            legacy_state_json, legacy_hash
+        );
+
+        let verified = VerifiedSnapshotBlob::parse_and_verify(wire.as_bytes())
+            .expect("legacy schema snapshot with valid raw BLAKE3 must verify cleanly");
+        assert!(verified.state.revoked_keys.contains_key("legacy-key"));
+        assert!(verified.state.storage_tombstones.is_empty());
+        assert!(verified.state.intent_checkpoints.is_empty());
+
+        // Single-character tamper inside `"state"` MUST still fail closed!
+        let tampered = wire.replacen("legacy-key", "tamper-key", 1);
+        let err = VerifiedSnapshotBlob::parse_and_verify(tampered.as_bytes())
+            .expect_err("tampered snapshot payload must fail BLAKE3 verification");
+        assert!(
+            err.to_string().contains("Snapshot BLAKE3 integrity mismatch"),
+            "unexpected error: {}",
+            err
+        );
+    }
+
+    #[tokio::test]
+    async fn virgin_learner_installs_compacted_legacy_snapshot_and_restarts_cleanly() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "nexus_openraft_learner_snap_{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+
+        let keys: Vec<(String, String)> = (0..4)
+            .map(|_| nexus_db::auth::ed25519_generate_keypair())
+            .collect();
+        let mut init_pks = BTreeMap::new();
+        for i in 1..=3u64 {
+            init_pks.insert(i, keys[(i - 1) as usize].1.clone());
+        }
+
+        // Start 3 voters with low snapshot_threshold=15 so index 0 is compacted & purged.
+        let mut handles = Vec::new();
+        let mut voter_dbs = Vec::new();
+        let mut nodes_map = BTreeMap::new();
+        for i in 1..=3u64 {
+            let db = open_raft_redb(&tmp_dir.join(format!("n{}.db", i))).expect("db");
+            let h = OpenRaftDaemonHandle::start_tcp_on_shared_db(
+                i,
+                "127.0.0.1:0",
+                db.clone(),
+                keys[(i - 1) as usize].0.clone(),
+                init_pks.clone(),
+                15,
+            )
+            .await
+            .expect("start voter");
+            nodes_map.insert(
+                i,
+                NexusRaftNode {
+                    node_id_str: format!("voter-{}", i),
+                    addr: h.raft_listen_addr.clone(),
+                    ed25519_pubkey: keys[(i - 1) as usize].1.clone(),
+                    iroh_endpoint_id: None,
+                },
+            );
+            voter_dbs.push(db);
+            handles.push(h);
+        }
+
+        handles[0].raft.initialize(nodes_map.clone()).await.expect("init 3-voter");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let leader_idx = loop {
+            if let Some(pos) = handles
+                .iter()
+                .position(|h| h.raft.metrics().borrow().state == openraft::ServerState::Leader)
+            {
+                break pos;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "No leader elected");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+
+        // Commit 35 entries so the leader takes a snapshot and purges log index 0.
+        for seq in 0..35u64 {
+            handles[leader_idx]
+                .raft
+                .client_write(NexusRaftCommand::RevokeKey {
+                    key_id: format!("k-{}", seq),
+                    reason: "snapshot-compaction-test".to_string(),
+                })
+                .await
+                .expect("write");
+        }
+        let purge_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let m = handles[leader_idx].raft.metrics().borrow().clone();
+            if m.purged.map(|p| p.index).unwrap_or(0) > 0 && m.snapshot.is_some() {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < purge_deadline,
+                "Leader never compacted/purged log: purged={:?}, snapshot={:?}",
+                m.purged,
+                m.snapshot
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // Rewrite the leader's stored `snapshot_bytes` in redb to omit `storage_tombstones` and
+        // `intent_checkpoints` (reproducing an upgraded leader serving a pre-upgrade snapshot!).
+        {
+            let ldb = &voter_dbs[leader_idx];
+            let raw_bytes: Vec<u8> = {
+                let rt = ldb.begin_read().unwrap();
+                let tbl = rt.open_table(SM_META).unwrap();
+                tbl.get("snapshot_bytes").unwrap().unwrap().value().to_vec()
+            };
+            let mut val: serde_json::Value = serde_json::from_slice(&raw_bytes).unwrap();
+            let st_obj = val.get_mut("state").unwrap().as_object_mut().unwrap();
+            st_obj.remove("storage_tombstones");
+            st_obj.remove("intent_checkpoints");
+            let legacy_state_str = serde_json::to_string(val.get("state").unwrap()).unwrap();
+            let legacy_hash = blake3::hash(legacy_state_str.as_bytes()).to_hex().to_string();
+            val.as_object_mut()
+                .unwrap()
+                .insert("blake3_hex".to_string(), serde_json::Value::String(legacy_hash));
+            let legacy_snap_bytes = serde_json::to_vec(&val).unwrap();
+            let wt = ldb.begin_write().unwrap();
+            {
+                let mut tbl = wt.open_table(SM_META).unwrap();
+                tbl.insert("snapshot_bytes", legacy_snap_bytes.as_slice())
+                    .unwrap();
+            }
+            wt.commit().unwrap();
+        }
+
+        let target_applied = handles[leader_idx]
+            .raft
+            .metrics()
+            .borrow()
+            .last_applied
+            .map(|l| l.index)
+            .unwrap_or(0);
+
+        // Start a brand-new virgin Learner (node 4, empty state.db) and enroll it.
+        let mut learner_pks = init_pks.clone();
+        learner_pks.insert(4, keys[3].1.clone());
+        let learner_db_path = tmp_dir.join("n4.db");
+        let learner_addr;
+        {
+            let db4 = open_raft_redb(&learner_db_path).expect("db4");
+            let learner = OpenRaftDaemonHandle::start_tcp_on_shared_db(
+                4,
+                "127.0.0.1:0",
+                db4,
+                keys[3].0.clone(),
+                learner_pks.clone(),
+                15,
+            )
+            .await
+            .expect("start learner");
+            learner_addr = learner.raft_listen_addr.clone();
+
+            handles[leader_idx].register_peer_pubkey(4, keys[3].1.clone());
+            handles[leader_idx]
+                .raft
+                .add_learner(
+                    4,
+                    NexusRaftNode {
+                        node_id_str: "galaxy-a53-snap-sim".to_string(),
+                        addr: learner_addr.clone(),
+                        ed25519_pubkey: keys[3].1.clone(),
+                        iroh_endpoint_id: None,
+                    },
+                    false,
+                )
+                .await
+                .expect("add_learner");
+
+            let sync_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let m = learner.raft.metrics().borrow().clone();
+                assert!(
+                    m.running_state.is_ok(),
+                    "Learner entered fatal Shutdown during snapshot install: {:?}",
+                    m.running_state
+                );
+                let la = m.last_applied.map(|l| l.index).unwrap_or(0);
+                if la >= target_applied {
+                    assert_eq!(m.state, openraft::ServerState::Learner);
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < sync_deadline,
+                    "Learner timed out catching up via legacy snapshot: la={}, target={}, state={:?}",
+                    la,
+                    target_applied,
+                    m.state
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            learner.shutdown().await;
+        }
+
+        // Restart Learner node 4 from disk on the SAME address -> MUST boot cleanly without
+        // `LogIndex(0)` violation, apply post-restart writes, and pass `check_quorum_freshness`!
+        {
+            let db4 = open_raft_redb(&learner_db_path).expect("reopen db4");
+            let learner = OpenRaftDaemonHandle::start_tcp_on_shared_db(
+                4,
+                &learner_addr,
+                db4,
+                keys[3].0.clone(),
+                learner_pks,
+                15,
+            )
+            .await
+            .expect("restart learner after snapshot install without LogIndex(0) error");
+
+            for seq in 35..40u64 {
+                handles[leader_idx]
+                    .raft
+                    .client_write(NexusRaftCommand::RevokeKey {
+                        key_id: format!("k-{}", seq),
+                        reason: "post-restart-write".to_string(),
+                    })
+                    .await
+                    .expect("post-restart write");
+            }
+            let target_after = handles[leader_idx]
+                .raft
+                .metrics()
+                .borrow()
+                .last_applied
+                .map(|l| l.index)
+                .unwrap_or(0);
+
+            let sync_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let m = learner.raft.metrics().borrow().clone();
+                assert!(m.running_state.is_ok(), "Restarted learner shut down: {:?}", m.running_state);
+                let la = m.last_applied.map(|l| l.index).unwrap_or(0);
+                if la >= target_after {
+                    let fresh = check_quorum_freshness(&learner.raft, &learner.freshness, 5_000)
+                        .await
+                        .expect("restarted learner must pass quorum freshness");
+                    assert!(matches!(fresh, QuorumFreshnessStatus::FreshFollower { .. }));
+                    break;
+                }
+                assert!(tokio::time::Instant::now() < sync_deadline, "Restarted learner stalled");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            learner.shutdown().await;
+        }
+
+        for h in handles {
+            h.shutdown().await;
+        }
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }
