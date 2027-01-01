@@ -471,3 +471,179 @@ Deno.test('RC1 ZCZS: unifiedRef reads authoritatively from SharedArrayBuffer Sig
     (globalThis as any).postMessage = origPost;
   }
 });
+
+Deno.test('RC1-4: SignalHeap enforces explicit isSlotShared boundary across overflow segments', () => {
+  const h = new SignalHeap(4, true);
+  assertEquals(h.isShared, true);
+  assertEquals(h.sharedCapacity, 4);
+  assertEquals(h.isSlotShared(-1), false);
+  assertEquals(h.isSlotShared(0), true);
+  assertEquals(h.isSlotShared(3), true);
+  assertEquals(h.isSlotShared(4), false);
+
+  // Allocate 4 shared slots (segment 0) + 3 overflow slots (segment 1, local-only)
+  for (let i = 0; i < 7; i++) {
+    h.setNumeric(`f${i}`, i + 0.5);
+  }
+  assertEquals(h.segmentCount, 2);
+  for (let i = 0; i < 4; i++) {
+    assertEquals(h.isKeyShared(`f${i}`), true);
+    assertEquals(h.getNumeric(`f${i}`), i + 0.5);
+  }
+  for (let i = 4; i < 7; i++) {
+    assertEquals(h.isKeyShared(`f${i}`), false, `Overflow slot f${i} must NOT be reported as shared`);
+    assertEquals(h.getNumeric(`f${i}`), i + 0.5);
+  }
+
+  // Releasing a shared slot returns it to the free pool and zeros it atomically
+  h.delete('f1');
+  assertEquals(h.isKeyShared('f1'), false);
+  h.setNumeric('f_reused', 99.75);
+  assertEquals(h.getSlot('f_reused'), 1);
+  assertEquals(h.isKeyShared('f_reused'), true);
+  assertEquals(h.getNumeric('f_reused'), 99.75);
+
+  // Large integers outside Int32 (e.g. epoch timestamps) and whole-number writes to float slots
+  // must stay Float64 without 32-bit truncation or silent slot-type drift!
+  const ts = 1798820000123;
+  h.set('epoch_ms', ts);
+  assertEquals(h.getType('epoch_ms'), 'float');
+  assertEquals(h.get('epoch_ms'), ts);
+  h.set('f_reused', 0);
+  assertEquals(h.getType('f_reused'), 'float');
+  assertEquals(h.get('f_reused'), 0);
+});
+
+Deno.test('RC1-4: Real spawned Web Worker bidirectional SignalHeap concurrency, tear-free Float64 Atomics, and disposal', async () => {
+  const sab = heap.getSharedBuffer() ?? new SharedArrayBuffer(1024 * 16);
+  if (!heap.isShared) {
+    heap.attachSharedBuffer(sab);
+  }
+
+  const worker = new Worker(
+    new URL('../src/engine/logic.worker.ts', import.meta.url).href,
+    { type: 'module' },
+  );
+
+  const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  let nextReqId = 1;
+
+  const initDone = new Promise<void>((resolve) => {
+    worker.onmessage = (ev: MessageEvent) => {
+      const msg = ev.data || {};
+      if (msg.type === 'LOG' && Array.isArray(msg.payload) && msg.payload[0] === 'Heap initialized in worker') {
+        resolve();
+        return;
+      }
+      if (msg.type === 'RESULT' && pending.has(msg.id)) {
+        const p = pending.get(msg.id)!;
+        pending.delete(msg.id);
+        p.resolve(msg.payload);
+      } else if (msg.type === 'ERROR' && pending.has(msg.id)) {
+        const p = pending.get(msg.id)!;
+        pending.delete(msg.id);
+        p.reject(new Error(String(msg.error)));
+      }
+    };
+  });
+
+  const callWorker = (taskName: string, payload: unknown): Promise<unknown> => {
+    const id = nextReqId++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      worker.postMessage({ type: 'EXECUTE', id, taskName, payload });
+    });
+  };
+
+  const runWorkerFn = (fn: string, args: unknown[]): Promise<unknown> => {
+    const id = nextReqId++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      worker.postMessage({ type: 'EXECUTE_FN', id, fn, args });
+    });
+  };
+
+  try {
+    worker.postMessage({ type: 'INIT_HEAP', payload: sab });
+    await initDone;
+
+    const state = unifiedRef(
+      { counter: 100, ready: false, metric: Math.PI },
+      'rc1_4_real_worker_test',
+    );
+    const counterSlot = state.heapSlot('counter')!;
+    const readySlot = state.heapSlot('ready')!;
+    const metricSlot = state.heapSlot('metric')!;
+
+    assertEquals(state.isPropShared('counter'), true);
+    assertEquals(state.isPropShared('ready'), true);
+    assertEquals(state.isPropShared('metric'), true);
+
+    // Direction 1: Main thread writes -> Real OS-thread worker observes exact values
+    state.value.counter = 777;
+    state.value.ready = true;
+    state.value.metric = -123456.789012345;
+    assertEquals(await callWorker('READ_INT', { index: counterSlot }), 777);
+    assertEquals(await callWorker('READ_BOOL', { index: readySlot }), true);
+    assertEquals(await callWorker('READ_HEAP', { index: metricSlot }), -123456.789012345);
+
+    // Out-of-bounds overflow slot must be rejected cleanly by worker
+    assertEquals(await callWorker('READ_HEAP', { index: 1024 }), undefined);
+    assertEquals(await callWorker('WRITE_HEAP', { index: 1024, value: 1.0 }), false);
+
+    // Direction 2: Real OS-thread worker writes -> Main thread unifiedRef observes exact values
+    assertEquals(await callWorker('WRITE_INT', { index: counterSlot, value: 9001 }), true);
+    assertEquals(await callWorker('WRITE_BOOL', { index: readySlot, value: false }), true);
+    assertEquals(await callWorker('WRITE_HEAP', { index: metricSlot, value: 2.718281828459045 }), true);
+
+    assertEquals(state.value.counter, 9001);
+    assertEquals(state.value.ready, false);
+    assertEquals(state.value.metric, 2.718281828459045);
+
+    // Concurrent stress: worker alternates two maximally-opposite IEEE-754 Float64 bit patterns
+    // AND atomically increments counter while main thread concurrently reads Float64!
+    // Every single observed Float64 MUST be tear-free (strictly valA, valB, or initial value).
+    const valA = 1.7976931348623157e+150;
+    const valB = -3.141592653589793e-150;
+    state.value.metric = valA;
+    state.value.counter = 0;
+
+    const iterations = 1500;
+    const workerStress = runWorkerFn(
+      `(cSlot, fSlot, a, b, n) => {
+        for (let i = 0; i < n; i++) {
+          __writeFloat(fSlot, (i % 2 === 0) ? a : b);
+          Atomics.add(__heapInt, cSlot, 1);
+        }
+        return Atomics.load(__heapInt, cSlot);
+      }`,
+      [counterSlot, metricSlot, valA, valB, iterations],
+    );
+
+    let mainReads = 0;
+    let tornReads = 0;
+    while (state.value.counter < iterations && mainReads < 50_000) {
+      const observed = state.value.metric;
+      mainReads++;
+      if (observed !== valA && observed !== valB) {
+        tornReads++;
+      }
+      if (mainReads % 250 === 0) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+
+    const finalWorkerCount = await workerStress;
+    assertEquals(finalWorkerCount, iterations);
+    assertEquals(state.value.counter, iterations);
+    assertEquals(tornReads, 0, 'BigInt64Array Atomics must prevent torn 64-bit Float64 reads');
+
+    // Disposal: frees slots, zeros SAB atomically, and worker observes cleared values
+    state.dispose();
+    assertEquals(await callWorker('READ_INT', { index: counterSlot }), 0);
+    assertEquals(await callWorker('READ_BOOL', { index: readySlot }), false);
+    assertEquals(await callWorker('READ_HEAP', { index: metricSlot }), 0);
+  } finally {
+    worker.terminate();
+  }
+});

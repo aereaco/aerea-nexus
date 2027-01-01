@@ -8,14 +8,29 @@ import { scheduler } from './scheduler.ts';
 // =============================================================================
 export const ZCZS_SUPPORTED = typeof SharedArrayBuffer !== 'undefined';
 
+// Reusable 8-byte scratch buffer for IEEE-754 Float64 <-> BigInt64 bit-reinterpretation.
+// Note: Atomics on BigInt64Array guarantees tear-free 64-bit shared float reads/writes across
+// threads, though JS engines box BigInt values at the API boundary (not zero-allocation).
+const _f64BitBuf = new ArrayBuffer(8);
+const _f64BitView = new Float64Array(_f64BitBuf);
+const _i64BitView = new BigInt64Array(_f64BitBuf);
+const _ATOMIC_F64_SUPPORTED =
+  typeof Atomics !== 'undefined' && typeof BigInt64Array !== 'undefined';
+
 interface HeapSegment {
   float: Float64Array;
+  floatBits: BigInt64Array | null;
   int: Int32Array;
   bool: Uint8Array;
   capacity: number;
+  shared: boolean;
 }
 
 const OVERFLOW_SEGMENT_SIZE = 1024;
+
+function isInt32(v: number): boolean {
+  return Number.isInteger(v) && v >= -2147483648 && v <= 2147483647;
+}
 
 class SignalHeap {
   private _segments: HeapSegment[];
@@ -42,16 +57,20 @@ class SignalHeap {
       this._sharedBuffer = sab;
       this._segments = [{
         float: new Float64Array(sab, 0, size),
+        floatBits: _ATOMIC_F64_SUPPORTED ? new BigInt64Array(sab, 0, size) : null,
         int: new Int32Array(sab, size * 8, size),
         bool: new Uint8Array(sab, size * 12, size),
         capacity: size,
+        shared: true,
       }];
     } else {
       this._segments = [{
         float: new Float64Array(size),
+        floatBits: null,
         int: new Int32Array(size),
         bool: new Uint8Array(size),
         capacity: size,
+        shared: false,
       }];
     }
     this._stringHeap = new Map();
@@ -65,11 +84,15 @@ class SignalHeap {
   private _ensureCapacityFor(index: number): void {
     while (index >= this._totalCapacity) {
       const cap = OVERFLOW_SEGMENT_SIZE;
+      // Overflow segments are intentionally local-only (not mapped into segment-0 SharedArrayBuffer).
+      // Callers must check `isSlotShared(slot)` before sharing slots with off-thread workers.
       this._segments.push({
         float: new Float64Array(cap),
+        floatBits: null,
         int: new Int32Array(cap),
         bool: new Uint8Array(cap),
         capacity: cap,
+        shared: false,
       });
       this._totalCapacity += cap;
     }
@@ -99,19 +122,32 @@ class SignalHeap {
   }
 
   get capacity(): number { return this._totalCapacity; }
+  get sharedCapacity(): number { return this._shared ? this._seg0Capacity : 0; }
   get activeCount(): number { return this._indexMap.size; }
   get freeSlotCount(): number { return this._freeSlots.length; }
   get segmentCount(): number { return this._segments.length; }
   get isShared(): boolean { return this._shared; }
   getSharedBuffer(): SharedArrayBuffer | null { return this._sharedBuffer; }
   getSlot(key: string): number | undefined { return this._indexMap.get(key); }
+  /**
+   * Returns true strictly when `slot` resides inside the SharedArrayBuffer-backed segment 0
+   * visible to off-thread workers. Overflow segments (>= seg0Capacity) always return false.
+   */
+  isSlotShared(slot: number): boolean {
+    return this._shared && Number.isInteger(slot) && slot >= 0 && slot < this._seg0Capacity;
+  }
+  /** Returns true strictly when `key` is mapped to a worker-visible SharedArrayBuffer slot. */
+  isKeyShared(key: string): boolean {
+    const slot = this._indexMap.get(key);
+    return slot !== undefined && this.isSlotShared(slot);
+  }
   getLayout(): { slotCount: number; shared: boolean } {
     return { slotCount: this._seg0Capacity, shared: this._shared };
   }
 
   allocateForValue(key: string, value: unknown): number {
     if (typeof value === 'number') {
-      if (Number.isInteger(value)) return this.allocateInt(key);
+      if (isInt32(value)) return this.allocateInt(key);
       return this.allocateNumeric(key);
     } else if (typeof value === 'boolean') {
       return this.allocateBoolean(key);
@@ -134,8 +170,16 @@ class SignalHeap {
 
   set(key: string, value: unknown): void {
     if (typeof value === 'number') {
-      if (Number.isInteger(value)) this.setInt(key, value);
-      else this.setNumeric(key, value);
+      const existing = this._typeMap.get(key);
+      if (existing === 'float') {
+        // Keep float-typed slots stable even when assigned whole numbers (e.g. 0, 2, 1e150)
+        // so cross-thread worker float views never diverge from main-thread reads.
+        this.setNumeric(key, value);
+      } else if (isInt32(value)) {
+        this.setInt(key, value);
+      } else {
+        this.setNumeric(key, value);
+      }
     } else if (typeof value === 'boolean') {
       this.setBoolean(key, value);
     } else if (typeof value === 'string') {
@@ -163,18 +207,29 @@ class SignalHeap {
   setNumeric(key: string, value: number): void {
     const index = this.allocateNumeric(key);
     const loc = this._locate(index);
-    if (loc) loc.seg.float[loc.offset] = value;
+    if (!loc) return;
+    if (loc.seg.shared && loc.seg.floatBits && _ATOMIC_F64_SUPPORTED) {
+      _f64BitView[0] = value;
+      Atomics.store(loc.seg.floatBits, loc.offset, _i64BitView[0]);
+    } else {
+      loc.seg.float[loc.offset] = value;
+    }
   }
   getNumeric(key: string): number | undefined {
     const index = this._indexMap.get(key);
     const loc = index !== undefined ? this._locate(index) : null;
-    return loc ? loc.seg.float[loc.offset] : undefined;
+    if (!loc) return undefined;
+    if (loc.seg.shared && loc.seg.floatBits && _ATOMIC_F64_SUPPORTED) {
+      _i64BitView[0] = Atomics.load(loc.seg.floatBits, loc.offset);
+      return _f64BitView[0];
+    }
+    return loc.seg.float[loc.offset];
   }
   setInt(key: string, value: number): void {
     const index = this.allocateInt(key);
     const loc = this._locate(index);
     if (!loc) return;
-    if (this._shared && index < this._seg0Capacity && typeof Atomics !== 'undefined') {
+    if (loc.seg.shared && typeof Atomics !== 'undefined') {
       Atomics.store(loc.seg.int, loc.offset, value | 0);
     } else {
       loc.seg.int[loc.offset] = value | 0;
@@ -184,7 +239,7 @@ class SignalHeap {
     const index = this._indexMap.get(key);
     const loc = index !== undefined ? this._locate(index) : null;
     if (!loc || index === undefined) return undefined;
-    if (this._shared && index < this._seg0Capacity && typeof Atomics !== 'undefined') {
+    if (loc.seg.shared && typeof Atomics !== 'undefined') {
       return Atomics.load(loc.seg.int, loc.offset);
     }
     return loc.seg.int[loc.offset];
@@ -194,7 +249,7 @@ class SignalHeap {
     const loc = this._locate(index);
     if (!loc) return;
     const bit = value ? 1 : 0;
-    if (this._shared && index < this._seg0Capacity && typeof Atomics !== 'undefined') {
+    if (loc.seg.shared && typeof Atomics !== 'undefined') {
       Atomics.store(loc.seg.bool, loc.offset, bit);
     } else {
       loc.seg.bool[loc.offset] = bit;
@@ -204,7 +259,7 @@ class SignalHeap {
     const index = this._indexMap.get(key);
     const loc = index !== undefined ? this._locate(index) : null;
     if (!loc || index === undefined) return undefined;
-    if (this._shared && index < this._seg0Capacity && typeof Atomics !== 'undefined') {
+    if (loc.seg.shared && typeof Atomics !== 'undefined') {
       return Atomics.load(loc.seg.bool, loc.offset) === 1;
     }
     return loc.seg.bool[loc.offset] === 1;
@@ -234,9 +289,19 @@ class SignalHeap {
     if (idx !== undefined) {
       const loc = this._locate(idx);
       if (loc) {
-        loc.seg.float[loc.offset] = 0;
-        loc.seg.int[loc.offset] = 0;
-        loc.seg.bool[loc.offset] = 0;
+        if (loc.seg.shared && typeof Atomics !== 'undefined') {
+          if (loc.seg.floatBits && _ATOMIC_F64_SUPPORTED) {
+            Atomics.store(loc.seg.floatBits, loc.offset, 0n);
+          } else {
+            loc.seg.float[loc.offset] = 0;
+          }
+          Atomics.store(loc.seg.int, loc.offset, 0);
+          Atomics.store(loc.seg.bool, loc.offset, 0);
+        } else {
+          loc.seg.float[loc.offset] = 0;
+          loc.seg.int[loc.offset] = 0;
+          loc.seg.bool[loc.offset] = 0;
+        }
       }
       this._freeSlots.push(idx);
     }
@@ -263,9 +328,20 @@ class SignalHeap {
     if (this._shared) return;
     const slotCount = Math.floor(sab.byteLength / 16);
     if (slotCount <= 0) return;
+    if (this._segments.length > 1 && slotCount !== this._seg0Capacity) {
+      throw new RangeError(
+        `[SignalHeap] Cannot attach SharedArrayBuffer of ${slotCount} slots after overflow segments were allocated for seg0=${this._seg0Capacity}`
+      );
+    }
+    if (slotCount < this._nextIndex) {
+      throw new RangeError(
+        `[SignalHeap] Cannot attach SharedArrayBuffer of ${slotCount} slots: ${this._nextIndex} slots already allocated`
+      );
+    }
 
     const prevSeg0 = this._segments[0];
     const newFloat = new Float64Array(sab, 0, slotCount);
+    const newFloatBits = _ATOMIC_F64_SUPPORTED ? new BigInt64Array(sab, 0, slotCount) : null;
     const newInt = new Int32Array(sab, slotCount * 8, slotCount);
     const newBool = new Uint8Array(sab, slotCount * 12, slotCount);
 
@@ -279,7 +355,14 @@ class SignalHeap {
     const delta = slotCount - this._seg0Capacity;
     this._seg0Capacity = slotCount;
     this._totalCapacity += delta;
-    this._segments[0] = { float: newFloat, int: newInt, bool: newBool, capacity: slotCount };
+    this._segments[0] = {
+      float: newFloat,
+      floatBits: newFloatBits,
+      int: newInt,
+      bool: newBool,
+      capacity: slotCount,
+      shared: true,
+    };
     console.log('[SignalHeap] Attached SharedArrayBuffer');
   }
 }
@@ -963,6 +1046,7 @@ export function unifiedRef<T extends Record<string, unknown>>(
 ): ReturnType<typeof customRef<T>> & {
   dispose: () => void;
   heapSlot: (prop: string) => number | undefined;
+  isPropShared: (prop: string) => boolean;
   notifyHeapChange: (prop?: string) => void;
 } {
   const allocatedKeys = new Set<string>();
@@ -1058,10 +1142,12 @@ export function unifiedRef<T extends Record<string, unknown>>(
   })) as ReturnType<typeof customRef<T>> & {
     dispose: () => void;
     heapSlot: (prop: string) => number | undefined;
+    isPropShared: (prop: string) => boolean;
     notifyHeapChange: (prop?: string) => void;
   };
 
   uRef.heapSlot = (prop: string) => heap.getSlot(`${heapKey}.${prop}`);
+  uRef.isPropShared = (prop: string) => heap.isKeyShared(`${heapKey}.${prop}`);
 
   uRef.notifyHeapChange = (prop?: string) => {
     if (prop) {

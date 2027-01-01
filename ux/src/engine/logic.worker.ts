@@ -7,10 +7,38 @@
 import { parseNegProgram, executeNegProgram, type CompiledNegProgram } from './negAst.ts';
 
 let _heapView: Float64Array | null = null;
+let _heapFloatBits: BigInt64Array | null = null;
 let _heapIntView: Int32Array | null = null;
 let _heapBoolView: Uint8Array | null = null;
 let _heapShared = false;
 const compiledFnCache = new Map<string, CompiledNegProgram>();
+
+// Reusable 8-byte scratch buffer for tear-free IEEE-754 Float64 <-> BigInt64 Atomics.
+const _workerF64Buf = new ArrayBuffer(8);
+const _workerF64View = new Float64Array(_workerF64Buf);
+const _workerI64View = new BigInt64Array(_workerF64Buf);
+const _WORKER_ATOMIC_F64 =
+  typeof Atomics !== 'undefined' && typeof BigInt64Array !== 'undefined';
+
+function readSharedFloat(index: number): number | undefined {
+  if (!_heapView || index < 0 || index >= _heapView.length) return undefined;
+  if (_heapShared && _heapFloatBits && _WORKER_ATOMIC_F64) {
+    _workerI64View[0] = Atomics.load(_heapFloatBits, index);
+    return _workerF64View[0];
+  }
+  return _heapView[index];
+}
+
+function writeSharedFloat(index: number, value: number): boolean {
+  if (!_heapView || index < 0 || index >= _heapView.length) return false;
+  if (_heapShared && _heapFloatBits && _WORKER_ATOMIC_F64) {
+    _workerF64View[0] = value;
+    Atomics.store(_heapFloatBits, index, _workerI64View[0]);
+  } else {
+    _heapView[index] = value;
+  }
+  return true;
+}
 
 const WORKER_SAFE_GLOBALS: Record<string, unknown> = {
   Math,
@@ -28,6 +56,7 @@ const WORKER_SAFE_GLOBALS: Record<string, unknown> = {
   TypeError,
   RangeError,
   Float64Array,
+  BigInt64Array: typeof BigInt64Array !== 'undefined' ? BigInt64Array : undefined,
   Int32Array,
   Uint8Array,
   Atomics: typeof Atomics !== 'undefined' ? Atomics : undefined,
@@ -58,6 +87,7 @@ export function handleWorkerMessage(e: MessageEvent): void {
         if (slotCount > 0) {
           _heapShared = typeof SharedArrayBuffer !== 'undefined' && payload instanceof SharedArrayBuffer;
           _heapView = new Float64Array(payload, 0, slotCount);
+          _heapFloatBits = _heapShared && _WORKER_ATOMIC_F64 ? new BigInt64Array(payload, 0, slotCount) : null;
           _heapIntView = new Int32Array(payload, slotCount * 8, slotCount);
           _heapBoolView = new Uint8Array(payload, slotCount * 12, slotCount);
           postLog('Heap initialized in worker');
@@ -94,8 +124,11 @@ export function handleWorkerMessage(e: MessageEvent): void {
             ? {
                 ...WORKER_SAFE_GLOBALS,
                 __heap: _heapView,
+                __heapFloatBits: _heapFloatBits,
                 __heapInt: _heapIntView,
                 __heapBool: _heapBoolView,
+                __readFloat: readSharedFloat,
+                __writeFloat: writeSharedFloat,
               }
             : WORKER_SAFE_GLOBALS;
           const evaluated = executeNegProgram(program, undefined, workerScope);
@@ -129,19 +162,14 @@ function postLog(...args: unknown[]) {
 const tasks: Record<string, (data: unknown) => unknown> = {
   'READ_HEAP': (data: unknown) => {
     const { index } = (data || {}) as { index: number };
-    if (!_heapView || typeof index !== 'number' || index < 0 || index >= _heapView.length) {
-      return undefined;
-    }
-    return _heapView[index];
+    if (typeof index !== 'number') return undefined;
+    return readSharedFloat(index);
   },
 
   'WRITE_HEAP': (data: unknown) => {
     const { index, value } = (data || {}) as { index: number; value: number };
-    if (!_heapView || typeof index !== 'number' || index < 0 || index >= _heapView.length) {
-      return false;
-    }
-    _heapView[index] = value;
-    return true;
+    if (typeof index !== 'number' || typeof value !== 'number') return false;
+    return writeSharedFloat(index, value);
   },
 
   'READ_INT': (data: unknown) => {

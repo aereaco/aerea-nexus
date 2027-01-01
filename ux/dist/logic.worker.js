@@ -1902,10 +1902,35 @@ function executeNegProgram(program, thisValue, scope, extras) {
 
 // ux/src/engine/logic.worker.ts
 var _heapView = null;
+var _heapFloatBits = null;
 var _heapIntView = null;
 var _heapBoolView = null;
 var _heapShared = false;
 var compiledFnCache = /* @__PURE__ */ new Map();
+var _workerF64Buf = new ArrayBuffer(8);
+var _workerF64View = new Float64Array(_workerF64Buf);
+var _workerI64View = new BigInt64Array(_workerF64Buf);
+var _WORKER_ATOMIC_F64 = typeof Atomics !== "undefined" && typeof BigInt64Array !== "undefined";
+function readSharedFloat(index) {
+  if (!_heapView || index < 0 || index >= _heapView.length)
+    return void 0;
+  if (_heapShared && _heapFloatBits && _WORKER_ATOMIC_F64) {
+    _workerI64View[0] = Atomics.load(_heapFloatBits, index);
+    return _workerF64View[0];
+  }
+  return _heapView[index];
+}
+function writeSharedFloat(index, value) {
+  if (!_heapView || index < 0 || index >= _heapView.length)
+    return false;
+  if (_heapShared && _heapFloatBits && _WORKER_ATOMIC_F64) {
+    _workerF64View[0] = value;
+    Atomics.store(_heapFloatBits, index, _workerI64View[0]);
+  } else {
+    _heapView[index] = value;
+  }
+  return true;
+}
 var WORKER_SAFE_GLOBALS = {
   Math,
   Number,
@@ -1922,6 +1947,7 @@ var WORKER_SAFE_GLOBALS = {
   TypeError,
   RangeError,
   Float64Array,
+  BigInt64Array: typeof BigInt64Array !== "undefined" ? BigInt64Array : void 0,
   Int32Array,
   Uint8Array,
   Atomics: typeof Atomics !== "undefined" ? Atomics : void 0,
@@ -1948,6 +1974,7 @@ function handleWorkerMessage(e) {
         if (slotCount > 0) {
           _heapShared = typeof SharedArrayBuffer !== "undefined" && payload instanceof SharedArrayBuffer;
           _heapView = new Float64Array(payload, 0, slotCount);
+          _heapFloatBits = _heapShared && _WORKER_ATOMIC_F64 ? new BigInt64Array(payload, 0, slotCount) : null;
           _heapIntView = new Int32Array(payload, slotCount * 8, slotCount);
           _heapBoolView = new Uint8Array(payload, slotCount * 12, slotCount);
           postLog("Heap initialized in worker");
@@ -1982,8 +2009,11 @@ function handleWorkerMessage(e) {
           const workerScope = _heapView ? {
             ...WORKER_SAFE_GLOBALS,
             __heap: _heapView,
+            __heapFloatBits: _heapFloatBits,
             __heapInt: _heapIntView,
-            __heapBool: _heapBoolView
+            __heapBool: _heapBoolView,
+            __readFloat: readSharedFloat,
+            __writeFloat: writeSharedFloat
           } : WORKER_SAFE_GLOBALS;
           const evaluated = executeNegProgram(program, void 0, workerScope);
           if (typeof evaluated !== "function") {
@@ -2012,18 +2042,15 @@ function postLog(...args) {
 var tasks = {
   "READ_HEAP": (data) => {
     const { index } = data || {};
-    if (!_heapView || typeof index !== "number" || index < 0 || index >= _heapView.length) {
+    if (typeof index !== "number")
       return void 0;
-    }
-    return _heapView[index];
+    return readSharedFloat(index);
   },
   "WRITE_HEAP": (data) => {
     const { index, value } = data || {};
-    if (!_heapView || typeof index !== "number" || index < 0 || index >= _heapView.length) {
+    if (typeof index !== "number" || typeof value !== "number")
       return false;
-    }
-    _heapView[index] = value;
-    return true;
+    return writeSharedFloat(index, value);
   },
   "READ_INT": (data) => {
     const { index } = data || {};

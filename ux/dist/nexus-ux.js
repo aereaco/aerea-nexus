@@ -2626,7 +2626,14 @@ ${suggestion}`);
 
   // ux/src/engine/reactivity.ts
   var ZCZS_SUPPORTED = typeof SharedArrayBuffer !== "undefined";
+  var _f64BitBuf = new ArrayBuffer(8);
+  var _f64BitView = new Float64Array(_f64BitBuf);
+  var _i64BitView = new BigInt64Array(_f64BitBuf);
+  var _ATOMIC_F64_SUPPORTED = typeof Atomics !== "undefined" && typeof BigInt64Array !== "undefined";
   var OVERFLOW_SEGMENT_SIZE = 1024;
+  function isInt32(v) {
+    return Number.isInteger(v) && v >= -2147483648 && v <= 2147483647;
+  }
   var SignalHeap = class {
     _segments;
     _seg0Capacity;
@@ -2650,16 +2657,20 @@ ${suggestion}`);
         this._sharedBuffer = sab;
         this._segments = [{
           float: new Float64Array(sab, 0, size),
+          floatBits: _ATOMIC_F64_SUPPORTED ? new BigInt64Array(sab, 0, size) : null,
           int: new Int32Array(sab, size * 8, size),
           bool: new Uint8Array(sab, size * 12, size),
-          capacity: size
+          capacity: size,
+          shared: true
         }];
       } else {
         this._segments = [{
           float: new Float64Array(size),
+          floatBits: null,
           int: new Int32Array(size),
           bool: new Uint8Array(size),
-          capacity: size
+          capacity: size,
+          shared: false
         }];
       }
       this._stringHeap = /* @__PURE__ */ new Map();
@@ -2674,9 +2685,11 @@ ${suggestion}`);
         const cap = OVERFLOW_SEGMENT_SIZE;
         this._segments.push({
           float: new Float64Array(cap),
+          floatBits: null,
           int: new Int32Array(cap),
           bool: new Uint8Array(cap),
-          capacity: cap
+          capacity: cap,
+          shared: false
         });
         this._totalCapacity += cap;
       }
@@ -2706,6 +2719,9 @@ ${suggestion}`);
     get capacity() {
       return this._totalCapacity;
     }
+    get sharedCapacity() {
+      return this._shared ? this._seg0Capacity : 0;
+    }
     get activeCount() {
       return this._indexMap.size;
     }
@@ -2724,12 +2740,24 @@ ${suggestion}`);
     getSlot(key) {
       return this._indexMap.get(key);
     }
+    /**
+     * Returns true strictly when `slot` resides inside the SharedArrayBuffer-backed segment 0
+     * visible to off-thread workers. Overflow segments (>= seg0Capacity) always return false.
+     */
+    isSlotShared(slot) {
+      return this._shared && Number.isInteger(slot) && slot >= 0 && slot < this._seg0Capacity;
+    }
+    /** Returns true strictly when `key` is mapped to a worker-visible SharedArrayBuffer slot. */
+    isKeyShared(key) {
+      const slot = this._indexMap.get(key);
+      return slot !== void 0 && this.isSlotShared(slot);
+    }
     getLayout() {
       return { slotCount: this._seg0Capacity, shared: this._shared };
     }
     allocateForValue(key, value) {
       if (typeof value === "number") {
-        if (Number.isInteger(value))
+        if (isInt32(value))
           return this.allocateInt(key);
         return this.allocateNumeric(key);
       } else if (typeof value === "boolean") {
@@ -2763,10 +2791,14 @@ ${suggestion}`);
     }
     set(key, value) {
       if (typeof value === "number") {
-        if (Number.isInteger(value))
-          this.setInt(key, value);
-        else
+        const existing = this._typeMap.get(key);
+        if (existing === "float") {
           this.setNumeric(key, value);
+        } else if (isInt32(value)) {
+          this.setInt(key, value);
+        } else {
+          this.setNumeric(key, value);
+        }
       } else if (typeof value === "boolean") {
         this.setBoolean(key, value);
       } else if (typeof value === "string") {
@@ -2799,20 +2831,32 @@ ${suggestion}`);
     setNumeric(key, value) {
       const index = this.allocateNumeric(key);
       const loc = this._locate(index);
-      if (loc)
+      if (!loc)
+        return;
+      if (loc.seg.shared && loc.seg.floatBits && _ATOMIC_F64_SUPPORTED) {
+        _f64BitView[0] = value;
+        Atomics.store(loc.seg.floatBits, loc.offset, _i64BitView[0]);
+      } else {
         loc.seg.float[loc.offset] = value;
+      }
     }
     getNumeric(key) {
       const index = this._indexMap.get(key);
       const loc = index !== void 0 ? this._locate(index) : null;
-      return loc ? loc.seg.float[loc.offset] : void 0;
+      if (!loc)
+        return void 0;
+      if (loc.seg.shared && loc.seg.floatBits && _ATOMIC_F64_SUPPORTED) {
+        _i64BitView[0] = Atomics.load(loc.seg.floatBits, loc.offset);
+        return _f64BitView[0];
+      }
+      return loc.seg.float[loc.offset];
     }
     setInt(key, value) {
       const index = this.allocateInt(key);
       const loc = this._locate(index);
       if (!loc)
         return;
-      if (this._shared && index < this._seg0Capacity && typeof Atomics !== "undefined") {
+      if (loc.seg.shared && typeof Atomics !== "undefined") {
         Atomics.store(loc.seg.int, loc.offset, value | 0);
       } else {
         loc.seg.int[loc.offset] = value | 0;
@@ -2823,7 +2867,7 @@ ${suggestion}`);
       const loc = index !== void 0 ? this._locate(index) : null;
       if (!loc || index === void 0)
         return void 0;
-      if (this._shared && index < this._seg0Capacity && typeof Atomics !== "undefined") {
+      if (loc.seg.shared && typeof Atomics !== "undefined") {
         return Atomics.load(loc.seg.int, loc.offset);
       }
       return loc.seg.int[loc.offset];
@@ -2834,7 +2878,7 @@ ${suggestion}`);
       if (!loc)
         return;
       const bit = value ? 1 : 0;
-      if (this._shared && index < this._seg0Capacity && typeof Atomics !== "undefined") {
+      if (loc.seg.shared && typeof Atomics !== "undefined") {
         Atomics.store(loc.seg.bool, loc.offset, bit);
       } else {
         loc.seg.bool[loc.offset] = bit;
@@ -2845,7 +2889,7 @@ ${suggestion}`);
       const loc = index !== void 0 ? this._locate(index) : null;
       if (!loc || index === void 0)
         return void 0;
-      if (this._shared && index < this._seg0Capacity && typeof Atomics !== "undefined") {
+      if (loc.seg.shared && typeof Atomics !== "undefined") {
         return Atomics.load(loc.seg.bool, loc.offset) === 1;
       }
       return loc.seg.bool[loc.offset] === 1;
@@ -2885,9 +2929,19 @@ ${suggestion}`);
       if (idx !== void 0) {
         const loc = this._locate(idx);
         if (loc) {
-          loc.seg.float[loc.offset] = 0;
-          loc.seg.int[loc.offset] = 0;
-          loc.seg.bool[loc.offset] = 0;
+          if (loc.seg.shared && typeof Atomics !== "undefined") {
+            if (loc.seg.floatBits && _ATOMIC_F64_SUPPORTED) {
+              Atomics.store(loc.seg.floatBits, loc.offset, 0n);
+            } else {
+              loc.seg.float[loc.offset] = 0;
+            }
+            Atomics.store(loc.seg.int, loc.offset, 0);
+            Atomics.store(loc.seg.bool, loc.offset, 0);
+          } else {
+            loc.seg.float[loc.offset] = 0;
+            loc.seg.int[loc.offset] = 0;
+            loc.seg.bool[loc.offset] = 0;
+          }
         }
         this._freeSlots.push(idx);
       }
@@ -2916,8 +2970,19 @@ ${suggestion}`);
       const slotCount = Math.floor(sab.byteLength / 16);
       if (slotCount <= 0)
         return;
+      if (this._segments.length > 1 && slotCount !== this._seg0Capacity) {
+        throw new RangeError(
+          `[SignalHeap] Cannot attach SharedArrayBuffer of ${slotCount} slots after overflow segments were allocated for seg0=${this._seg0Capacity}`
+        );
+      }
+      if (slotCount < this._nextIndex) {
+        throw new RangeError(
+          `[SignalHeap] Cannot attach SharedArrayBuffer of ${slotCount} slots: ${this._nextIndex} slots already allocated`
+        );
+      }
       const prevSeg0 = this._segments[0];
       const newFloat = new Float64Array(sab, 0, slotCount);
+      const newFloatBits = _ATOMIC_F64_SUPPORTED ? new BigInt64Array(sab, 0, slotCount) : null;
       const newInt = new Int32Array(sab, slotCount * 8, slotCount);
       const newBool = new Uint8Array(sab, slotCount * 12, slotCount);
       newFloat.set(prevSeg0.float.subarray(0, Math.min(prevSeg0.float.length, slotCount)));
@@ -2928,7 +2993,14 @@ ${suggestion}`);
       const delta = slotCount - this._seg0Capacity;
       this._seg0Capacity = slotCount;
       this._totalCapacity += delta;
-      this._segments[0] = { float: newFloat, int: newInt, bool: newBool, capacity: slotCount };
+      this._segments[0] = {
+        float: newFloat,
+        floatBits: newFloatBits,
+        int: newInt,
+        bool: newBool,
+        capacity: slotCount,
+        shared: true
+      };
       /* @__PURE__ */ console.log("[SignalHeap] Attached SharedArrayBuffer");
     }
   };
@@ -3680,6 +3752,7 @@ ${suggestion}`);
       }
     }));
     uRef.heapSlot = (prop) => heap.getSlot(`${heapKey}.${prop}`);
+    uRef.isPropShared = (prop) => heap.isKeyShared(`${heapKey}.${prop}`);
     uRef.notifyHeapChange = (prop) => {
       if (prop) {
         trigger(state, prop);
