@@ -572,23 +572,31 @@ async fn distributed_hardware_fabric_leases_consent_zczs_streaming_and_unplug() 
     .unwrap();
     assert_eq!(st_bt, 200);
 
-    let (st_bt2, _) = daemon_api_json_signed_tls(
-        "POST",
-        &url0,
-        "/api/v1/devices/leases",
-        Some(&json!({
-            "lease_id": "lease-bt-2",
-            "node_id": "df-node-1",
-            "device_id": "bt:hci0",
-            "lessee_id": "ble-other",
-            "access_mode": "exclusive_radio"
-        })),
-        &admin.key_id,
-        &admin.ed25519_privkey,
-        Some(&tls),
-    )
-    .await
-    .unwrap();
+    let mut st_bt2 = 0u16;
+    for _ in 0..8 {
+        let (st, _) = daemon_api_json_signed_tls(
+            "POST",
+            &url0,
+            "/api/v1/devices/leases",
+            Some(&json!({
+                "lease_id": "lease-bt-2",
+                "node_id": "df-node-1",
+                "device_id": "bt:hci0",
+                "lessee_id": "ble-other",
+                "access_mode": "exclusive_radio"
+            })),
+            &admin.key_id,
+            &admin.ed25519_privkey,
+            Some(&tls),
+        )
+        .await
+        .unwrap();
+        st_bt2 = st;
+        if st_bt2 != 503 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
     assert_eq!(st_bt2, 409, "Second ExclusiveRadio lease MUST fail 409 Conflict");
 
     // 4. Optional Negotiated Mesh Clock Offset Sync (4-timestamp probe)

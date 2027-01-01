@@ -1778,6 +1778,9 @@ pub fn dispatch_host_binary_frame(handle_id: u64, req_frame: &[u8]) -> Vec<u8> {
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.trim().is_empty())
                 .map(|s| s.to_string());
+            let current_version_code = req_val
+                .get("current_version_code")
+                .and_then(|v| v.as_u64());
             let dest_dir = req_val
                 .get("dest_dir")
                 .and_then(|v| v.as_str())
@@ -1792,6 +1795,7 @@ pub fn dispatch_host_binary_frame(handle_id: u64, req_frame: &[u8]) -> Vec<u8> {
                 force,
                 installed_artifact_path,
                 current_version,
+                current_version_code,
                 dest_dir,
             };
             match session.run_mesh_future(async move {

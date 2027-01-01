@@ -632,7 +632,7 @@ class NexusHostActivity : Activity() {
             }
         }
 
-        val (verName, _) = installedAppVersionInfo()
+        val (verName, verCode) = installedAppVersionInfo()
         val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull()?.lowercase() ?: "arm64-v8a"
         val defaultTarget = if (primaryAbi.contains("x86_64")) "android-x86_64" else "android-arm64"
         if (!reqObj.has("target") || reqObj.optString("target").isBlank()) {
@@ -640,6 +640,9 @@ class NexusHostActivity : Activity() {
         }
         if (!reqObj.has("current_version") || reqObj.optString("current_version").isBlank()) {
             reqObj.put("current_version", verName)
+        }
+        if (!reqObj.has("current_version_code")) {
+            reqObj.put("current_version_code", verCode)
         }
         val sourceApk = applicationInfo?.sourceDir
         if (!sourceApk.isNullOrBlank() && !reqObj.has("installed_artifact_path")) {
@@ -688,6 +691,56 @@ class NexusHostActivity : Activity() {
             )
         }
 
+        // Guard against Android INSTALL_FAILED_VERSION_DOWNGRADE before launching GooglePackageInstaller
+        val archiveInfo = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            }
+        } catch (_: Exception) {
+            null
+        }
+        if (archiveInfo != null) {
+            val archiveVerCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                archiveInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                archiveInfo.versionCode.toLong()
+            }
+            rJson.put("remote_version_code", archiveVerCode)
+            if (archiveInfo.packageName != packageName) {
+                rJson.put("ok", false)
+                    .put("error", "APK package mismatch: expected $packageName, got ${archiveInfo.packageName}")
+                return encodeNxhbJsonResponse(
+                    NXHB_OP_HOST_UPDATE,
+                    10,
+                    reqId,
+                    rJson.toString().toByteArray(Charsets.UTF_8)
+                )
+            }
+            if (archiveVerCode < verCode) {
+                rJson.put("ok", true)
+                    .put("action", "ahead_of_channel")
+                    .put("update_available", false)
+                    .put("installer_launched", false)
+                    .put(
+                        "message",
+                        "Installed build (#$verCode) is already newer than published beta (#$archiveVerCode) — Android blocks downgrades."
+                    )
+                return encodeNxhbJsonResponse(
+                    NXHB_OP_HOST_UPDATE,
+                    0,
+                    reqId,
+                    rJson.toString().toByteArray(Charsets.UTF_8)
+                )
+            }
+        }
+
         val launchErr = AtomicReference<String?>(null)
         val latch = CountDownLatch(1)
         runOnUiThread {
@@ -700,6 +753,7 @@ class NexusHostActivity : Activity() {
                     )
                     val installIntent = Intent(Intent.ACTION_VIEW).apply {
                         setDataAndType(apkUri, "application/vnd.android.package-archive")
+                        clipData = ClipData.newRawUri("nexus-update.apk", apkUri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }

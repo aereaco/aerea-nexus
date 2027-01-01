@@ -373,6 +373,8 @@ jobs:
 
           SHORT_SHA="${GITHUB_SHA::8}"
           REL_VERSION="0.1.0-beta.${SHORT_SHA}"
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          export ANDROID_VERSION_CODE="$((1000 + RUN_NUM))"
           ./release-dist/nexus-linux-x86_64 release sign-manifest \
             --channel beta \
             --version "${REL_VERSION}" \

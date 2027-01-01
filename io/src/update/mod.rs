@@ -58,6 +58,10 @@ pub struct ReleaseTargetArtifact {
     pub blake3: String,
     /// Lowercase hex SHA-256 digest of the exact artifact bytes.
     pub sha256: String,
+    /// Optional monotonic package version code (e.g. Android `versionCode`) for fail-closed
+    /// downgrade prevention before downloading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_code: Option<u64>,
     /// Compiled Cargo feature summary (informational).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
@@ -276,6 +280,13 @@ pub fn build_and_sign_release_manifest(
         if size_bytes == 0 {
             anyhow::bail!("Refusing to sign zero-byte release artifact '{}'", candidate.display());
         }
+        let android_vc = if target_key.starts_with("android-") {
+            std::env::var("ANDROID_VERSION_CODE")
+                .ok()
+                .and_then(|s| s.trim().parse::<u64>().ok())
+        } else {
+            None
+        };
         targets.insert(
             (*target_key).to_string(),
             ReleaseTargetArtifact {
@@ -284,6 +295,7 @@ pub fn build_and_sign_release_manifest(
                 size_bytes,
                 blake3: b3_hex,
                 sha256: sha_hex,
+                version_code: android_vc,
                 features: features.clone(),
             },
         );
@@ -769,6 +781,9 @@ pub struct VerifiedArtifactUpdateOptions {
     pub installed_artifact_path: Option<PathBuf>,
     /// Optional current version label reported by the host OS (e.g. `0.1.0-beta.6ff8ad3b`).
     pub current_version: Option<String>,
+    /// Optional monotonic host package version code (e.g. Android `longVersionCode`) so updates
+    /// never attempt an OS-rejected downgrade when installed > published channel.
+    pub current_version_code: Option<u64>,
     /// Destination directory for verified downloaded artifacts (required when `check_only == false`).
     pub dest_dir: Option<PathBuf>,
 }
@@ -782,7 +797,11 @@ pub struct VerifiedArtifactUpdateReport {
     pub channel: String,
     pub target: String,
     pub current_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_version_code: Option<u64>,
     pub version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_version_code: Option<u64>,
     pub git_sha: String,
     pub published_at_ms: u64,
     pub filename: String,
@@ -859,7 +878,38 @@ pub async fn check_or_download_verified_artifact(
         .current_version
         .as_deref()
         .is_some_and(|v| v.trim() == manifest.version.trim());
-    let already_current = matches_blake3 || (current_blake3.is_none() && matches_version);
+    let ahead_of_channel = match (opts.current_version_code, artifact.version_code) {
+        (Some(cur_vc), Some(rem_vc)) => cur_vc > rem_vc,
+        _ => false,
+    };
+    let same_version_code = match (opts.current_version_code, artifact.version_code) {
+        (Some(cur_vc), Some(rem_vc)) => cur_vc == rem_vc,
+        _ => false,
+    };
+    let already_current =
+        matches_blake3 || same_version_code || (current_blake3.is_none() && matches_version);
+
+    if ahead_of_channel && !opts.force {
+        return Ok(VerifiedArtifactUpdateReport {
+            ok: true,
+            action: "ahead_of_channel".to_string(),
+            update_available: false,
+            channel: manifest.channel,
+            target: opts.target,
+            current_version: opts.current_version,
+            current_version_code: opts.current_version_code,
+            version: manifest.version,
+            remote_version_code: artifact.version_code,
+            git_sha: manifest.git_sha,
+            published_at_ms: manifest.published_at_ms,
+            filename: artifact.filename.clone(),
+            size_bytes: artifact.size_bytes,
+            blake3: artifact.blake3.clone(),
+            sha256: artifact.sha256.clone(),
+            signer_key_id: sig.key_id,
+            saved_path: None,
+        });
+    }
 
     if opts.check_only || (already_current && !opts.force) {
         return Ok(VerifiedArtifactUpdateReport {
@@ -873,7 +923,9 @@ pub async fn check_or_download_verified_artifact(
             channel: manifest.channel,
             target: opts.target,
             current_version: opts.current_version,
+            current_version_code: opts.current_version_code,
             version: manifest.version,
+            remote_version_code: artifact.version_code,
             git_sha: manifest.git_sha,
             published_at_ms: manifest.published_at_ms,
             filename: artifact.filename.clone(),
@@ -984,7 +1036,9 @@ pub async fn check_or_download_verified_artifact(
         channel: manifest.channel,
         target: opts.target,
         current_version: opts.current_version,
+        current_version_code: opts.current_version_code,
         version: manifest.version,
+        remote_version_code: artifact.version_code,
         git_sha: manifest.git_sha,
         published_at_ms: manifest.published_at_ms,
         filename: artifact.filename.clone(),
@@ -1740,6 +1794,7 @@ mod tests {
                 force: false,
                 installed_artifact_path: Some(installed_apk.clone()),
                 current_version: Some("0.1.0-beta.old".into()),
+                current_version_code: Some(1060),
                 dest_dir: None,
             },
             &trust,
@@ -1759,6 +1814,7 @@ mod tests {
                 force: false,
                 installed_artifact_path: Some(installed_apk.clone()),
                 current_version: Some("0.1.0-beta.old".into()),
+                current_version_code: Some(1060),
                 dest_dir: Some(updates_cache.clone()),
             },
             &trust,
@@ -1780,6 +1836,7 @@ mod tests {
                 force: false,
                 installed_artifact_path: Some(saved_apk),
                 current_version: Some("0.1.0-beta.cafebabe".into()),
+                current_version_code: Some(1067),
                 dest_dir: None,
             },
             &trust,

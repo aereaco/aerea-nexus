@@ -42,11 +42,14 @@
           if (d.action === 'installer_launched') {
             updateStatus = 'Verified APK (' + d.version + ') — Android package installer opened!';
             if (typeof notify === 'function') notify('Update Verified', 'Installing ' + d.version, 'success', 'normal', 4000);
+          } else if (d.action === 'ahead_of_channel') {
+            updateStatus = d.message || ('Installed build (#' + appVersionCode + ') is already newer than beta (' + d.version + (d.remote_version_code ? ' #' + d.remote_version_code : '') + ').');
+            if (typeof notify === 'function') notify('Already Ahead', updateStatus, 'info', 'normal', 4000);
           } else if (d.action === 'up_to_date') {
             updateStatus = 'Up to date (' + d.version + ' · BLAKE3 verified)';
             if (typeof notify === 'function') notify('Up to Date', d.version + ' is current', 'success', 'normal', 3000);
           } else {
-            updateStatus = 'Update available: ' + d.version + ' (' + Math.round((d.size_bytes || 0) / 1048576 * 10) / 10 + ' MB · signed by ' + (d.signer_key_id || 'aerea-release-2026-v1') + ')';
+            updateStatus = 'Update available: ' + d.version + (d.remote_version_code ? ' (#' + d.remote_version_code + ')' : '') + ' · ' + Math.round((d.size_bytes || 0) / 1048576 * 10) / 10 + ' MB · signed by ' + (d.signer_key_id || 'aerea-release-2026-v1');
             if (typeof notify === 'function') notify('Update Available', d.version + ' ready to install', 'info', 'normal', 4000);
           }
         } else {
