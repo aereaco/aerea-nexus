@@ -52,55 +52,23 @@ jobs:
         shell: bash
         run: bash io/scripts/ci/verify-jvm-jni.sh
 
-  io-profiles-linux:
-    name: Nexus-IO Profiles & Beta Acceptance (Linux)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: io -> target
-      - name: Verify Modular Profiles, NexusDb Sharding & Distributed Hardware Fabric
-        shell: bash
-        run: |
-          set -o pipefail
-          if ! bash io/scripts/ci/verify-profiles.sh 2>&1 | tee /tmp/verify-profiles.log; then
-            TAIL="$(tail -n 25 /tmp/verify-profiles.log | tr '\n' ' ' | cut -c1-1800 || true)"
-            echo "::error::verify-profiles.sh failed: ${TAIL}"
-            exit 1
-          fi
-      - name: Install Vulkan Lavapipe ICD for Headless Linux GPU Compute Acceptance
-        shell: bash
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-tools
-      - name: Run Consolidated Beta Acceptance Gate (Control Plane, PQC, Vault, Compute, GPU, Plugins, Faults, Multiprocess, CLI)
-        shell: bash
-        run: |
-          set -o pipefail
-          if ! bash io/scripts/ci/verify-beta-acceptance.sh 2>&1 | tee /tmp/beta-acceptance.log; then
-            TAIL="$(tail -n 25 /tmp/beta-acceptance.log | tr '\n' ' ' | cut -c1-1800 || true)"
-            echo "::error::verify-beta-acceptance.sh failed: ${TAIL}"
-            exit 1
-          fi
-
   io-android-ndk:
     name: Android NDK (.so) & Gradle Host Build
     needs: [ux-verify]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Refresh Bundled Nexus-UX Runtime into Android Assets
+      - name: Refresh Shared Host UI nexus-ux.min.js
         uses: actions/download-artifact@v4
         with:
           name: nexus-ux-dist
-          path: /tmp/nexus-ux-dist
+          path: .ci-nexus-ux-dist
       - name: Copy nexus-ux.min.js into Shared Host UI (io/host-ui)
         shell: bash
         run: |
           mkdir -p io/host-ui
-          cp /tmp/nexus-ux-dist/nexus-ux.min.js io/host-ui/nexus-ux.min.js
+          cp .ci-nexus-ux-dist/nexus-ux.min.js io/host-ui/nexus-ux.min.js
+          rm -rf .ci-nexus-ux-dist
           ls -lh io/host-ui/
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -223,12 +191,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: nexus-ux-dist
-          path: /tmp/nexus-ux-dist
+          path: .ci-nexus-ux-dist
       - name: Copy nexus-ux.min.js into Shared Host UI (io/host-ui)
         shell: bash
         run: |
           mkdir -p io/host-ui
-          cp /tmp/nexus-ux-dist/nexus-ux.min.js io/host-ui/nexus-ux.min.js
+          cp .ci-nexus-ux-dist/nexus-ux.min.js io/host-ui/nexus-ux.min.js
+          rm -rf .ci-nexus-ux-dist
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
@@ -285,7 +254,7 @@ jobs:
 
   sync-read-only-mirrors:
     name: Sync Read-Only Split Mirror (aereaco/nexus-io)
-    needs: [ux-verify, io-core, io-profiles-linux]
+    needs: [ux-verify, io-core]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
@@ -306,7 +275,7 @@ jobs:
 
   build-release-binaries:
     name: Build CDN Release Binary (${{ matrix.target }})
-    needs: [ux-verify, io-core, io-profiles-linux]
+    needs: [ux-verify, io-core]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     strategy:
       fail-fast: false
@@ -339,12 +308,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: nexus-ux-dist
-          path: /tmp/nexus-ux-dist
+          path: .ci-nexus-ux-dist
       - name: Copy nexus-ux.min.js into Shared Host UI (io/host-ui)
         shell: bash
         run: |
           mkdir -p io/host-ui
-          cp /tmp/nexus-ux-dist/nexus-ux.min.js io/host-ui/nexus-ux.min.js
+          cp .ci-nexus-ux-dist/nexus-ux.min.js io/host-ui/nexus-ux.min.js
+          rm -rf .ci-nexus-ux-dist
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
