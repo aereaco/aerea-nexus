@@ -27,6 +27,9 @@
           ]);
           ping = pResp?.data || null;
           overlay = mResp?.data || null;
+          if (window.nexusAndroidHost?.getVpnSummary) {
+            vpn = JSON.parse(window.nexusAndroidHost.getVpnSummary() || '{}');
+          }
           const rawPeers = (overlay?.live_dataplane?.peers || []).map(p => ({ ...p, is_self: false }));
           const selfId = overlay?.node_id;
           if (selfId) {

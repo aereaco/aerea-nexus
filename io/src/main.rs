@@ -1567,14 +1567,23 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                     let p = default_base.join("op-admin").join("op-admin.json");
                     p.is_file().then(|| p.to_string_lossy().to_string())
                 })
-                .ok_or("Missing --operator-key <op-admin.json> (not found in default nexus directory)")?;
-            let op: nexus_io::security::OperatorLocalIdentity =
-                serde_json::from_slice(&std::fs::read(&op_path)?)?;
+                .or_else(|| {
+                    let p = default_base.join("op-admin.json");
+                    p.is_file().then(|| p.to_string_lossy().to_string())
+                });
+            let op_opt: Option<nexus_io::security::OperatorLocalIdentity> = op_path
+                .as_deref()
+                .and_then(|p| std::fs::read(p).ok())
+                .and_then(|b| serde_json::from_slice(&b).ok());
 
             let ca_path = parse_flag_value(&args[2..], "", "--tls-ca")
                 .or_else(|| std::env::var("NEXUS_TLS_CA").ok())
                 .or_else(|| {
                     let p = default_base.join("tls").join("ca.crt");
+                    p.is_file().then(|| p.to_string_lossy().to_string())
+                })
+                .or_else(|| {
+                    let p = default_base.join("ca.crt");
                     p.is_file().then(|| p.to_string_lossy().to_string())
                 });
             let tls_ca_pem = ca_path.as_deref().map(std::fs::read).transpose()?;
@@ -1610,12 +1619,21 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                 });
 
             let start_hidden = args[2..].iter().any(|a| a == "--start-hidden" || a == "--minimized");
+            let (operator_key_id, operator_privkey, operator_sig_alg) = match op_opt {
+                Some(op) => (op.key_id, op.ed25519_privkey, op.sig_alg),
+                None => (
+                    String::new(),
+                    String::new(),
+                    nexus_io::security::SignatureAlgorithm::Ed25519,
+                ),
+            };
             nexus_io::ux::native_gui::launch_system_tray_app(
                 nexus_io::ux::native_gui::DesktopTrayConfig {
+                    base_dir: default_base,
                     api_url,
-                    operator_key_id: op.key_id,
-                    operator_privkey: op.ed25519_privkey,
-                    operator_sig_alg: op.sig_alg,
+                    operator_key_id,
+                    operator_privkey,
+                    operator_sig_alg,
                     tls_ca_pem,
                     start_hidden,
                 },

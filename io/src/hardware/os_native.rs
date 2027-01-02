@@ -729,11 +729,23 @@ impl PlatformAdapter for NativeDesktopShellProvider {
     }
 
     fn supported_os_ops(&self) -> Vec<String> {
-        self.supported_ops()
+        let mut ops = self.supported_ops();
+        for canonical in ["os.clipboard.write", "os.clipboard.read", "os.notify"] {
+            if !ops.iter().any(|s| s == canonical) {
+                ops.push(canonical.to_string());
+            }
+        }
+        ops
     }
 
     fn invoke_os_capability(&self, op: &str, payload: &Value) -> HardwareResponse {
-        self.handle_shell(op, payload)
+        let mapped = match op {
+            "os.clipboard.write" => "ui.clipboard.write",
+            "os.clipboard.read" => "ui.clipboard.read",
+            "os.notify" => "ui.notify.send",
+            other => other,
+        };
+        self.handle_shell(mapped, payload)
     }
 }
 
@@ -875,11 +887,23 @@ impl<B: MobilePlatformBridge + 'static> PlatformAdapter for MobileShellAdapter<B
     }
 
     fn supported_os_ops(&self) -> Vec<String> {
-        self.supported_ops()
+        let mut ops = self.supported_ops();
+        for canonical in ["os.clipboard.write", "os.clipboard.read", "os.notify"] {
+            if !ops.iter().any(|s| s == canonical) {
+                ops.push(canonical.to_string());
+            }
+        }
+        ops
     }
 
     fn invoke_os_capability(&self, op: &str, payload: &Value) -> HardwareResponse {
-        self.handle_shell(op, payload)
+        let mapped = match op {
+            "os.clipboard.write" => "ui.clipboard.write",
+            "os.clipboard.read" => "ui.clipboard.read",
+            "os.notify" => "ui.notify.send",
+            other => other,
+        };
+        self.handle_shell(mapped, payload)
     }
 }
 

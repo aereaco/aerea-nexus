@@ -6,20 +6,47 @@
 
 <div class="flex flex-col gap-4 max-w-3xl mx-auto w-full"
   data-signal="{
+    initialized: false,
     lastResult: 'Tap any native UI, OS capability, or self-update action below to exercise live NXHB v1 dispatch.',
-    clipText: 'Hello from Nexus-Shell on Android',
+    clipText: 'Hello from Aerea-Nexus',
     appVersion: '...',
     appVersionCode: '',
+    platformName: '',
+    nativeUiSet: {},
+    osOpsSet: {},
+    capsLoaded: false,
     updateBusy: false,
     updateStatus: 'Ready — signed CDN verification via Rust (aerea-release-2026-v1)',
     updateAvailable: false,
     latestVersion: '',
-    initMeta: () => {
+    hasUi: (cap) => !capsLoaded || !!nativeUiSet[cap],
+    hasOs: (op) => !capsLoaded || !!osOpsSet[op],
+    initMeta: async () => {
       try {
         if (window.nexusAndroidHost && typeof window.nexusAndroidHost.getVpnSummary === 'function') {
           const s = JSON.parse(window.nexusAndroidHost.getVpnSummary() || '{}');
           if (s.app_version) appVersion = s.app_version;
           if (s.app_version_code) appVersionCode = String(s.app_version_code);
+        }
+        if (window.nexusNative?.callJson) {
+          const capResp = await window.nexusNative.callJson(2, {});
+          const snap = capResp?.data?.data || capResp?.data || {};
+          if (snap.platform) platformName = String(snap.platform);
+          const uiMap = {};
+          for (const item of (snap.native_ui || [])) {
+            if (item && item.native_available && item.capability) {
+              uiMap[item.capability] = true;
+            }
+          }
+          const osMap = {};
+          for (const op of (snap.native_os_ops || [])) {
+            if (typeof op === 'string') osMap[op] = true;
+          }
+          if (Object.keys(uiMap).length > 0 || Object.keys(osMap).length > 0) {
+            nativeUiSet = uiMap;
+            osOpsSet = osMap;
+            capsLoaded = true;
+          }
         }
       } catch (_) {}
     },
@@ -88,9 +115,12 @@
       }
     }
   }"
-  data-effect="initMeta()">
+  data-effect="if (!initialized) { initialized = true; initMeta(); }">
 
-  <h1 class="text-lg font-bold">Native UI, OS &amp; Self-Update</h1>
+  <div class="flex items-center justify-between gap-2">
+    <h1 class="text-lg font-bold">Native UI, OS &amp; Self-Update</h1>
+    <span data-show="platformName" class="badge badge-sm badge-ghost font-mono uppercase" data-bind="platformName"></span>
+  </div>
 
   <!-- Signed CDN Self-Update (HostUpdate / Opcode 20) -->
   <div class="card bg-base-200/80 border border-primary/25 shadow-md">
@@ -112,28 +142,35 @@
     </div>
   </div>
 
-  <!-- Layer 1: Native UI Delegation (ui.present / Opcode 3) -->
+  <!-- Layer 1: Native UI Delegation (ui.present / Opcode 3) — dynamically filtered by OS capabilities -->
   <div class="card bg-base-200/80 border border-base-content/10 shadow-md">
     <div class="card-body p-4 sm:p-5 gap-3">
       <h2 class="text-sm font-semibold">Layer 1: Native UI Delegation (`ui.present`, Opcode 3)</h2>
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
         <button type="button" class="btn btn-sm btn-primary btn-outline min-h-11"
+          data-show="hasUi('date-picker')"
           data-on-click="runUi('date-picker', {})">Date Picker</button>
         <button type="button" class="btn btn-sm btn-primary btn-outline min-h-11"
+          data-show="hasUi('time-picker')"
           data-on-click="runUi('time-picker', {})">Time Picker</button>
         <button type="button" class="btn btn-sm btn-primary btn-outline min-h-11"
-          data-on-click="runUi('confirm-dialog', { title: 'Nexus-IO', message: 'Confirm native Android dialog via NXHB v1?' })">Confirm Dialog</button>
+          data-show="hasUi('confirm-dialog') || hasUi('alert-dialog')"
+          data-on-click="runUi('alert-dialog', { title: 'Aerea-Nexus', message: 'Confirm native OS dialog via NXHB v1?' })">Native Dialog</button>
         <button type="button" class="btn btn-sm btn-primary btn-outline min-h-11"
-          data-on-click="runUi('share-sheet', { title: 'Share Nexus', text: 'Aerea-Nexus live on Android!' })">Share Sheet</button>
+          data-show="hasUi('file-picker')"
+          data-on-click="runUi('file-picker', { title: 'Select File' })">File Picker</button>
+        <button type="button" class="btn btn-sm btn-primary btn-outline min-h-11"
+          data-show="hasUi('share-sheet')"
+          data-on-click="runUi('share-sheet', { title: 'Share Nexus', text: 'Aerea-Nexus live!' })">Share Sheet</button>
       </div>
     </div>
   </div>
 
-  <!-- Layer 2: Native OS Capabilities (InvokeOsCapability / Opcode 4) -->
+  <!-- Layer 2: Native OS Capabilities (InvokeOsCapability / Opcode 4) — dynamically filtered by OS capabilities -->
   <div class="card bg-base-200/80 border border-base-content/10 shadow-md">
     <div class="card-body p-4 sm:p-5 gap-3">
       <h2 class="text-sm font-semibold">Layer 2: Native OS Capabilities (`InvokeOsCapability`, Opcode 4)</h2>
-      <div class="grid grid-cols-3 gap-2">
+      <div class="grid grid-cols-3 gap-2" data-show="hasOs('os.haptics')">
         <button type="button" class="btn btn-sm btn-secondary btn-outline min-h-11"
           data-on-click="runOs('os.haptics', { style: 'tick' })">Haptic Tick</button>
         <button type="button" class="btn btn-sm btn-secondary btn-outline min-h-11"
@@ -141,18 +178,21 @@
         <button type="button" class="btn btn-sm btn-secondary btn-outline min-h-11"
           data-on-click="runOs('os.haptics', { style: 'heavy' })">Haptic Heavy</button>
       </div>
-      <div class="flex flex-col sm:flex-row gap-2 pt-1">
+      <div class="flex flex-col sm:flex-row gap-2 pt-1" data-show="hasOs('os.clipboard.write') || hasOs('os.clipboard.read')">
         <input type="text" class="input input-bordered input-sm flex-1 min-h-11"
           data-bind-value="clipText" placeholder="Clipboard text..." />
         <div class="flex gap-2">
           <button type="button" class="btn btn-sm btn-accent btn-outline flex-1 min-h-11"
+            data-show="hasOs('os.clipboard.write')"
             data-on-click="runOs('os.clipboard.write', { text: clipText })">Copy</button>
           <button type="button" class="btn btn-sm btn-accent btn-outline flex-1 min-h-11"
+            data-show="hasOs('os.clipboard.read')"
             data-on-click="runOs('os.clipboard.read', {})">Paste</button>
         </div>
       </div>
       <button type="button" class="btn btn-sm btn-outline min-h-11"
-        data-on-click="runOs('os.notify', { title: 'Nexus-IO Host', body: 'Native notification delivered via NXHB v1 InvokeOsCapability!' })">
+        data-show="hasOs('os.notify')"
+        data-on-click="runOs('os.notify', { title: 'Aerea-Nexus Host', body: 'Native notification delivered via NXHB v1 InvokeOsCapability!' })">
         Send Native OS Notification
       </button>
     </div>
