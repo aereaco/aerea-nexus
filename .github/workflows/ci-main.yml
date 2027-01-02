@@ -31,16 +31,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Refresh Shared Host UI nexus-ux.min.js
-        uses: actions/download-artifact@v4
-        with:
-          name: nexus-ux-dist
-          path: /tmp/nexus-ux-dist
-      - name: Copy nexus-ux.min.js into Shared Host UI (io/host-ui)
-        shell: bash
-        run: |
-          mkdir -p io/host-ui
-          cp /tmp/nexus-ux-dist/nexus-ux.min.js io/host-ui/nexus-ux.min.js
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-java@v4
         with:
