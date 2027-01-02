@@ -1637,11 +1637,11 @@ pub fn reconcile_live_wg_peers(st: &Arc<DaemonState>) {
         return;
     };
 
-    let (replicated_peers, revoked_keys) = st
+    let (replicated_peers, revoked_keys, removed_nodes) = st
         .openraft
         .state_machine
         .read_applied_state()
-        .map(|(_, s)| (s.overlay_peers, s.revoked_keys))
+        .map(|(_, s)| (s.overlay_peers, s.revoked_keys, s.removed_nodes))
         .unwrap_or_default();
 
     let (
@@ -1668,30 +1668,36 @@ pub fn reconcile_live_wg_peers(st: &Arc<DaemonState>) {
     };
     let now_inst = std::time::Instant::now();
 
-    // 1. Immediately evict any revoked peer from the live WireGuard packet engine & persisted PSKs!
-    for revoked_id in revoked_keys.keys() {
-        if tunnel.remove_peer(revoked_id) {
+    // 1. Immediately evict any revoked OR explicitly removed peer from the live WireGuard packet engine & persisted PSKs!
+    for evict_id in revoked_keys.keys().chain(removed_nodes.iter()) {
+        if tunnel.remove_peer(evict_id) {
             if let Ok(mut ov) = st.overlay.write() {
-                ov.peers.remove(revoked_id);
-                ov.psk_raw.remove(revoked_id);
-                ov.psk_kem_algs.remove(revoked_id);
-                ov.psk_rotated_at_ms.remove(revoked_id);
+                ov.peers.remove(evict_id);
+                ov.psk_raw.remove(evict_id);
+                ov.psk_kem_algs.remove(evict_id);
+                ov.psk_rotated_at_ms.remove(evict_id);
                 if let Err(e) = save_overlay_psks_atomic(&st.data_dir, &ov.export_persisted_psks()) {
                     eprintln!(
-                        "[nexus-daemon:{}] ERROR persisting overlay_psks.json after revoking '{}': {}",
-                        st.node_id, revoked_id, e
+                        "[nexus-daemon:{}] ERROR persisting overlay_psks.json after evicting '{}': {}",
+                        st.node_id, evict_id, e
                     );
                 }
             }
+        }
+        if let Ok(mut h) = st.peer_health.write() {
+            h.remove(evict_id);
+        }
+        if let Ok(mut dn) = st.dynamic_nodes.write() {
+            dn.remove(evict_id);
         }
     }
 
     // 2. Sync every authorized remote peer into `LiveWgTunnel` with per-peer /128 & /32 routes only!
     //    Includes both OpenRaft-replicated `overlay_peers` and pre-election public bootstrap peers
-    //    (from `cluster.json`), while strictly excluding revoked keys.
+    //    (from `cluster.json`), while strictly excluding revoked or removed nodes.
     let mut synced_ids = std::collections::BTreeSet::new();
     for (nid, meta) in &replicated_peers {
-        if nid == &st.node_id || revoked_keys.contains_key(nid) {
+        if nid == &st.node_id || revoked_keys.contains_key(nid) || removed_nodes.contains(nid) {
             continue;
         }
         synced_ids.insert(nid.clone());

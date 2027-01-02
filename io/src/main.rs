@@ -21,7 +21,9 @@ fn print_cli_help() {
     println!("  cluster init        Generate public-only signed cluster.json from public descriptors");
     println!("  cluster members     List active OpenRaft cluster members (/api/v1/cluster/members)");
     println!("  cluster drain       Drain a node and evacuate active deployments via /api/v1/cluster/drain");
+    println!("  cluster remove      Decommission and remove a node from OpenRaft & WireGuard mesh");
     println!("  cluster ca          List, add, or remove OpenRaft-replicated cluster TLS CA certs");
+    println!("  tray                Launch optional desktop System Tray + Native WebView Mesh GUI (gui-tray)");
     println!("  status              Alias for `mesh status` (live quorum, nodes, and active cells)");
     println!("  mesh status         Query live mesh quorum, nodes, and active cells via /api/v1");
     println!("  join                Alias for `node join`");
@@ -636,6 +638,7 @@ fn is_known_cli_subcommand(arg: &str) -> bool {
             | "economy"
             | "backup"
             | "service"
+            | "tray"
             | "completions"
             | "mcp"
             | "lsp"
@@ -974,6 +977,37 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 return Ok(());
             }
+            if sub == "remove" || sub == "rm" {
+                let api = parse_flag_value(&args[3..], "", "--api")
+                    .unwrap_or_else(|| "http://127.0.0.1:8101".to_string());
+                let node_id = parse_flag_value(&args[3..], "", "--node-id")
+                    .or_else(|| parse_flag_value(&args[3..], "", "--node"))
+                    .unwrap_or_else(|| {
+                        eprintln!("Usage: nexus cluster remove --node-id <id> [--reason <r>] [--force] --api <url> --operator-key <admin.json> [--tls-ca <ca.crt>]");
+                        std::process::exit(2);
+                    });
+                let reason = parse_flag_value(&args[3..], "", "--reason");
+                let force = args[3..].iter().any(|a| a == "--force");
+                let op = load_cli_operator_key(&args[3..])?;
+                let body = serde_json::json!({
+                    "node_id": node_id,
+                    "reason": reason,
+                    "force": force
+                });
+                let (status, json) = cli_api_json_signed(
+                    "POST",
+                    &api,
+                    "/api/v1/cluster/remove",
+                    Some(&body),
+                    &op,
+                    &args[3..],
+                )?;
+                println!("{}", serde_json::to_string_pretty(&json)?);
+                if status != 200 {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
             if sub == "drain" {
                 let api = parse_flag_value(&args[3..], "", "--api")
                     .unwrap_or_else(|| "http://127.0.0.1:8101".to_string());
@@ -1288,6 +1322,37 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                     run_node_join_cli(&args[3..])?;
                     return Ok(());
                 }
+                "remove" | "rm" => {
+                    let api = parse_flag_value(&args[3..], "", "--api")
+                        .unwrap_or_else(|| "http://127.0.0.1:8101".to_string());
+                    let node_id = parse_flag_value(&args[3..], "", "--node-id")
+                        .or_else(|| parse_flag_value(&args[3..], "", "--node"))
+                        .unwrap_or_else(|| {
+                            eprintln!("Usage: nexus node remove --node-id <id> [--reason <r>] [--force] --api <url> --operator-key <admin.json> [--tls-ca <ca.crt>]");
+                            std::process::exit(2);
+                        });
+                    let reason = parse_flag_value(&args[3..], "", "--reason");
+                    let force = args[3..].iter().any(|a| a == "--force");
+                    let op = load_cli_operator_key(&args[3..])?;
+                    let body = serde_json::json!({
+                        "node_id": node_id,
+                        "reason": reason,
+                        "force": force
+                    });
+                    let (status, json) = cli_api_json_signed(
+                        "POST",
+                        &api,
+                        "/api/v1/cluster/remove",
+                        Some(&body),
+                        &op,
+                        &args[3..],
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&json)?);
+                    if status != 200 {
+                        std::process::exit(1);
+                    }
+                    return Ok(());
+                }
                 "rotate-overlay-key" => {
                     let data_dir = parse_flag_value(&args[3..], "-d", "--data-dir").unwrap_or_else(|| {
                         eprintln!("Usage: nexus node rotate-overlay-key --data-dir <dir> [--kem <x-wing-768|ml-kem-768|ml-kem-1024>] [--api <url> --operator-key <admin.key.json> --tls-ca <ca.pem>]");
@@ -1483,6 +1548,79 @@ fn run_cli_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
                     std::process::exit(2);
                 }
             }
+        }
+        "tray" => {
+            // Auto-discover default local Nexus-IO paths on Windows (C:\nexus) or Unix (/opt/nexus, ~/.nexus)
+            let default_base = if cfg!(windows) && std::path::Path::new(r"C:\nexus").is_dir() {
+                PathBuf::from(r"C:\nexus")
+            } else if std::path::Path::new("/opt/nexus").is_dir() {
+                PathBuf::from("/opt/nexus")
+            } else {
+                std::env::var_os("HOME")
+                    .or_else(|| std::env::var_os("USERPROFILE"))
+                    .map(|h| PathBuf::from(h).join(".nexus"))
+                    .unwrap_or_else(|| PathBuf::from("."))
+            };
+            let op_path = parse_flag_value(&args[2..], "-k", "--operator-key")
+                .or_else(|| std::env::var("NEXUS_OPERATOR_KEY").ok())
+                .or_else(|| {
+                    let p = default_base.join("op-admin").join("op-admin.json");
+                    p.is_file().then(|| p.to_string_lossy().to_string())
+                })
+                .ok_or("Missing --operator-key <op-admin.json> (not found in default nexus directory)")?;
+            let op: nexus_io::security::OperatorLocalIdentity =
+                serde_json::from_slice(&std::fs::read(&op_path)?)?;
+
+            let ca_path = parse_flag_value(&args[2..], "", "--tls-ca")
+                .or_else(|| std::env::var("NEXUS_TLS_CA").ok())
+                .or_else(|| {
+                    let p = default_base.join("tls").join("ca.crt");
+                    p.is_file().then(|| p.to_string_lossy().to_string())
+                });
+            let tls_ca_pem = ca_path.as_deref().map(std::fs::read).transpose()?;
+
+            let api_url = parse_flag_value(&args[2..], "", "--api")
+                .or_else(|| std::env::var("NEXUS_API_URL").ok())
+                .or_else(|| {
+                    let cluster_p = default_base.join("cluster.json");
+                    let raw = std::fs::read_to_string(cluster_p).ok()?;
+                    let c: serde_json::Value = serde_json::from_str(&raw).ok()?;
+                    let nodes = c.get("nodes")?.as_object()?;
+                    let start_ps1 = std::fs::read_to_string(default_base.join("start-node.ps1")).ok();
+                    for (nid, entry) in nodes {
+                        let matched = start_ps1
+                            .as_ref()
+                            .is_some_and(|s| s.contains(&format!("--id {}", nid)))
+                            || default_base.join(format!("data-{}", nid)).is_dir();
+                        if matched {
+                            if let Some(addr) = entry.get("api_addr").and_then(|v| v.as_str()) {
+                                let scheme = if tls_ca_pem.is_some() { "https" } else { "http" };
+                                return Some(format!("{}://{}", scheme, addr));
+                            }
+                        }
+                    }
+                    None
+                })
+                .unwrap_or_else(|| {
+                    if tls_ca_pem.is_some() {
+                        "https://127.0.0.1:8443".to_string()
+                    } else {
+                        "http://127.0.0.1:8101".to_string()
+                    }
+                });
+
+            let start_hidden = args[2..].iter().any(|a| a == "--start-hidden" || a == "--minimized");
+            nexus_io::ux::native_gui::launch_system_tray_app(
+                nexus_io::ux::native_gui::DesktopTrayConfig {
+                    api_url,
+                    operator_key_id: op.key_id,
+                    operator_privkey: op.ed25519_privkey,
+                    operator_sig_alg: op.sig_alg,
+                    tls_ca_pem,
+                    start_hidden,
+                },
+            )?;
+            return Ok(());
         }
         "join" => {
             run_node_join_cli(&args[2..])?;

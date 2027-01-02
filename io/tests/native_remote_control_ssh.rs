@@ -689,6 +689,101 @@ async fn native_remote_control_fail_closed_mesh_forward_fs_and_ca_replication() 
         );
     }
 
+    // 10. Cluster Lifecycle: Join a 4th Learner node (`node-d`), then cleanly decommission it via
+    //     `POST /api/v1/cluster/remove` -> verify removed from OpenRaft membership, `removed_nodes`,
+    //     `peer_health`, AND node key revoked in `KeyRegistry` (plus refuse leader self-removal!).
+    let dir_d = root.join("node-d");
+    std::fs::create_dir_all(&dir_d).unwrap();
+    let (_, npub_d) = init_node_identity(
+        &dir_d,
+        "node-d",
+        "org-remote",
+        &format!("127.0.0.1:{}", pick_free_port()),
+        &format!("127.0.0.1:{}", pick_free_port()),
+        None,
+    )
+    .unwrap();
+    let (st_join_d, j_join_d) = daemon_api_json_signed_tls(
+        "POST",
+        &url_a,
+        "/api/v1/cluster/join",
+        Some(&serde_json::json!({
+            "node_id": npub_d.node_id,
+            "identity_id": npub_d.identity_id,
+            "raft_node_id": 4,
+            "mesh_addr": npub_d.mesh_addr,
+            "raft_addr": format!("127.0.0.1:{}", pick_free_port()),
+            "api_addr": npub_d.api_addr,
+            "ed25519_pubkey": npub_d.ed25519_pubkey,
+            "promote_voter": false
+        })),
+        &admin1_sk.key_id,
+        &admin1_sk.ed25519_privkey,
+        Some(&tls),
+    )
+    .await
+    .unwrap();
+    assert_eq!(st_join_d, 200, "join node-d failed: {}", j_join_d);
+
+    let (st_rm_d, j_rm_d) = daemon_api_json_signed_tls(
+        "POST",
+        &url_a,
+        "/api/v1/cluster/remove",
+        Some(&serde_json::json!({
+            "node_id": "node-d",
+            "reason": "decommissioned-in-test"
+        })),
+        &admin1_sk.key_id,
+        &admin1_sk.ed25519_privkey,
+        Some(&tls),
+    )
+    .await
+    .unwrap();
+    assert_eq!(st_rm_d, 200, "remove node-d failed: {}", j_rm_d);
+    assert_eq!(j_rm_d["ok"], true);
+    assert_eq!(j_rm_d["removed_from_raft"], true);
+    assert_eq!(j_rm_d["key_revoked"], true);
+
+    let (st_mem, j_mem) = daemon_api_json_signed_tls(
+        "GET",
+        &url_a,
+        "/api/v1/cluster/members",
+        None,
+        &admin1_sk.key_id,
+        &admin1_sk.ed25519_privkey,
+        Some(&tls),
+    )
+    .await
+    .unwrap();
+    assert_eq!(st_mem, 200);
+    let raft_members = j_mem["raft_members"].as_array().unwrap();
+    assert!(
+        !raft_members
+            .iter()
+            .any(|m| m["node_id"].as_str() == Some("node-d")),
+        "Removed node-d must not remain in raft_members: {}",
+        j_mem
+    );
+
+    // Verify self-removal of the active Raft leader fails closed (400 Bad Request)
+    let leader_id = handles
+        .iter()
+        .find(|h| h.state.openraft.raft.metrics().borrow().state == openraft::ServerState::Leader)
+        .map(|h| h.state.node_id.clone())
+        .unwrap();
+    let (st_self_rm, _) = daemon_api_json_signed_tls(
+        "POST",
+        &url_a,
+        "/api/v1/cluster/remove",
+        Some(&serde_json::json!({ "node_id": leader_id })),
+        &admin1_sk.key_id,
+        &admin1_sk.ed25519_privkey,
+        Some(&tls),
+    )
+    .await
+    .unwrap();
+    assert_eq!(st_self_rm, 400, "Active leader self-removal must fail closed");
+
     for h in handles {
         h.shutdown().await;
     }

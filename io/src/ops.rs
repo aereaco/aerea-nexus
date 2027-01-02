@@ -475,7 +475,7 @@ pub fn generate_service_unit(
             platform: "systemd".to_string(),
             suggested_path: PathBuf::from(format!("/etc/systemd/system/nexus-io-{}.service", node_id)),
             content: format!(
-                "[Unit]\nDescription=Nexus-IO Sovereign Node Daemon ({node_id})\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart={bin} node start --node-id {node_id} --cluster {cf} --data-dir {dd} --tls-cert {cert} --tls-key {key} --overlay-wg\nRestart=on-failure\nRestartSec=3\nLimitNOFILE=65536\nDelegate=yes\n\n[Install]\nWantedBy=multi-user.target\n"
+                "[Unit]\nDescription=Nexus-IO Sovereign Node Daemon ({node_id})\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart={bin} node start --id {node_id} --cluster {cf} --data-dir {dd} --tls-cert {cert} --tls-key {key} --overlay-wg --allow-remote-exec --enable-ssh\nAmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE\nRestart=always\nRestartSec=2\nLimitNOFILE=65536\nDelegate=yes\n\n[Install]\nWantedBy=multi-user.target\n"
             ),
         }),
         "macos" | "darwin" | "launchd" => Ok(ServiceInstallArtifact {
@@ -485,14 +485,14 @@ pub fn generate_service_unit(
                 node_id
             )),
             content: format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>io.aerea.nexus.{node_id}</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>{bin}</string><string>node</string><string>start</string>\n    <string>--node-id</string><string>{node_id}</string>\n    <string>--cluster</string><string>{cf}</string>\n    <string>--data-dir</string><string>{dd}</string>\n    <string>--tls-cert</string><string>{cert}</string>\n    <string>--tls-key</string><string>{key}</string>\n  </array>\n  <key>KeepAlive</key><true/>\n  <key>RunAtLoad</key><true/>\n</dict>\n</plist>\n"
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>io.aerea.nexus.{node_id}</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>{bin}</string><string>node</string><string>start</string>\n    <string>--id</string><string>{node_id}</string>\n    <string>--cluster</string><string>{cf}</string>\n    <string>--data-dir</string><string>{dd}</string>\n    <string>--tls-cert</string><string>{cert}</string>\n    <string>--tls-key</string><string>{key}</string>\n    <string>--overlay-wg</string>\n    <string>--allow-remote-exec</string>\n    <string>--enable-ssh</string>\n  </array>\n  <key>KeepAlive</key><true/>\n  <key>RunAtLoad</key><true/>\n</dict>\n</plist>\n"
             ),
         }),
         "windows" | "win32" => Ok(ServiceInstallArtifact {
-            platform: "windows-service".to_string(),
+            platform: "windows-background-service".to_string(),
             suggested_path: PathBuf::from(format!("install-nexus-io-{}.ps1", node_id)),
             content: format!(
-                "New-Service -Name \"NexusIO-{node_id}\" -BinaryPathName '\"{bin}\" node start --node-id {node_id} --cluster \"{cf}\" --data-dir \"{dd}\" --tls-cert \"{cert}\" --tls-key \"{key}\"' -DisplayName \"Nexus-IO Sovereign Node ({node_id})\" -StartupType Automatic\nStart-Service -Name \"NexusIO-{node_id}\"\n"
+                "# Installs Nexus-IO ({node_id}) as a headless SYSTEM startup background task (zero taskbar window, auto-restart) + optional system tray startup.\n$action = New-ScheduledTaskAction -Execute \"{bin}\" -Argument 'node start --id {node_id} --cluster \"{cf}\" --data-dir \"{dd}\" --tls-cert \"{cert}\" --tls-key \"{key}\" --overlay-wg --allow-remote-exec --enable-ssh'\n$trigger = New-ScheduledTaskTrigger -AtStartup\n$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest\n$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -Hidden\nRegister-ScheduledTask -TaskName \"NexusIO-{node_id}\" -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null\nStart-ScheduledTask -TaskName \"NexusIO-{node_id}\"\nWrite-Host \"Nexus-IO background service 'NexusIO-{node_id}' started. Run '{bin} tray' to launch the optional system tray GUI.\"\n"
             ),
         }),
         other => anyhow::bail!(

@@ -656,6 +656,12 @@ pub enum NexusRaftCommand {
     RemoveClusterCa {
         cert_id: String,
     },
+    /// Cluster Lifecycle: Decommission & remove a retired node from `dynamic_cluster_nodes`,
+    /// `overlay_peers`, `drained_nodes`, and revoke its node key in `KeyRegistry`.
+    RemoveClusterNode {
+        node_id: String,
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -808,6 +814,11 @@ pub enum NexusRaftResponse {
     ClusterCaUpdated {
         cert_id: String,
         present: bool,
+        committed_index: u64,
+    },
+    ClusterNodeRemoved {
+        node_id: String,
+        removed: bool,
         committed_index: u64,
     },
     Rejected {
@@ -1057,6 +1068,9 @@ pub struct NexusAppliedState {
     /// Native Mesh Operations: Replicated cluster TLS CA trust bundle (`cert_id -> ClusterCaEntry`).
     #[serde(default)]
     pub cluster_ca_certs: BTreeMap<String, ClusterCaEntry>,
+    /// Cluster Lifecycle: Explicitly decommissioned node IDs (filtered out of bootstrap + dynamic lists).
+    #[serde(default)]
+    pub removed_nodes: BTreeSet<String>,
 }
 
 impl NexusAppliedState {
@@ -1493,6 +1507,7 @@ impl NexusAppliedState {
                 }
             }
             NexusRaftCommand::RegisterClusterNode { node } => {
+                self.removed_nodes.remove(&node.node_id);
                 self.dynamic_cluster_nodes
                     .insert(node.node_id.clone(), node.clone());
                 NexusRaftResponse::ClusterNodeRegistered {
@@ -2309,6 +2324,31 @@ impl NexusAppliedState {
                 NexusRaftResponse::ClusterCaUpdated {
                     cert_id: cert_id.clone(),
                     present: false,
+                    committed_index: log_index,
+                }
+            }
+            NexusRaftCommand::RemoveClusterNode { node_id, reason } => {
+                let mut existed = false;
+                if self.dynamic_cluster_nodes.remove(node_id).is_some() {
+                    existed = true;
+                }
+                if self.overlay_peers.remove(node_id).is_some() {
+                    existed = true;
+                }
+                self.drained_nodes.remove(node_id);
+                self.removed_nodes.insert(node_id.clone());
+                // Revoke node key so decommissioned identity cannot reconnect & live WireGuard peers evict immediately
+                self.revoked_keys
+                    .insert(node_id.clone(), (log_index, reason.clone()));
+                if let Some(entry) = self.key_registry.get_mut(node_id) {
+                    entry.status = KeyLifecycleStatus::Revoked;
+                    entry.revoked_at_index = Some(log_index);
+                    entry.revoked_reason = Some(reason.clone());
+                    existed = true;
+                }
+                NexusRaftResponse::ClusterNodeRemoved {
+                    node_id: node_id.clone(),
+                    removed: existed,
                     committed_index: log_index,
                 }
             }

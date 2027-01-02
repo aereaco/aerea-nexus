@@ -1,8 +1,8 @@
-# One-command cryptographically verified installer & updater for Nexus-IO on Windows.
+# One-command cryptographically verified installer and updater for Nexus-IO on Windows.
 # - Existing node (cluster.json or start-node.ps1 present): zero-prompt update, preserves cluster
-#   membership/data/keys, upgrades launcher flags, and automatically restarts the node.
+#   membership/data/keys, upgrades launcher flags, and automatically restarts the node (and tray).
 # - Fresh install (interactive): prompts to Start a New Cluster, Join an Existing Cluster
-#   (by hostname or IP), or install CLI-only.
+#   (by hostname or IP), or install CLI-only, with optional hidden background service and System Tray.
 # Always installs into C:\nexus\nexus.exe by default (never creates extra root folders).
 # Example:
 #   irm https://github.com/aereaco/aerea-nexus/releases/download/beta/install.ps1 | iex
@@ -39,6 +39,38 @@
         if ($a -notmatch '^https?://') { $a = "https://$a" }
         if ($a -notmatch ':\d+$') { $a = "${a}:8443" }
         return $a
+    }
+
+    function Register-NexusBackgroundTask([string]$ScriptPath) {
+        $TaskCmd = "Register-ScheduledTask -TaskName 'NexusIO-Node' " +
+            "-Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ScriptPath`"') " +
+            "-Trigger (New-ScheduledTaskTrigger -AtStartup) " +
+            "-Principal (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest) " +
+            "-Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Days 0) -Hidden) " +
+            "-Force | Out-Null; Start-ScheduledTask -TaskName 'NexusIO-Node'"
+        if ($IsAdmin) {
+            Invoke-Expression $TaskCmd
+        } else {
+            Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList "-NoProfile -Command `"$TaskCmd`""
+        }
+    }
+
+    function Install-NexusTrayShortcut([string]$ExePath) {
+        try {
+            $StartupDir = [Environment]::GetFolderPath("Startup")
+            if ($StartupDir -and (Test-Path $StartupDir)) {
+                $WshShell = New-Object -ComObject WScript.Shell
+                $Shortcut = $WshShell.CreateShortcut((Join-Path $StartupDir "Nexus-IO Tray.lnk"))
+                $Shortcut.TargetPath = $ExePath
+                $Shortcut.Arguments = "tray --start-hidden"
+                $Shortcut.WorkingDirectory = (Split-Path -Parent $ExePath)
+                $Shortcut.WindowStyle = 7
+                $Shortcut.Description = "Nexus-IO Mesh System Tray"
+                $Shortcut.Save()
+            }
+        } catch {
+            Write-Host "[nexus-install] Note: Could not create Startup shortcut ($($_.Exception.Message))."
+        }
     }
 
     try {
@@ -101,7 +133,26 @@
         $ClusterFile    = Join-Path $InstallDir "cluster.json"
         $IsExistingNode = (Test-Path $StartScript) -or (Test-Path $ClusterFile)
 
-        # Stop any running NexusIO Windows Service or live nexus.exe cleanly before swapping binary
+        # Remember if nexus tray was running so we can cleanly relaunch it after swapping nexus.exe
+        $TrayWasRunning = $false
+        try {
+            $CimProcs = Get-CimInstance Win32_Process -Filter "Name='nexus.exe'" -ErrorAction SilentlyContinue
+            if ($CimProcs | Where-Object { $_.CommandLine -match '\btray\b' }) {
+                $TrayWasRunning = $true
+            }
+        } catch {}
+
+        # Stop any running NexusIO background task, Windows service, or live nexus.exe before swapping binary
+        $BgTask = Get-ScheduledTask -TaskName "NexusIO-Node" -ErrorAction SilentlyContinue
+        $RestartBgTask = $false
+        if ($BgTask) {
+            Write-Host "[nexus-install] Stopping NexusIO-Node background service task..."
+            $RestartBgTask = $true
+            try {
+                Stop-ScheduledTask -TaskName "NexusIO-Node" -ErrorAction SilentlyContinue
+            } catch {}
+        }
+
         $Svc = Get-Service -Name "NexusIO" -ErrorAction SilentlyContinue
         $RestartSvc = $false
         if ($Svc -and $Svc.Status -ne "Stopped") {
@@ -112,7 +163,7 @@
 
         $RunningProcs = Get-Process -Name "nexus" -ErrorAction SilentlyContinue
         if ($RunningProcs) {
-            Write-Host "[nexus-install] Stopping running nexus daemon before binary swap..."
+            Write-Host "[nexus-install] Stopping running nexus processes before binary swap..."
             try {
                 $RunningProcs | Stop-Process -Force -ErrorAction Stop
             } catch {
@@ -176,7 +227,18 @@
             }
 
             if ($env:NEXUS_NO_RESTART -ne "1") {
-                if ($RestartSvc) {
+                if ($RestartBgTask -or ($env:NEXUS_INSTALL_SERVICE -eq "1" -and (Test-Path $StartScript))) {
+                    Write-Host "[nexus-install] Starting NexusIO-Node headless background service task..."
+                    if ($RestartBgTask) {
+                        if ($IsAdmin) {
+                            Start-ScheduledTask -TaskName "NexusIO-Node"
+                        } else {
+                            Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList "-NoProfile -Command `"Start-ScheduledTask -TaskName 'NexusIO-Node'`""
+                        }
+                    } else {
+                        Register-NexusBackgroundTask $StartScript
+                    }
+                } elseif ($RestartSvc) {
                     Write-Host "[nexus-install] Restarting NexusIO Windows service..."
                     Start-Service -Name "NexusIO"
                 } elseif (Test-Path $StartScript) {
@@ -186,13 +248,19 @@
                     } else {
                         Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
                     }
-                    $WaitStart = (Get-Date).AddSeconds(6)
-                    while (-not (Get-Process -Name "nexus" -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $WaitStart)) {
-                        Start-Sleep -Milliseconds 200
-                    }
-                    if (Get-Process -Name "nexus" -ErrorAction SilentlyContinue) {
-                        Write-Host "[nexus-install] Nexus-IO node is UP and connected ($($Manifest.version))."
-                    }
+                }
+                $WaitStart = (Get-Date).AddSeconds(6)
+                while (-not (Get-Process -Name "nexus" -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $WaitStart)) {
+                    Start-Sleep -Milliseconds 200
+                }
+                if (Get-Process -Name "nexus" -ErrorAction SilentlyContinue) {
+                    Write-Host "[nexus-install] Nexus-IO node is UP and connected ($($Manifest.version))."
+                }
+                if ($TrayWasRunning -or $env:NEXUS_START_TRAY -eq "1") {
+                    Write-Host "[nexus-install] Relaunching Nexus-IO System Tray..."
+                    Start-Process -FilePath $TargetExe -ArgumentList "tray --start-hidden" -WorkingDirectory $InstallDir -WindowStyle Hidden
+                } else {
+                    Write-Host "[nexus-install] Tip: Run 'nexus tray' anytime to launch the optional desktop system tray GUI."
                 }
             }
             return
@@ -225,6 +293,8 @@
             if (-not $BindIp) { $BindIp = $LocalIp }
             $Region = (Read-Host "Region label (default: local)").Trim()
             if (-not $Region) { $Region = "local" }
+            $UseBgSvc = (Read-Host "Run node as a hidden background service at startup? [Y/n] (default: Y)").Trim()
+            $UseTray  = (Read-Host "Enable optional desktop System Tray GUI? [Y/n] (default: Y)").Trim()
 
             $DataDir  = Join-Path $InstallDir "data-$NodeId"
             $OpDir    = Join-Path $InstallDir "op-admin"
@@ -282,11 +352,21 @@
             ) -join "`r`n"
             [System.IO.File]::WriteAllText($StartScript, "$Launcher`r`n", (New-Object System.Text.UTF8Encoding($false)))
             Write-Host "[nexus-install] Created new cluster config ($ClusterFile) and launcher ($StartScript)."
-            Write-Host "[nexus-install] Starting new cluster node '$NodeId'..."
-            if ($IsAdmin) {
-                Start-Process powershell.exe -WindowStyle Minimized -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
+            if ($UseBgSvc -notmatch '^[nN]') {
+                Write-Host "[nexus-install] Registering and starting hidden background service (NexusIO-Node)..."
+                Register-NexusBackgroundTask $StartScript
             } else {
-                Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
+                Write-Host "[nexus-install] Starting new cluster node '$NodeId'..."
+                if ($IsAdmin) {
+                    Start-Process powershell.exe -WindowStyle Minimized -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
+                } else {
+                    Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
+                }
+            }
+            if ($UseTray -notmatch '^[nN]') {
+                Install-NexusTrayShortcut $TargetExe
+                Write-Host "[nexus-install] Launching Nexus-IO System Tray..."
+                Start-Process -FilePath $TargetExe -ArgumentList "tray --start-hidden" -WorkingDirectory $InstallDir -WindowStyle Hidden
             }
         }
         elseif ($Choice -eq "2") {

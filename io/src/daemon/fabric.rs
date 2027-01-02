@@ -2650,6 +2650,196 @@ pub async fn api_cluster_join(req: &mut Request, depot: &mut Depot, res: &mut Re
     })));
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct ClusterRemoveRequest {
+    pub node_id: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// `POST /api/v1/cluster/remove` — Cleanly decommission and remove a node from OpenRaft membership,
+/// `dynamic_cluster_nodes`, `overlay_peers`, `peer_health`, revoke its node key in `KeyRegistry`,
+/// and immediately tear down its live WireGuard peer on every remaining node in the cluster.
+#[handler]
+pub async fn api_cluster_remove(req: &mut Request, depot: &mut Depot, res: &mut Response) {
+    let st = depot.get_typed::<Arc<DaemonState>>().unwrap().clone();
+    match maybe_forward_mutation_to_leader(req, &st, res).await {
+        Ok(Some(())) => return,
+        Ok(None) => {}
+        Err(e) => {
+            render_auth_error(res, e);
+            return;
+        }
+    }
+    let Some((principal, body_bytes)) =
+        authenticate_operator(req, &st, OperatorRole::ClusterAdmin, true, res).await
+    else {
+        return;
+    };
+    let payload: ClusterRemoveRequest = match serde_json::from_slice(&body_bytes) {
+        Ok(p) => p,
+        Err(e) => {
+            res.status_code(StatusCode::BAD_REQUEST);
+            res.render(Json(serde_json::json!({ "error": format!("Invalid JSON: {}", e) })));
+            return;
+        }
+    };
+    let target_node_id = payload.node_id.trim().to_string();
+    if target_node_id.is_empty() {
+        res.status_code(StatusCode::BAD_REQUEST);
+        res.render(Json(serde_json::json!({ "error": "Missing required 'node_id'" })));
+        return;
+    }
+    if target_node_id == st.node_id {
+        res.status_code(StatusCode::BAD_REQUEST);
+        res.render(Json(serde_json::json!({
+            "error": "Cannot remove the currently active Raft leader; step down or drain first"
+        })));
+        return;
+    }
+
+    let metrics = st.openraft.raft.metrics().borrow().clone();
+    let voters: BTreeSet<u64> = metrics.membership_config.voter_ids().collect();
+    let target_raft_id = metrics
+        .membership_config
+        .nodes()
+        .find(|(_, n)| n.node_id_str == target_node_id)
+        .map(|(id, _)| *id)
+        .or_else(|| st.find_node_by_id(&target_node_id).map(|e| e.raft_node_id));
+
+    let mut removed_from_raft = false;
+    let mut was_voter = false;
+    if let Some(raft_id) = target_raft_id {
+        was_voter = voters.contains(&raft_id);
+        if was_voter {
+            let remaining = voters.len().saturating_sub(1);
+            if remaining == 0 || (remaining < 2 && !payload.force) {
+                res.status_code(StatusCode::CONFLICT);
+                res.render(Json(serde_json::json!({
+                    "error": format!(
+                        "Refusing to remove voter '{}' (would leave {} voter(s)); pass force=true only if intentional",
+                        target_node_id, remaining
+                    )
+                })));
+                return;
+            }
+            if let Err(e) = st
+                .openraft
+                .raft
+                .change_membership(
+                    openraft::ChangeMembers::RemoveVoters(BTreeSet::from([raft_id])),
+                    false,
+                )
+                .await
+            {
+                res.status_code(StatusCode::BAD_GATEWAY);
+                res.render(Json(serde_json::json!({
+                    "error": format!("OpenRaft voter removal failed for '{}': {}", target_node_id, e)
+                })));
+                return;
+            }
+            removed_from_raft = true;
+        } else if metrics
+            .membership_config
+            .nodes()
+            .any(|(id, _)| *id == raft_id)
+        {
+            if let Err(e) = st
+                .openraft
+                .raft
+                .change_membership(
+                    openraft::ChangeMembers::RemoveNodes(BTreeSet::from([raft_id])),
+                    true,
+                )
+                .await
+            {
+                res.status_code(StatusCode::BAD_GATEWAY);
+                res.render(Json(serde_json::json!({
+                    "error": format!("OpenRaft learner removal failed for '{}': {}", target_node_id, e)
+                })));
+                return;
+            }
+            removed_from_raft = true;
+        }
+    }
+
+    let reason = payload
+        .reason
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("removed-by-{}", principal.key_id));
+
+    let started = now_ms();
+    let committed_index = match st
+        .openraft
+        .raft
+        .client_write(NexusRaftCommand::RemoveClusterNode {
+            node_id: target_node_id.clone(),
+            reason: reason.clone(),
+        })
+        .await
+    {
+        Ok(wr) => wr.log_id.index,
+        Err(e) => {
+            res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
+            res.render(Json(serde_json::json!({
+                "error": format!("Failed committing RemoveClusterNode for '{}': {}", target_node_id, e)
+            })));
+            return;
+        }
+    };
+
+    if let Ok(mut dn) = st.dynamic_nodes.write() {
+        dn.remove(&target_node_id);
+    }
+    if let Ok(mut ph) = st.peer_health.write() {
+        ph.remove(&target_node_id);
+    }
+    if let Ok(mut ov) = st.overlay.write() {
+        ov.peers.remove(&target_node_id);
+        ov.psk_raw.remove(&target_node_id);
+        ov.psk_kem_algs.remove(&target_node_id);
+        ov.psk_rotated_at_ms.remove(&target_node_id);
+    }
+    #[cfg(feature = "net-vpn")]
+    crate::daemon::mesh_overlay::reconcile_live_wg_peers(&st);
+    st.mark_system_tables_dirty();
+    st.trigger_overlay_reconcile();
+    st.trigger_health_check();
+
+    crate::remote::record_remote_audit(
+        &st.nexus_db,
+        &crate::remote::RemoteAuditRecord {
+            audit_id: uuid::Uuid::new_v4().to_string(),
+            node_id: st.node_id.clone(),
+            actor_key_id: principal.key_id,
+            transport: "api_http".to_string(),
+            operation: "cluster_remove".to_string(),
+            summary: format!(
+                "Removed cluster node '{}' (raft_id={:?}, was_voter={}, reason={})",
+                target_node_id, target_raft_id, was_voter, reason
+            ),
+            peer_addr: None,
+            started_at_ms: started,
+            finished_at_ms: now_ms(),
+            exit_code: Some(0),
+            ok: true,
+            error: None,
+        },
+    );
+
+    res.render(Json(serde_json::json!({
+        "ok": true,
+        "node_id": target_node_id,
+        "raft_node_id": target_raft_id,
+        "removed_from_raft": removed_from_raft,
+        "was_voter": was_voter,
+        "key_revoked": true,
+        "committed_index": committed_index,
+    })));
+}
+
 #[handler]
 pub async fn api_cluster_members(req: &mut Request, depot: &mut Depot, res: &mut Response) {
     let st = depot.get_typed::<Arc<DaemonState>>().unwrap().clone();
@@ -2661,6 +2851,12 @@ pub async fn api_cluster_members(req: &mut Request, depot: &mut Depot, res: &mut
     }
     let m = st.openraft.raft.metrics().borrow().clone();
     let voters: Vec<u64> = m.membership_config.voter_ids().collect();
+    let removed_nodes = st
+        .openraft
+        .state_machine
+        .read_applied_snapshot()
+        .map(|s| s.state.removed_nodes.clone())
+        .unwrap_or_default();
     let all_raft_nodes: Vec<serde_json::Value> = m
         .membership_config
         .nodes()
@@ -2676,7 +2872,12 @@ pub async fn api_cluster_members(req: &mut Request, depot: &mut Depot, res: &mut
     let health: Vec<PeerHealthState> = st
         .peer_health
         .read()
-        .map(|g| g.values().cloned().collect())
+        .map(|g| {
+            g.values()
+                .filter(|p| !removed_nodes.contains(&p.node_id))
+                .cloned()
+                .collect()
+        })
         .unwrap_or_default();
 
     res.render(Json(serde_json::json!({

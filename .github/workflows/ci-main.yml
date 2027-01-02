@@ -306,18 +306,22 @@ jobs:
             os: windows-latest
             artifact: nexus-windows-x86_64.exe
             bin_name: nexus.exe
+            extra_features: ",gui-all"
           - target: linux-x86_64
             os: ubuntu-latest
             artifact: nexus-linux-x86_64
             bin_name: nexus
+            extra_features: ""
           - target: linux-aarch64
             os: ubuntu-24.04-arm
             artifact: nexus-linux-aarch64
             bin_name: nexus
+            extra_features: ""
           - target: macos-aarch64
             os: macos-latest
             artifact: nexus-macos-aarch64
             bin_name: nexus
+            extra_features: ",gui-all"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -331,7 +335,7 @@ jobs:
         shell: bash
         run: |
           cargo build --release --no-default-features \
-            --features core,exec-wasm,exec-gpu,net-vpn,storage-s3,serve-all,ops-mcp,ops-lsp,ops-remote,ops-ssh,hw-all \
+            --features "core,exec-wasm,exec-gpu,net-vpn,storage-s3,serve-all,ops-mcp,ops-lsp,ops-remote,ops-ssh,hw-all${{ matrix.extra_features }}" \
             --bin nexus
           mkdir -p ../release-staging
           cp "target/release/${{ matrix.bin_name }}" "../release-staging/${{ matrix.artifact }}"

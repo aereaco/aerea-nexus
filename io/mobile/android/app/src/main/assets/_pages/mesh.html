@@ -27,7 +27,28 @@
           ]);
           ping = pResp?.data || null;
           overlay = mResp?.data || null;
-          peers = overlay?.live_dataplane?.peers || [];
+          const rawPeers = (overlay?.live_dataplane?.peers || []).map(p => ({ ...p, is_self: false }));
+          const selfId = overlay?.node_id;
+          if (selfId) {
+            const ifState = overlay?.live_dataplane?.interface_state || {};
+            const selfEntry = {
+              node_id: selfId,
+              is_self: true,
+              state: overlay?.running ? 'connected' : 'stopped',
+              path_mode: overlay?.raft_role || 'local',
+              pq_handshake_confirmed: rawPeers.some(p => p.pq_handshake_confirmed),
+              allowed_ips: ifState.overlay_ipv4 ? [ifState.overlay_ipv4 + '/32'] : [],
+              endpoint: ifState.overlay_ipv4 ? (ifState.overlay_ipv4 + ':' + (ifState.udp_listen_port || 51820)) : 'local',
+              rx_packets: rawPeers.reduce((a, p) => a + (p.rx_packets || 0), 0),
+              rx_bytes: rawPeers.reduce((a, p) => a + (p.rx_bytes || 0), 0),
+              tx_packets: rawPeers.reduce((a, p) => a + (p.tx_packets || 0), 0),
+              tx_bytes: rawPeers.reduce((a, p) => a + (p.tx_bytes || 0), 0),
+              psk_epoch: Math.max(0, ...rawPeers.map(p => p.psk_epoch || 0))
+            };
+            peers = [selfEntry, ...rawPeers.filter(p => p.node_id !== selfId)];
+          } else {
+            peers = rawPeers;
+          }
         } else {
           error = 'Waiting for native NXHB v1 bridge...';
         }
@@ -77,7 +98,7 @@
           <div class="font-mono font-semibold" data-bind="overlay?.running ? ('LSN ' + (overlay?.nexus_db_wal_lsn ?? 0)) : '—'"></div>
         </div>
         <div class="bg-base-300/60 rounded-lg p-2.5">
-          <div class="opacity-60">Peers</div>
+          <div class="opacity-60">Members</div>
           <div class="font-mono font-semibold" data-bind="peers.length"></div>
         </div>
       </div>
@@ -122,7 +143,7 @@
   <div class="card bg-base-200/80 border border-base-content/10 shadow-md">
     <div class="card-body p-4 sm:p-5 gap-3">
       <div class="flex items-center justify-between">
-        <h2 class="text-sm font-semibold">Live PQ-WireGuard Peers</h2>
+        <h2 class="text-sm font-semibold">Mesh Cluster Members</h2>
         <span class="text-xs opacity-60 font-mono"
           data-bind="overlay?.live_dataplane?.interface_state?.overlay_ipv4 ? (overlay.live_dataplane.interface_state.overlay_ipv4 + ':' + overlay.live_dataplane.interface_state.udp_listen_port) : 'TUN idle'"></span>
       </div>
@@ -139,11 +160,12 @@
                 <span class="w-2 h-2 rounded-full"
                   data-class="{ 'bg-success': peer.state === 'connected', 'bg-warning': peer.state !== 'connected' }"></span>
                 <span data-bind="peer.node_id"></span>
+                <span data-show="peer.is_self" class="badge badge-xs badge-accent badge-outline font-mono">This Device</span>
               </div>
               <div class="flex items-center gap-1.5">
                 <span data-show="peer.pq_handshake_confirmed" class="badge badge-xs badge-primary font-mono">PQ</span>
                 <span class="badge badge-xs font-mono uppercase"
-                  data-class="{ 'badge-success': peer.path_mode === 'direct' && peer.state === 'connected', 'badge-info': peer.path_mode === 'relayed', 'badge-ghost': peer.state !== 'connected' }"
+                  data-class="{ 'badge-success': (peer.path_mode === 'direct' || peer.is_self) && peer.state === 'connected', 'badge-info': peer.path_mode === 'relayed', 'badge-ghost': peer.state !== 'connected' }"
                   data-bind="peer.path_mode || peer.state"></span>
               </div>
             </div>

@@ -849,6 +849,9 @@ impl DaemonState {
                     },
                 );
             }
+            for removed_id in &snap.state.removed_nodes {
+                map.remove(removed_id);
+            }
         }
         map.into_values().collect()
     }
@@ -4014,6 +4017,7 @@ pub fn build_daemon_router(state: Arc<DaemonState>) -> Router {
         )
         .push(Router::with_path("/api/v1/healing/events").get(fabric::api_healing_events))
         .push(Router::with_path("/api/v1/cluster/join").post(fabric::api_cluster_join))
+        .push(Router::with_path("/api/v1/cluster/remove").post(fabric::api_cluster_remove))
         .push(Router::with_path("/api/v1/cluster/members").get(fabric::api_cluster_members))
         .push(Router::with_path("/api/v1/cluster/drain").post(econ_ops::api_cluster_drain))
         .push(Router::with_path("/metrics").get(api_daemon_metrics))
