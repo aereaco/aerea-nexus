@@ -88,17 +88,21 @@ android {
     sourceSets {
         getByName("main") {
             jniLibs.srcDirs("src/main/jniLibs")
-            assets.srcDirs("src/main/assets", layout.buildDirectory.dir("generated/nexusShellAssets"))
+            assets.srcDirs(layout.buildDirectory.dir("generated/nexusShellAssets"))
         }
     }
 }
 
 val syncNexusShellAssets by tasks.registering(Copy::class) {
     val repoRoot = rootProject.projectDir.resolve("../../..").canonicalFile
+    val hostUiDir = repoRoot.resolve("io/host-ui")
     val shellDir = repoRoot.resolve("shell")
     val outDir = layout.buildDirectory.dir("generated/nexusShellAssets")
 
     into(outDir)
+    if (hostUiDir.isDirectory) {
+        from(hostUiDir)
+    }
     if (shellDir.resolve("_components").isDirectory) {
         from(shellDir.resolve("_components")) {
             into("_components")

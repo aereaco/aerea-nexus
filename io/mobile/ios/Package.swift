@@ -32,6 +32,9 @@ let package = Package(
             sources: [
                 "NexusHostViewController.swift",
                 "NexusPacketTunnelProvider.swift"
+            ],
+            resources: [
+                .copy("Resources/HostUI")
             ]
         )
     ]

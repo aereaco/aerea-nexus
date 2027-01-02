@@ -31,6 +31,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Refresh Shared Host UI nexus-ux.min.js
+        uses: actions/download-artifact@v4
+        with:
+          name: nexus-ux-dist
+          path: /tmp/nexus-ux-dist
+      - name: Copy nexus-ux.min.js into Shared Host UI (io/host-ui)
+        shell: bash
+        run: |
+          mkdir -p io/host-ui
+          cp /tmp/nexus-ux-dist/nexus-ux.min.js io/host-ui/nexus-ux.min.js
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-java@v4
         with:
@@ -96,12 +106,12 @@ jobs:
         with:
           name: nexus-ux-dist
           path: /tmp/nexus-ux-dist
-      - name: Copy nexus-ux.min.js into Android Host Assets
+      - name: Copy nexus-ux.min.js into Shared Host UI (io/host-ui)
         shell: bash
         run: |
-          mkdir -p io/mobile/android/app/src/main/assets
-          cp /tmp/nexus-ux-dist/nexus-ux.min.js io/mobile/android/app/src/main/assets/nexus-ux.min.js
-          ls -lh io/mobile/android/app/src/main/assets/
+          mkdir -p io/host-ui
+          cp /tmp/nexus-ux-dist/nexus-ux.min.js io/host-ui/nexus-ux.min.js
+          ls -lh io/host-ui/
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android
@@ -215,10 +225,20 @@ jobs:
 
   io-ios-xcframework:
     name: iOS XCFramework & Swift Package Build
-    needs: [io-core]
+    needs: [ux-verify, io-core]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Refresh Shared Host UI nexus-ux.min.js
+        uses: actions/download-artifact@v4
+        with:
+          name: nexus-ux-dist
+          path: /tmp/nexus-ux-dist
+      - name: Copy nexus-ux.min.js into Shared Host UI (io/host-ui)
+        shell: bash
+        run: |
+          mkdir -p io/host-ui
+          cp /tmp/nexus-ux-dist/nexus-ux.min.js io/host-ui/nexus-ux.min.js
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
@@ -325,6 +345,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Refresh Shared Host UI nexus-ux.min.js
+        uses: actions/download-artifact@v4
+        with:
+          name: nexus-ux-dist
+          path: /tmp/nexus-ux-dist
+      - name: Copy nexus-ux.min.js into Shared Host UI (io/host-ui)
+        shell: bash
+        run: |
+          mkdir -p io/host-ui
+          cp /tmp/nexus-ux-dist/nexus-ux.min.js io/host-ui/nexus-ux.min.js
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

@@ -72,10 +72,10 @@
           <h1 class="text-lg font-bold flex items-center gap-2">
             <span class="w-2.5 h-2.5 rounded-full"
               data-class="{ 'bg-success': overlay?.running || vpn?.active, 'bg-warning': !overlay?.running && !vpn?.active }"></span>
-            <span data-bind="overlay?.node_id || vpn?.device_model || 'Nexus-IO Mobile Node'"></span>
+            <span data-bind="overlay?.node_id || vpn?.device_model || 'Nexus-IO Node'"></span>
           </h1>
           <p class="text-xs opacity-70 font-mono"
-            data-bind="(vpn?.device_model ? vpn.device_model + ' • SDK ' + vpn.android_sdk + ' • ' : '') + 'NXHB v' + (ping?.abi_version || 1)"></p>
+            data-bind="(vpn?.is_desktop ? ((vpn?.device_model || 'Desktop Host') + ' • ') : (vpn?.device_model ? vpn.device_model + ' • SDK ' + vpn.android_sdk + ' • ' : '')) + 'NXHB v' + (ping?.abi_version || 1)"></p>
         </div>
         <span class="badge badge-sm font-mono uppercase"
           data-class="{ 'badge-success': overlay?.running, 'badge-warning': !overlay?.running }"
@@ -86,7 +86,7 @@
 
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
         <div class="bg-base-300/60 rounded-lg p-2.5">
-          <div class="opacity-60">VPN Tunnel</div>
+          <div class="opacity-60" data-bind="vpn?.is_desktop ? 'Mesh Service' : 'VPN Tunnel'"></div>
           <div class="font-mono font-semibold truncate" data-bind="vpn?.active ? 'Active' : 'Stopped'"></div>
         </div>
         <div class="bg-base-300/60 rounded-lg p-2.5">

@@ -246,7 +246,7 @@ Deno.test('UX-A1: NEG AST executes async arrows, async functions, and await insi
 });
 
 Deno.test('UX-A1: Every NEG directive expression across shell/, site/, platform/, apps/, labs/, and Android host assets parses cleanly with zero errors', async () => {
-  const dirs = ['shell', 'site', 'platform', 'apps', 'labs', 'io/mobile/android/app/src/main/assets'];
+  const dirs = ['shell', 'site', 'platform', 'apps', 'labs', 'io/host-ui'];
   const skipDirectives = new Set([
     'data-for', 'data-key', 'data-route', 'data-component', 'data-teleport',
     'data-preserve', 'data-stylesheet', 'data-pwa', 'data-mask', 'data-build',

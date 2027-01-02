@@ -192,7 +192,7 @@ public final class NexusHostViewController: UIViewController, WKURLSchemeHandler
     private var activeTasks: [ObjectIdentifier: ActiveSchemeTask] = [:]
 
     public init(
-        url: URL = URL(string: "https://127.0.0.1:8443/")!,
+        url: URL = URL(string: "nexus-host://app/index.html")!,
         meshConfig: [String: String] = [:]
     ) {
         self.initialURL = url
@@ -285,7 +285,16 @@ public final class NexusHostViewController: UIViewController, WKURLSchemeHandler
 
     /// Off-main-thread `WKURLSchemeHandler` with exactly-once task completion and async UIKit modals.
     public func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
-        guard hostHandle > 0, let url = urlSchemeTask.request.url else {
+        guard let url = urlSchemeTask.request.url else {
+            urlSchemeTask.didFailWithError(NSError(domain: "NexusHost", code: 400))
+            return
+        }
+        // Serve the shared single-source-of-truth Nexus-Shell HostUI bundle (`io/host-ui` + `shell/`)
+        if url.host == "app" {
+            serveBundledHostAsset(url: url, task: urlSchemeTask)
+            return
+        }
+        guard hostHandle > 0 else {
             urlSchemeTask.didFailWithError(NSError(domain: "NexusHost", code: 400))
             return
         }
@@ -530,6 +539,59 @@ public final class NexusHostViewController: UIViewController, WKURLSchemeHandler
             _ = nexus_host_notify_lifecycle(hostHandle, UInt32(NEXUS_LIFECYCLE_TERMINATING))
             _ = nexus_host_shutdown(hostHandle)
         }
+    }
+
+    /// Serve the single shared Host UI (`io/host-ui` + `shell/`) bundled into `Bundle.module`
+    /// under `HostUI/` so iOS renders the exact same Nexus-Shell app as Android and Desktop.
+    private func serveBundledHostAsset(url: URL, task: WKURLSchemeTask) {
+        var relPath = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if relPath.isEmpty { relPath = "index.html" }
+        // Reject path traversal
+        if relPath.contains("..") {
+            task.didFailWithError(NSError(domain: "NexusHost", code: 403))
+            return
+        }
+        guard let root = Bundle.module.resourceURL?.appendingPathComponent("HostUI") else {
+            task.didFailWithError(NSError(domain: "NexusHost", code: 404))
+            return
+        }
+        var fileUrl = root.appendingPathComponent(relPath)
+        if !FileManager.default.fileExists(atPath: fileUrl.path) {
+            if !relPath.contains(".") {
+                fileUrl = root.appendingPathComponent("index.html")
+            } else {
+                task.didFailWithError(NSError(domain: "NexusHost", code: 404))
+                return
+            }
+        }
+        guard let data = try? Data(contentsOf: fileUrl) else {
+            task.didFailWithError(NSError(domain: "NexusHost", code: 404))
+            return
+        }
+        let ext = fileUrl.pathExtension.lowercased()
+        let mime: String
+        switch ext {
+        case "html": mime = "text/html; charset=utf-8"
+        case "js", "mjs": mime = "application/javascript; charset=utf-8"
+        case "json": mime = "application/json; charset=utf-8"
+        case "css": mime = "text/css; charset=utf-8"
+        case "svg": mime = "image/svg+xml"
+        case "png": mime = "image/png"
+        case "woff2": mime = "font/woff2"
+        default: mime = "application/octet-stream"
+        }
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: [
+                "Content-Type": mime,
+                "Cache-Control": "no-cache"
+            ]
+        )!
+        task.didReceive(response)
+        task.didReceive(data)
+        task.didFinish()
     }
 
     @objc private func handleBackground() {

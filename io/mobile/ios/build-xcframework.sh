@@ -30,4 +30,26 @@ xcodebuild -create-xcframework \
   -headers "$IO_ROOT/include" \
   -output "$OUT_DIR/NexusIO.xcframework"
 
-echo "Built XCFramework at $OUT_DIR/NexusIO.xcframework"
+# Sync the single shared Host UI (`io/host-ui` + `shell/`) into generated Swift Package resources
+# so iOS renders the exact same Nexus-Shell UI as Android, Windows, macOS, and Linux.
+HOST_UI_STAGE="$SCRIPT_DIR/Resources/HostUI"
+rm -rf "$HOST_UI_STAGE"
+mkdir -p "$HOST_UI_STAGE"
+if [[ -d "$IO_ROOT/host-ui" ]]; then
+  cp -R "$IO_ROOT/host-ui/." "$HOST_UI_STAGE/"
+fi
+SHELL_DIR="$IO_ROOT/../shell"
+if [[ -d "$SHELL_DIR/_components" ]]; then
+  mkdir -p "$HOST_UI_STAGE/_components"
+  cp -R "$SHELL_DIR/_components/." "$HOST_UI_STAGE/_components/"
+fi
+if [[ -d "$SHELL_DIR/_assets" ]]; then
+  mkdir -p "$HOST_UI_STAGE/_assets"
+  cp -R "$SHELL_DIR/_assets/." "$HOST_UI_STAGE/_assets/"
+fi
+if [[ -f "$SHELL_DIR/_pages/error.html" ]]; then
+  mkdir -p "$HOST_UI_STAGE/_pages"
+  cp "$SHELL_DIR/_pages/error.html" "$HOST_UI_STAGE/_pages/error.html"
+fi
+
+echo "Built XCFramework at $OUT_DIR/NexusIO.xcframework and synced shared HostUI into $HOST_UI_STAGE"

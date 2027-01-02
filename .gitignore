@@ -21,3 +21,4 @@ io/nexus-blobs/
 io/nexus.db/
 io/*.redb
 io/*.bin
+io/mobile/ios/Resources/

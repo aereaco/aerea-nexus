@@ -57,19 +57,29 @@
 
     function Install-NexusTrayShortcut([string]$ExePath) {
         try {
+            $WshShell = New-Object -ComObject WScript.Shell
+            $WorkDir = Split-Path -Parent $ExePath
             $StartupDir = [Environment]::GetFolderPath("Startup")
             if ($StartupDir -and (Test-Path $StartupDir)) {
-                $WshShell = New-Object -ComObject WScript.Shell
-                $Shortcut = $WshShell.CreateShortcut((Join-Path $StartupDir "Nexus-IO Tray.lnk"))
-                $Shortcut.TargetPath = $ExePath
-                $Shortcut.Arguments = "tray --start-hidden"
-                $Shortcut.WorkingDirectory = (Split-Path -Parent $ExePath)
-                $Shortcut.WindowStyle = 7
-                $Shortcut.Description = "Nexus-IO Mesh System Tray"
-                $Shortcut.Save()
+                $Sc = $WshShell.CreateShortcut((Join-Path $StartupDir "Aerea-Nexus.lnk"))
+                $Sc.TargetPath = $ExePath
+                $Sc.Arguments = "tray --start-hidden"
+                $Sc.WorkingDirectory = $WorkDir
+                $Sc.WindowStyle = 7
+                $Sc.Description = "Aerea-Nexus Desktop App (System Tray)"
+                $Sc.Save()
             }
+            $StartMenuDir = Join-Path ([Environment]::GetFolderPath("Programs")) "Aerea-Nexus"
+            New-Item -ItemType Directory -Force -Path $StartMenuDir | Out-Null
+            $MenuSc = $WshShell.CreateShortcut((Join-Path $StartMenuDir "Aerea-Nexus.lnk"))
+            $MenuSc.TargetPath = $ExePath
+            $MenuSc.Arguments = "tray"
+            $MenuSc.WorkingDirectory = $WorkDir
+            $MenuSc.WindowStyle = 7
+            $MenuSc.Description = "Aerea-Nexus Desktop Host"
+            $MenuSc.Save()
         } catch {
-            Write-Host "[nexus-install] Note: Could not create Startup shortcut ($($_.Exception.Message))."
+            Write-Host "[nexus-install] Note: Could not create desktop shortcuts ($($_.Exception.Message))."
         }
     }
 
@@ -214,7 +224,7 @@
             Write-Host "[nexus-install] Existing cluster configuration detected -- preserving identity, data, and cluster membership."
             if (Test-Path $StartScript) {
                 $ScriptRaw = (Get-Content -Path $StartScript -Raw).TrimEnd()
-                $UpdatedScript = $ScriptRaw -replace "localport=8443,7443,17443\b", "localport=8443,7443,17443,2222"
+                $UpdatedScript = $ScriptRaw -replace "localport=8443,7443,17443(?:,2222)*\b", "localport=8443,7443,17443,2222"
                 if ($UpdatedScript -notmatch "--allow-remote-exec") {
                     $UpdatedScript = "$UpdatedScript ```r`n  --allow-remote-exec ```r`n  --enable-ssh"
                 } elseif ($UpdatedScript -notmatch "--enable-ssh") {
@@ -256,11 +266,10 @@
                 if (Get-Process -Name "nexus" -ErrorAction SilentlyContinue) {
                     Write-Host "[nexus-install] Nexus-IO node is UP and connected ($($Manifest.version))."
                 }
-                if ($TrayWasRunning -or $env:NEXUS_START_TRAY -eq "1") {
-                    Write-Host "[nexus-install] Relaunching Nexus-IO System Tray..."
+                Install-NexusTrayShortcut $TargetExe
+                if ($env:NEXUS_NO_TRAY -ne "1") {
+                    Write-Host "[nexus-install] Starting Aerea-Nexus desktop app in system tray..."
                     Start-Process -FilePath $TargetExe -ArgumentList "tray --start-hidden" -WorkingDirectory $InstallDir -WindowStyle Hidden
-                } else {
-                    Write-Host "[nexus-install] Tip: Run 'nexus tray' anytime to launch the optional desktop system tray GUI."
                 }
             }
             return
