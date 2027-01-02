@@ -1027,7 +1027,30 @@ pub fn launch_system_tray_app(config: DesktopTrayConfig) -> Result<()> {
                             let r = tokio::task::spawn_blocking(move || desktop_start_local_node(&base_clone))
                                 .await
                                 .unwrap_or_else(|e| Err(anyhow::anyhow!(e.to_string())));
-                            tokio::time::sleep(std::time::Duration::from_millis(1800)).await;
+                            // Wait reactively until the local daemon comes up (or 15s cap for UAC approval)
+                            // so the UI transitions directly from OFFLINE -> ONLINE with zero manual Refresh!
+                            let cfg = st.cfg.read().await.clone();
+                            let tls = st.tls.read().await.clone();
+                            if !cfg.operator_key_id.is_empty() && !cfg.operator_privkey.is_empty() {
+                                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+                                while tokio::time::Instant::now() < deadline {
+                                    if let Ok((200, _)) = crate::daemon::client::daemon_api_json_signed_with_alg_tls(
+                                        "GET",
+                                        &cfg.api_url,
+                                        "/api/v1/health",
+                                        None,
+                                        cfg.operator_sig_alg,
+                                        &cfg.operator_key_id,
+                                        &cfg.operator_privkey,
+                                        tls.as_ref(),
+                                    )
+                                    .await
+                                    {
+                                        break;
+                                    }
+                                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                                }
+                            }
                             match r {
                                 Ok(msg) => res.render(Json(serde_json::json!({ "ok": true, "message": msg }))),
                                 Err(e) => res.render(Json(serde_json::json!({ "ok": false, "error": e.to_string() }))),
@@ -1145,6 +1168,10 @@ pub fn launch_system_tray_app(config: DesktopTrayConfig) -> Result<()> {
     let mut tray_menu_opt = Some(tray_menu);
     let mut icon_opt = Some(icon);
     let action_cfg = proxy_state.clone();
+
+    // On Windows, detach any dedicated console window spawned when launching Aerea-Nexus from
+    // Start Menu / Startup / Explorer so the GUI app NEVER shows a terminal window behind it!
+    desktop_detach_own_console();
 
     println!(
         "Aerea-Nexus Desktop App active ({}) -> daemon {} (close window hides to system tray)",
@@ -1417,17 +1444,36 @@ fn desktop_import_mesh_profile_file(
 }
 
 #[cfg(all(feature = "gui-tray", not(any(target_os = "android", target_os = "ios"))))]
+fn desktop_detach_own_console() {
+    #[cfg(target_os = "windows")]
+    {
+        extern "system" {
+            fn GetConsoleProcessList(lpdw_process_list: *mut u32, dw_process_count: u32) -> u32;
+            fn FreeConsole() -> i32;
+        }
+        unsafe {
+            let mut pids = [0u32; 4];
+            let count = GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32);
+            // If only this process (or 0..=1) owns the console (Start Menu / Explorer / Startup launch),
+            // detach and close the console window immediately while leaving interactive dev shells intact!
+            if count <= 1 {
+                let _ = FreeConsole();
+            }
+        }
+    }
+}
+
+#[cfg(all(feature = "gui-tray", not(any(target_os = "android", target_os = "ios"))))]
 fn desktop_start_local_node(base_dir: &std::path::Path) -> Result<String> {
     #[cfg(target_os = "windows")]
     {
         let script = base_dir.join("start-node.ps1");
+        let safe_script = script.to_string_lossy().replace('\'', "''");
         let ps = format!(
             "$t = Get-ScheduledTask -TaskName 'NexusIO-Node' -ErrorAction SilentlyContinue; \
-             if ($t) {{ Start-ScheduledTask -TaskName 'NexusIO-Node'; Write-Output 'Started NexusIO-Node service task' }} \
-             elseif (Test-Path '{}') {{ Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoExit -NoProfile -ExecutionPolicy Bypass -File \"{}\"' ; Write-Output 'Launched start-node.ps1' }} \
-             else {{ throw 'No start-node.ps1 or NexusIO-Node service found' }}",
-            script.to_string_lossy().replace('\'', "''"),
-            script.to_string_lossy().replace('\'', "''")
+             if ($t) {{ Start-ScheduledTask -TaskName 'NexusIO-Node'; Write-Output 'Started NexusIO-Node background service' }} \
+             elseif (Test-Path '{safe_script}') {{ Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{safe_script}\"' ; Write-Output 'Started local node in background' }} \
+             else {{ throw 'No mesh profile or start-node.ps1 found — click Import Profile first' }}"
         );
         let out = std::process::Command::new("powershell.exe")
             .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])

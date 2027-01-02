@@ -254,9 +254,9 @@
                 } elseif (Test-Path $StartScript) {
                     Write-Host "[nexus-install] Restarting Nexus-IO node via $StartScript..."
                     if ($IsAdmin) {
-                        Start-Process powershell.exe -WindowStyle Minimized -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
+                        Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$StartScript`""
                     } else {
-                        Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
+                        Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$StartScript`""
                     }
                 }
                 $WaitStart = (Get-Date).AddSeconds(6)
@@ -367,9 +367,9 @@
             } else {
                 Write-Host "[nexus-install] Starting new cluster node '$NodeId'..."
                 if ($IsAdmin) {
-                    Start-Process powershell.exe -WindowStyle Minimized -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
+                    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$StartScript`""
                 } else {
-                    Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$StartScript`""
+                    Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$StartScript`""
                 }
             }
             if ($UseTray -notmatch '^[nN]') {
